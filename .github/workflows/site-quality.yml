@@ -1,0 +1,171 @@
+name: Site UX, Lighthouse & PHP Quality
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      site_url:
+        description: 'Optional live URL to audit (leave blank to test this repo locally)'
+        required: false
+        default: ''
+
+jobs:
+  php-lint:
+    name: PHP Syntax Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+
+      - name: Lint all PHP files in public_html
+        run: |
+          errors=0
+          while IFS= read -r -d '' file; do
+            if ! php -l "$file" > /dev/null; then
+              errors=$((errors + 1))
+            fi
+          done < <(find public_html -type f -name '*.php' -print0)
+          if [ "$errors" -gt 0 ]; then
+            echo "Found $errors PHP syntax error(s)."
+            exit 1
+          fi
+          echo "All PHP files passed syntax checks."
+
+  lighthouse-ux-audit:
+    name: Lighthouse UX & Speed Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Start local PHP server (when no live URL provided)
+        if: ${{ inputs.site_url == '' }}
+        run: |
+          nohup php -S 127.0.0.1:8080 -t public_html .github/scripts/router.php > /tmp/php-server.log 2>&1 &
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:8080/ > /dev/null; then
+              echo "PHP server is ready."
+              exit 0
+            fi
+            sleep 0.5
+          done
+          cat /tmp/php-server.log
+          exit 1
+
+      - name: Run Google Lighthouse (Mobile & Desktop)
+        env:
+          TARGET_URL: ${{ inputs.site_url != '' && inputs.site_url || 'http://127.0.0.1:8080' }}
+        run: |
+          mkdir -p lighthouse-reports
+          npm install --no-save lighthouse
+
+          npx lighthouse "${TARGET_URL}/" \
+            --chrome-flags="--headless --no-sandbox" \
+            --output=html --output=json \
+            --output-path=lighthouse-reports/home-mobile
+
+          npx lighthouse "${TARGET_URL}/" \
+            --preset=desktop \
+            --chrome-flags="--headless --no-sandbox" \
+            --output=html --output=json \
+            --output-path=lighthouse-reports/home-desktop
+
+          npx lighthouse "${TARGET_URL}/login" \
+            --chrome-flags="--headless --no-sandbox" \
+            --output=html --output=json \
+            --output-path=lighthouse-reports/login-mobile
+
+      - name: Publish Lighthouse Summary
+        run: |
+          node -e '
+            const fs = require("fs");
+            const files = [
+              ["Homepage (Mobile)", "lighthouse-reports/home-mobile.report.json"],
+              ["Homepage (Desktop)", "lighthouse-reports/home-desktop.report.json"],
+              ["Login Page (Mobile)", "lighthouse-reports/login-mobile.report.json"],
+            ];
+            let md = "## Google Lighthouse Audit Scores\n\n";
+            md += "| Target | Performance | Accessibility | Best Practices | SEO |\n";
+            md += "| :--- | :---: | :---: | :---: | :---: |\n";
+            for (const [label, file] of files) {
+              if (!fs.existsSync(file)) continue;
+              const data = JSON.parse(fs.readFileSync(file, "utf8"));
+              const s = (k) => Math.round((data.categories[k]?.score ?? 0) * 100);
+              md += `| ${label} | ${s("performance")} | ${s("accessibility")} | ${s("best-practices")} | ${s("seo")} |\n`;
+            }
+            console.log(md);
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + "\n");
+            }
+          '
+
+      - name: Upload Lighthouse HTML Reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: lighthouse-reports
+          path: lighthouse-reports/*.html
+          retention-days: 14
+
+  playwright-ux-test:
+    name: Playwright UX & Mobile Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Start local PHP server (when no live URL provided)
+        if: ${{ inputs.site_url == '' }}
+        run: |
+          nohup php -S 127.0.0.1:8080 -t public_html .github/scripts/router.php > /tmp/php-server.log 2>&1 &
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:8080/ > /dev/null; then
+              echo "PHP server is ready."
+              exit 0
+            fi
+            sleep 0.5
+          done
+          cat /tmp/php-server.log
+          exit 1
+
+      - name: Run Playwright UX & Mobile Smoke Tests
+        env:
+          SITE_URL: ${{ inputs.site_url != '' && inputs.site_url || 'http://127.0.0.1:8080' }}
+        run: node .github/scripts/playwright-smoke.mjs
+
+      - name: Upload Desktop & Mobile Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-screenshots
+          path: playwright-artifacts/*.png
+          retention-days: 14

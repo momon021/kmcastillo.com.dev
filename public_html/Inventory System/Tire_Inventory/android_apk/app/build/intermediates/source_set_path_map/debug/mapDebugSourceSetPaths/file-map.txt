@@ -1,0 +1,24 @@
+com.kmcastillo.inventory.app-core-1.9.0-0 C:\Users\climg\.gradle\caches\8.13\transforms\00eeb73d329f60914ee7cf1a9183d8d3\transformed\core-1.9.0\res
+com.kmcastillo.inventory.app-lifecycle-viewmodel-2.5.1-1 C:\Users\climg\.gradle\caches\8.13\transforms\020b126365c45e0779394a83931bc5ff\transformed\lifecycle-viewmodel-2.5.1\res
+com.kmcastillo.inventory.app-lifecycle-viewmodel-savedstate-2.5.1-2 C:\Users\climg\.gradle\caches\8.13\transforms\118ad2af2ee612e7d3ccbfe259dd6217\transformed\lifecycle-viewmodel-savedstate-2.5.1\res
+com.kmcastillo.inventory.app-core-ktx-1.9.0-3 C:\Users\climg\.gradle\caches\8.13\transforms\25ef433eda8c1da15edce5c55e9ac413\transformed\core-ktx-1.9.0\res
+com.kmcastillo.inventory.app-lifecycle-livedata-core-2.5.1-4 C:\Users\climg\.gradle\caches\8.13\transforms\2aa6e49bbbc84a9aa312e5861e1bfe2f\transformed\lifecycle-livedata-core-2.5.1\res
+com.kmcastillo.inventory.app-activity-1.6.0-5 C:\Users\climg\.gradle\caches\8.13\transforms\2f58cd18b8c68c6b1b4b5f44ff90dab2\transformed\activity-1.6.0\res
+com.kmcastillo.inventory.app-emoji2-1.2.0-6 C:\Users\climg\.gradle\caches\8.13\transforms\4d2453fdc4c3c668e840984901fbd925\transformed\emoji2-1.2.0\res
+com.kmcastillo.inventory.app-lifecycle-runtime-2.5.1-7 C:\Users\climg\.gradle\caches\8.13\transforms\61ee391a510be532be82d6c56e919209\transformed\lifecycle-runtime-2.5.1\res
+com.kmcastillo.inventory.app-annotation-experimental-1.3.0-8 C:\Users\climg\.gradle\caches\8.13\transforms\8e03a6b6ca303f7e98f034774b264763\transformed\annotation-experimental-1.3.0\res
+com.kmcastillo.inventory.app-appcompat-1.6.1-9 C:\Users\climg\.gradle\caches\8.13\transforms\9751129cf9a082d51cb0234e0f752002\transformed\appcompat-1.6.1\res
+com.kmcastillo.inventory.app-emoji2-views-helper-1.2.0-10 C:\Users\climg\.gradle\caches\8.13\transforms\baccc97e720ce549c2c1c2d46165f9ca\transformed\emoji2-views-helper-1.2.0\res
+com.kmcastillo.inventory.app-lifecycle-process-2.4.1-11 C:\Users\climg\.gradle\caches\8.13\transforms\bf9829fca42290e1bbf97ad48fa7b15f\transformed\lifecycle-process-2.4.1\res
+com.kmcastillo.inventory.app-savedstate-1.2.0-12 C:\Users\climg\.gradle\caches\8.13\transforms\c0cdfe621ae4d0aad426a0397c2568aa\transformed\savedstate-1.2.0\res
+com.kmcastillo.inventory.app-startup-runtime-1.1.1-13 C:\Users\climg\.gradle\caches\8.13\transforms\d6a6609be3abdf8374b0266aed4c9246\transformed\startup-runtime-1.1.1\res
+com.kmcastillo.inventory.app-fragment-1.3.6-14 C:\Users\climg\.gradle\caches\8.13\transforms\de1402ef7b077b76eca13e0e49313b39\transformed\fragment-1.3.6\res
+com.kmcastillo.inventory.app-appcompat-resources-1.6.1-15 C:\Users\climg\.gradle\caches\8.13\transforms\e8fff721aeb0d5038c27a6c1d4cf23fc\transformed\appcompat-resources-1.6.1\res
+com.kmcastillo.inventory.app-pngs-16 C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\build\generated\res\pngs\debug
+com.kmcastillo.inventory.app-resValues-17 C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\build\generated\res\resValues\debug
+com.kmcastillo.inventory.app-updated_navigation_xml-18 C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\build\generated\updated_navigation_xml\debug
+com.kmcastillo.inventory.app-packageDebugResources-19 C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\build\intermediates\incremental\debug\packageDebugResources\merged.dir
+com.kmcastillo.inventory.app-packageDebugResources-20 C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\build\intermediates\incremental\debug\packageDebugResources\stripped.dir
+com.kmcastillo.inventory.app-debug-21 C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\build\intermediates\merged_res\debug\mergeDebugResources
+com.kmcastillo.inventory.app-debug-22 C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\debug\res
+com.kmcastillo.inventory.app-main-23 C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\res

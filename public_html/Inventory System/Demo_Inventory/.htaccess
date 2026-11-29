@@ -1,0 +1,31 @@
+# ==============================================================================
+# KM Castillo Tire Inventory System - Directory Rules & Asset Delivery
+# ==============================================================================
+
+# Ensure manifest.json and web assets are accessible to browsers and desktop app
+<Files "manifest.json">
+    <IfModule mod_authz_core.c>
+        Require all granted
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Allow from all
+    </IfModule>
+    <IfModule mod_headers.c>
+        Header set Access-Control-Allow-Origin "*"
+    </IfModule>
+    <IfModule mod_mime.c>
+        AddType application/manifest+json .json
+    </IfModule>
+</Files>
+
+# Protect sensitive database exports, configs and logs
+<FilesMatch "^(config\.php|.*\.sql|.*\.log|.*\.bak|.*\.md)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>

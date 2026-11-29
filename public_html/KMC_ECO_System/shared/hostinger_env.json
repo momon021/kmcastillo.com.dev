@@ -1,0 +1,11 @@
+{
+    "db_host": "localhost",
+    "db_port": "3306",
+    "db_name": "kmc_eco_dev",
+    "db_user": "root",
+    "db_pass": "",
+    "smtp_host": "smtp.hostinger.com",
+    "smtp_port": 465,
+    "smtp_user": "admin@kmcastillo.com",
+    "smtp_pass": ""
+}

@@ -1,0 +1,1434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>KM Castillo Tire Inventory System - Interactive Subscription Tier Explorer</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Outfit:wght@600;700;800&display=swap');
+
+    @page {
+      size: A4;
+      margin: 12mm 14mm 12mm 14mm;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      color: #1E293B;
+      background: #F8FAFC;
+      font-size: 11.5px;
+      line-height: 1.55;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 24px 20px 40px;
+    }
+
+    /* Executive Header */
+    .header-bar {
+      background: linear-gradient(135deg, #0B132B 0%, #152238 100%);
+      color: #FFFFFF;
+      padding: 22px 28px;
+      border-radius: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 22px;
+      border-bottom: 3.5px solid #C5A059;
+      box-shadow: 0 4px 16px rgba(11, 19, 43, 0.12);
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+
+    .brand-title {
+      font-family: 'Outfit', sans-serif;
+      font-size: 22px;
+      font-weight: 800;
+      color: #FFFFFF;
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-title span {
+      color: #C5A059;
+    }
+
+    .doc-subtitle {
+      color: #94A3B8;
+      font-size: 12px;
+      margin-top: 4px;
+      font-weight: 500;
+    }
+
+    .header-actions {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 16px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+      transition: all 0.2s ease;
+      border: 1px solid transparent;
+    }
+
+    .btn-gold {
+      background: #C5A059;
+      color: #0B132B;
+    }
+
+    .btn-gold:hover {
+      background: #D4AF6A;
+      transform: translateY(-1px);
+    }
+
+    .btn-outline {
+      background: rgba(255, 255, 255, 0.08);
+      color: #FFFFFF;
+      border-color: rgba(255, 255, 255, 0.2);
+    }
+
+    .btn-outline:hover {
+      background: rgba(255, 255, 255, 0.15);
+    }
+
+    /* Interactive Requirement Calculator Card */
+    .calculator-panel {
+      background: #FFFFFF;
+      border: 1px solid #E2E8F0;
+      border-left: 4px solid #C5A059;
+      border-radius: 12px;
+      padding: 22px;
+      margin-bottom: 24px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+    }
+
+    .panel-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+
+    .panel-title {
+      font-family: 'Outfit', sans-serif;
+      font-size: 16px;
+      font-weight: 800;
+      color: #0B132B;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .calc-grid {
+      display: grid;
+      grid-template-columns: 1.1fr 0.9fr;
+      gap: 22px;
+      align-items: stretch;
+    }
+
+    @media (max-width: 860px) {
+      .calc-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .calc-controls {
+      background: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      border-radius: 10px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .slider-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .slider-label-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 700;
+      color: #1E293B;
+    }
+
+    .slider-val-badge {
+      background: #0B132B;
+      color: #FFFFFF;
+      padding: 2px 10px;
+      border-radius: 20px;
+      font-size: 11px;
+      font-weight: 800;
+    }
+
+    input[type=range] {
+      width: 100%;
+      height: 6px;
+      background: #CBD5E1;
+      border-radius: 4px;
+      outline: none;
+      accent-color: #C5A059;
+      cursor: pointer;
+    }
+
+    .slider-ticks {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      color: #94A3B8;
+    }
+
+    .checkboxes-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      padding-top: 12px;
+      border-top: 1px solid #E2E8F0;
+    }
+
+    @media (max-width: 600px) {
+      .checkboxes-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .toggle-label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11.5px;
+      color: #334155;
+      font-weight: 600;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .toggle-label input[type=checkbox] {
+      accent-color: #0B132B;
+      width: 15px;
+      height: 15px;
+      cursor: pointer;
+    }
+
+    /* Recommendation Box */
+    .recommendation-card {
+      background: #FFFFFF;
+      border: 2px solid #C5A059;
+      border-radius: 10px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      box-shadow: 0 4px 14px rgba(197, 160, 89, 0.12);
+      transition: all 0.25s ease;
+    }
+
+    .rec-top-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+
+    .rec-eyebrow {
+      font-size: 10px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #64748B;
+    }
+
+    .rec-badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 20px;
+      font-size: 10.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      background: #C5A059;
+      color: #0B132B;
+    }
+
+    .rec-plan-name {
+      font-family: 'Outfit', sans-serif;
+      font-size: 22px;
+      font-weight: 800;
+      color: #0B132B;
+      margin-bottom: 6px;
+    }
+
+    .rec-description {
+      font-size: 11.5px;
+      color: #475569;
+      line-height: 1.5;
+      margin-bottom: 14px;
+    }
+
+    .reasons-box {
+      background: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 11px;
+    }
+
+    .reasons-box b {
+      color: #0B132B;
+      display: block;
+      margin-bottom: 4px;
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .reasons-box ul {
+      padding-left: 16px;
+      color: #334155;
+      line-height: 1.6;
+    }
+
+    .rec-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 16px;
+      padding-top: 12px;
+      border-top: 1px dashed #CBD5E1;
+    }
+
+    /* 3 Tier Cards */
+    .tier-cards-container {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+
+    @media (max-width: 900px) {
+      .tier-cards-container {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .tier-card {
+      border: 2px solid #E2E8F0;
+      border-radius: 12px;
+      background: #FFFFFF;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: all 0.25s ease;
+      cursor: pointer;
+      position: relative;
+    }
+
+    .tier-card:hover {
+      transform: translateY(-3px);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.08);
+      border-color: #CBD5E1;
+    }
+
+    .selected-tag {
+      position: absolute;
+      top: 0;
+      right: 0;
+      font-size: 9.5px;
+      font-weight: 800;
+      padding: 3px 10px;
+      border-bottom-left-radius: 8px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      display: none;
+      z-index: 2;
+    }
+
+    /* Unselected Default Header */
+    .tier-card-header {
+      padding: 16px 18px 12px;
+      background: #F8FAFC;
+      border-bottom: 1px solid #E2E8F0;
+      transition: background 0.3s cubic-bezier(0.4, 0, 0.2, 1),
+                  color 0.3s cubic-bezier(0.4, 0, 0.2, 1),
+                  border-color 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    .tier-card-title {
+      font-family: 'Outfit', sans-serif;
+      font-size: 17px;
+      font-weight: 800;
+      margin-bottom: 3px;
+      color: #0B132B;
+      transition: color 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    .tier-card-desc {
+      font-size: 11px;
+      color: #64748B;
+      transition: color 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    /* Moving Header Colors on Selection */
+    .tier-card.selected-tier {
+      transform: translateY(-4px);
+    }
+
+    .tier-card.selected-tier .tier-card-header {
+      background: #0B132B !important;
+      color: #FFFFFF !important;
+    }
+
+    .tier-card.selected-tier .tier-card-desc {
+      color: #CBD5E1 !important;
+    }
+
+    .tier-card.selected-tier .selected-tag {
+      display: block;
+    }
+
+    /* 1. Basic Selected */
+    .tier-card.selected-tier#card-basic {
+      border-color: #0284C7 !important;
+      box-shadow: 0 12px 28px rgba(2, 132, 199, 0.2) !important;
+    }
+    .tier-card.selected-tier#card-basic .tier-card-header {
+      border-bottom: 3px solid #0284C7 !important;
+    }
+    .tier-card.selected-tier#card-basic .tier-card-title {
+      color: #38BDF8 !important;
+    }
+    .tier-card.selected-tier#card-basic .selected-tag {
+      background: #0284C7;
+      color: #FFFFFF;
+    }
+
+    /* 2. Premium Selected */
+    .tier-card.selected-tier#card-premium {
+      border-color: #C5A059 !important;
+      box-shadow: 0 12px 28px rgba(197, 160, 89, 0.25) !important;
+    }
+    .tier-card.selected-tier#card-premium .tier-card-header {
+      border-bottom: 3px solid #C5A059 !important;
+    }
+    .tier-card.selected-tier#card-premium .tier-card-title {
+      color: #C5A059 !important;
+    }
+    .tier-card.selected-tier#card-premium .selected-tag {
+      background: #C5A059;
+      color: #0B132B;
+    }
+
+    /* 3. Custom Selected */
+    .tier-card.selected-tier#card-custom {
+      border-color: #7C3AED !important;
+      box-shadow: 0 12px 28px rgba(124, 58, 237, 0.22) !important;
+    }
+    .tier-card.selected-tier#card-custom .tier-card-header {
+      border-bottom: 3px solid #7C3AED !important;
+    }
+    .tier-card.selected-tier#card-custom .tier-card-title {
+      color: #C084FC !important;
+    }
+    .tier-card.selected-tier#card-custom .selected-tag {
+      background: #7C3AED;
+      color: #FFFFFF;
+    }
+
+    .tier-card-body {
+      padding: 16px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      font-size: 11px;
+    }
+
+    .scope-box {
+      background: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+
+    .scope-box b {
+      color: #0B132B;
+      display: block;
+      font-size: 11.5px;
+      margin-bottom: 3px;
+    }
+
+    .feature-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .feature-list li {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      color: #334155;
+    }
+
+    .feature-list li::before {
+      content: "✓";
+      color: #059669;
+      font-weight: 800;
+      font-size: 11.5px;
+      flex-shrink: 0;
+      margin-top: -1px;
+    }
+
+    .feature-list li.dim {
+      color: #94A3B8;
+    }
+
+    .feature-list li.dim::before {
+      content: "✕";
+      color: #CBD5E1;
+    }
+
+    /* Comparison Table Section */
+    .matrix-section {
+      background: #FFFFFF;
+      border: 1px solid #E2E8F0;
+      border-radius: 12px;
+      padding: 22px;
+      margin-bottom: 24px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+    }
+
+    .matrix-toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .section-heading {
+      font-family: 'Outfit', sans-serif;
+      font-size: 16px;
+      font-weight: 800;
+      color: #0B132B;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 0;
+    }
+
+    .section-heading::before {
+      content: "";
+      display: inline-block;
+      width: 4px;
+      height: 16px;
+      background: #C5A059;
+      border-radius: 2px;
+    }
+
+    .matrix-filters {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .category-pills {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+
+    .cat-btn {
+      background: #F1F5F9;
+      color: #475569;
+      border: 1px solid #CBD5E1;
+      padding: 5px 12px;
+      border-radius: 20px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    .cat-btn:hover {
+      background: #E2E8F0;
+      color: #0B132B;
+    }
+
+    .cat-btn.active {
+      background: #0B132B;
+      color: #FFFFFF;
+      border-color: #0B132B;
+    }
+
+    .search-input {
+      padding: 6px 12px;
+      border: 1px solid #CBD5E1;
+      border-radius: 8px;
+      font-size: 11.5px;
+      width: 190px;
+      outline: none;
+    }
+
+    .search-input:focus {
+      border-color: #0B132B;
+      box-shadow: 0 0 0 2px rgba(11, 19, 43, 0.1);
+    }
+
+    .matrix-table-wrap {
+      overflow-x: auto;
+      border: 1px solid #E2E8F0;
+      border-radius: 8px;
+    }
+
+    table.matrix-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11.5px;
+      background: #FFFFFF;
+    }
+
+    table.matrix-table th {
+      background: #0B132B;
+      color: #FFFFFF;
+      font-weight: 700;
+      text-align: left;
+      padding: 10px 14px;
+      font-size: 11px;
+      letter-spacing: 0.03em;
+    }
+
+    table.matrix-table th.center,
+    table.matrix-table td.center {
+      text-align: center;
+    }
+
+    table.matrix-table th.tier-basic { background: #334155; }
+    table.matrix-table th.tier-premium { background: #0B132B; border-left: 2px solid #C5A059; border-right: 2px solid #C5A059; }
+    table.matrix-table th.tier-custom { background: #1E293B; }
+
+    table.matrix-table tr:nth-child(even) {
+      background: #F8FAFC;
+    }
+
+    table.matrix-table td {
+      padding: 9px 14px;
+      border-bottom: 1px solid #E2E8F0;
+      vertical-align: middle;
+    }
+
+    table.matrix-table tr:hover {
+      background: #F1F5F9;
+    }
+
+    .tag-check {
+      color: #059669;
+      font-weight: 800;
+      font-size: 12px;
+    }
+
+    .tag-no {
+      color: #94A3B8;
+      font-size: 12px;
+    }
+
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 99px;
+      font-size: 10px;
+      font-weight: 700;
+    }
+
+    .pill-green { background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; }
+    .pill-blue { background: #F0F9FF; color: #0369A1; border: 1px solid #BAE6FD; }
+    .pill-amber { background: #FFFBEB; color: #B45309; border: 1px solid #FDE68A; }
+    .pill-purple { background: #FAF5FF; color: #6B21A8; border: 1px solid #E9D5FF; }
+
+    /* Technical Infrastructure Callout */
+    .tech-box {
+      background: #FFFFFF;
+      border: 1px solid #E2E8F0;
+      border-radius: 12px;
+      padding: 16px 20px;
+      margin-bottom: 20px;
+    }
+
+    .tech-title {
+      font-family: 'Outfit', sans-serif;
+      font-size: 12px;
+      color: #0B132B;
+      margin-bottom: 8px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      font-weight: 800;
+    }
+
+    .tech-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+      font-size: 11px;
+      color: #475569;
+      line-height: 1.5;
+    }
+
+    @media (max-width: 768px) {
+      .tech-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .page-footer {
+      border-top: 1px solid #E2E8F0;
+      padding-top: 14px;
+      margin-top: 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 10.5px;
+      color: #94A3B8;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .page-footer b {
+      color: #0B132B;
+    }
+
+    /* Toast Notification */
+    #copy-toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: #0B132B;
+      color: #FFFFFF;
+      padding: 12px 20px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 700;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+      border-left: 4px solid #C5A059;
+      display: none;
+      z-index: 9999;
+      animation: fadeIn 0.2s ease-out;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Print Optimization Rules */
+    @media print {
+      body {
+        background: #FFFFFF !important;
+        font-size: 10.5px !important;
+      }
+      .container {
+        max-width: 100% !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+      .header-actions,
+      .calculator-panel,
+      .matrix-toolbar .matrix-filters,
+      #copy-toast {
+        display: none !important;
+      }
+      .header-bar {
+        padding: 14px 18px !important;
+        margin-bottom: 14px !important;
+        box-shadow: none !important;
+      }
+      .matrix-section {
+        border: none !important;
+        padding: 0 !important;
+        box-shadow: none !important;
+        margin-bottom: 14px !important;
+      }
+      .matrix-table-wrap {
+        border: 1px solid #CBD5E1 !important;
+      }
+      .tier-cards-container {
+        gap: 10px !important;
+        margin-bottom: 14px !important;
+      }
+      .tier-card {
+        box-shadow: none !important;
+      }
+      .page-break {
+        page-break-before: always;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="container">
+
+    <!-- Executive Header Bar -->
+    <div class="header-bar">
+      <div>
+        <div class="brand-title">
+          KM Castillo <span>Tire Inventory</span> System
+        </div>
+        <div class="doc-subtitle">Specialized Automotive Tire Software-as-a-Service (SaaS) • Interactive Commercial Tier Explorer</div>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="btn btn-gold" onclick="copyPlanSummary()">
+          📋 Copy Custom Spec
+        </button>
+        <button type="button" class="btn btn-outline" onclick="window.print()">
+          🖨️ Print / Save Clean PDF
+        </button>
+      </div>
+    </div>
+
+    <!-- Interactive Requirement & Tier Recommendation Calculator -->
+    <div class="calculator-panel">
+      <div class="panel-header">
+        <div>
+          <div class="panel-title">
+            <span>⚙️</span> Interactive Store Requirement &amp; Quota Calculator
+          </div>
+          <div style="font-size: 11.5px; color: #64748B; margin-top: 2px;">
+            Adjust your tire store parameters below to calculate the matching subscription tier and capability limits.
+          </div>
+        </div>
+        <span style="background: #F1F5F9; color: #475569; font-weight: 800; font-size: 10px; padding: 4px 10px; border-radius: 6px; text-transform: uppercase;">
+          Real-time Capacity Engine
+        </span>
+      </div>
+
+      <div class="calc-grid">
+        <!-- Left: Sliders & Capabilities -->
+        <div class="calc-controls">
+          
+          <!-- Locations Slider -->
+          <div class="slider-group">
+            <div class="slider-label-row">
+              <span>Physical Tire Store Locations / Warehouses:</span>
+              <span id="val-branches" class="slider-val-badge">1 Branch</span>
+            </div>
+            <input type="range" id="input-branches" min="1" max="15" value="1" oninput="runCalculator()">
+            <div class="slider-ticks">
+              <span>1 (Single Shop)</span>
+              <span>2 – 5 (Retail Chain)</span>
+              <span>6+ (Wholesale Enterprise)</span>
+            </div>
+          </div>
+
+          <!-- Staff Users Slider -->
+          <div class="slider-group">
+            <div class="slider-label-row">
+              <span>Staff &amp; Admin User Accounts:</span>
+              <span id="val-users" class="slider-val-badge">2 Users</span>
+            </div>
+            <input type="range" id="input-users" min="1" max="30" value="2" oninput="runCalculator()">
+            <div class="slider-ticks">
+              <span>1 – 2 Accounts</span>
+              <span>Up to 10 Accounts</span>
+              <span>Unlimited Seats</span>
+            </div>
+          </div>
+
+          <!-- Capability Toggles -->
+          <div class="checkboxes-grid">
+            <label class="toggle-label">
+              <input type="checkbox" id="chk-transfers" onchange="runCalculator()" checked>
+              <span>Inter-Branch Transfers</span>
+            </label>
+            <label class="toggle-label">
+              <input type="checkbox" id="chk-ai" onchange="runCalculator()" checked>
+              <span>AI Predictive Advisor</span>
+            </label>
+            <label class="toggle-label">
+              <input type="checkbox" id="chk-apk" onchange="runCalculator()" checked>
+              <span>Standalone Android APK</span>
+            </label>
+            <label class="toggle-label">
+              <input type="checkbox" id="chk-multicomp" onchange="runCalculator()">
+              <span>Multiple Sister Companies</span>
+            </label>
+            <label class="toggle-label">
+              <input type="checkbox" id="chk-approval" onchange="runCalculator()" checked>
+              <span>Adjustment Approvals</span>
+            </label>
+            <label class="toggle-label">
+              <input type="checkbox" id="chk-bulk" onchange="runCalculator()">
+              <span>Bulk CSV &amp; Excel Master Import</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Right: Dynamic Recommendation Result Box -->
+        <div class="recommendation-card" id="rec-card">
+          <div>
+            <div class="rec-top-row">
+              <span class="rec-eyebrow">Dynamically Calculated Tier</span>
+              <span id="rec-badge" class="rec-badge">OPTIMAL</span>
+            </div>
+            <div id="rec-title" class="rec-plan-name">🥈 Premium Plan</div>
+            <div id="rec-desc" class="rec-description">
+              Recommended for growing multi-location tire retailers requiring inter-branch transit tracking, AI restocking intelligence, and mobile APK deployment.
+            </div>
+
+            <div class="reasons-box">
+              <b>Deciding Requirement Factors:</b>
+              <ul id="rec-reasons">
+                <li>Inter-Branch Stock Transfer Engine required</li>
+                <li>AI Predictive Inventory Advisor enabled</li>
+                <li>Standalone Android APK &amp; Barcode Scanner selected</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="rec-footer">
+            <span style="color: #64748B; font-size: 11px;">Explore tier breakdown below or jump to matrix:</span>
+            <button type="button" class="btn" style="background: #0B132B; color: #FFFFFF; font-size: 11px; padding: 5px 12px;" onclick="scrollToMatrix()">
+              View Matrix &darr;
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3 Tier Cards -->
+    <div class="tier-cards-container">
+      
+      <!-- Basic Tier Card -->
+      <div class="tier-card" id="card-basic" onclick="setFocusedTier('basic', true)">
+        <span class="selected-tag">Selected</span>
+        <div class="tier-card-header">
+          <div class="tier-card-title">🥉 Basic Plan</div>
+          <div class="tier-card-desc">Starter setup for single retail tire stores &amp; shops</div>
+        </div>
+        <div class="tier-card-body">
+          <div class="scope-box">
+            <b>Scope &amp; Limits:</b>
+            <div>• 1 Physical Store / Warehouse Location</div>
+            <div>• Up to 2 Staff Accounts (1 Admin + 1 Staff)</div>
+            <div>• 90 Days Transaction Logs &amp; Audit Trail</div>
+          </div>
+          <ul class="feature-list">
+            <li><b>Specialized Tire SKU Catalog</b> (Brand, Size, Pattern, Reorder Alert)</li>
+            <li><b>Delivery Stock In</b> (PO / supplier receipts &amp; delivery notes)</li>
+            <li><b>Customer Stock Out</b> (Sales deductions, DRs &amp; invoices)</li>
+            <li><b>Beginning Inventory Setup</b> (Initial physical stock balances)</li>
+            <li><b>Real-Time Store Balance</b> &amp; Low Stock Warning Badges</li>
+            <li><b>Responsive Mobile Web Interface</b> (Phones, tablets, PC)</li>
+            <li><b>Printable Inventory Reports</b> &amp; Stock Ledgers</li>
+            <li class="dim">Inter-branch stock transfers</li>
+            <li class="dim">Stock adjustment approval workflows</li>
+            <li class="dim">AI predictive stock advisor</li>
+            <li class="dim">Standalone Android APK</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Premium Tier Card -->
+      <div class="tier-card selected-tier" id="card-premium" onclick="setFocusedTier('premium', true)">
+        <span class="selected-tag">Selected</span>
+        <div class="tier-card-header">
+          <div class="tier-card-title">🥈 Premium Plan</div>
+          <div class="tier-card-desc">Comprehensive growth solution for multi-branch tire chains</div>
+        </div>
+        <div class="tier-card-body">
+          <div class="scope-box">
+            <b>Scope &amp; Limits:</b>
+            <div>• Up to 5 Connected Store Locations / Branches</div>
+            <div>• Up to 10 Scoped Staff Accounts (QuickBooks RBAC)</div>
+            <div>• 1 to 2 Years Active Historical Data</div>
+          </div>
+          <ul class="feature-list">
+            <li><b>Everything in Basic Plan</b></li>
+            <li><b>Inter-Branch Transfer Engine</b> (Dispatch &rarr; In-Transit &rarr; Received)</li>
+            <li><b>Managerial Stock Adjustment Workflow</b> (Staff submits variance &rarr; Admin reviews &amp; approves)</li>
+            <li><b>AI Predictive Stock Advisor</b> (Conversational 30-day forecast, sales velocity &amp; depletion countdown)</li>
+            <li><b>QuickBooks-Style Branch Scoping</b> (Staff restricted to their branch, hiding unassigned stores)</li>
+            <li><b>Installable Android App (.APK)</b> (Standalone full-screen access with camera barcode scanner)</li>
+            <li><b>Full Data Exporting</b> (Excel, CSV, &amp; Formal Print Reports)</li>
+            <li><b>Audio &amp; Toast Feedback</b> (Chimes on approvals, dispatch &amp; delivery)</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Custom Tier Card -->
+      <div class="tier-card" id="card-custom" onclick="setFocusedTier('custom', true)">
+        <span class="selected-tag">Selected</span>
+        <div class="tier-card-header">
+          <div class="tier-card-title">🥇 Custom Enterprise</div>
+          <div class="tier-card-desc">For wholesale distributors &amp; multi-company enterprises</div>
+        </div>
+        <div class="tier-card-body">
+          <div class="scope-box">
+            <b>Scope &amp; Limits:</b>
+            <div>• Multiple Sister Companies (Multi-Tenant Isolation)</div>
+            <div>• Unlimited Branches, Hubs &amp; Regional Warehouses</div>
+            <div>• Unlimited Staff &amp; Cashier User Seats</div>
+          </div>
+          <ul class="feature-list">
+            <li><b>Everything in Premium Plan</b></li>
+            <li><b>Multi-Company Entity Switcher</b> (e.g. Sun Maru, Marpe, CMR8 under 1 enterprise login)</li>
+            <li><b>Consolidated Enterprise Overview</b> (View consolidated tire counts or filter by company)</li>
+            <li><b>Inter-Company Stock Transfers</b> (Move tires between sister companies with full audit trail)</li>
+            <li><b>White-Label Branding</b> (Custom company name, logo &amp; private APK)</li>
+            <li><b>Bulk CSV/Excel Master Import</b> (Batch upload entire tire catalogs &amp; mass stock counts)</li>
+            <li><b>Custom AI Lead-Time Logic</b> (Overseas container shipping buffers)</li>
+            <li><b>Priority SLA Support &amp; Dedicated Backups</b></li>
+          </ul>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Interactive Comparison Matrix Section -->
+    <div class="matrix-section" id="matrix-section">
+      <div class="matrix-toolbar">
+        <div>
+          <h2 class="section-heading">Detailed Capabilities &amp; Quotas Comparison Matrix</h2>
+          <div style="font-size: 11.5px; color: #64748B; margin-top: 3px;">
+            Filter by functional category or search live capabilities to see what each plan delivers.
+          </div>
+        </div>
+
+        <div class="matrix-filters">
+          <div class="category-pills">
+            <button type="button" class="cat-btn active" onclick="filterCategory('all', this)">All Features</button>
+            <button type="button" class="cat-btn" onclick="filterCategory('Core Inventory', this)">Core Inventory</button>
+            <button type="button" class="cat-btn" onclick="filterCategory('Transfers & Multi-Branch', this)">Transfers &amp; Stores</button>
+            <button type="button" class="cat-btn" onclick="filterCategory('AI & Analytics', this)">AI Advisor</button>
+            <button type="button" class="cat-btn" onclick="filterCategory('Mobile & Device', this)">Mobile &amp; APK</button>
+            <button type="button" class="cat-btn" onclick="filterCategory('Security & Governance', this)">Security &amp; RBAC</button>
+          </div>
+          <input type="text" id="matrix-search" class="search-input" placeholder="🔍 Search feature..." oninput="filterMatrix()">
+        </div>
+      </div>
+
+      <div class="matrix-table-wrap">
+        <table class="matrix-table" id="matrix-table">
+          <thead>
+            <tr>
+              <th style="width: 34%;">System Feature &amp; Operational Capability</th>
+              <th style="width: 14%;">Category</th>
+              <th class="center tier-basic" style="width: 16%;">🥉 Basic (Starter)</th>
+              <th class="center tier-premium" style="width: 18%;">🥈 Premium (Growth) ★</th>
+              <th class="center tier-custom" style="width: 18%;">🥇 Custom (Enterprise)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <!-- Core Inventory -->
+            <tr data-cat="Core Inventory">
+              <td><b>Target Business Scale</b><div style="font-size: 10px; color: #64748B;">Recommended operational profile</div></td>
+              <td><span class="pill pill-blue">Core Inventory</span></td>
+              <td class="center">Single Retail Shop</td>
+              <td class="center" style="background: #FFFDF8;"><b>Multi-Branch Store Chain</b></td>
+              <td class="center">Distributor / Multi-Company</td>
+            </tr>
+            <tr data-cat="Core Inventory">
+              <td><b>Specialized Tire SKU Catalog</b><div style="font-size: 10px; color: #64748B;">Brand (Bridgestone, Michelin, etc.), Size, Pattern &amp; Unit pcs</div></td>
+              <td><span class="pill pill-blue">Core Inventory</span></td>
+              <td class="center"><span class="tag-check">✓ Full Catalog</span></td>
+              <td class="center" style="background: #FFFDF8;"><span class="tag-check">✓ Full Catalog</span></td>
+              <td class="center"><span class="tag-check">✓ Full + Bulk SKU Import</span></td>
+            </tr>
+            <tr data-cat="Core Inventory">
+              <td><b>Delivery Stock In (Supplier Receipts)</b><div style="font-size: 10px; color: #64748B;">Log supplier deliveries, PO references &amp; batch additions</div></td>
+              <td><span class="pill pill-blue">Core Inventory</span></td>
+              <td class="center"><span class="tag-check">✓ Included</span></td>
+              <td class="center" style="background: #FFFDF8;"><span class="tag-check">✓ Included</span></td>
+              <td class="center"><span class="tag-check">✓ Included</span></td>
+            </tr>
+            <tr data-cat="Core Inventory">
+              <td><b>Customer Sales Stock Out</b><div style="font-size: 10px; color: #64748B;">Log sales deductions, customer notes &amp; Invoice / DR tracking</div></td>
+              <td><span class="pill pill-blue">Core Inventory</span></td>
+              <td class="center"><span class="tag-check">✓ Included</span></td>
+              <td class="center" style="background: #FFFDF8;"><span class="tag-check">✓ Included</span></td>
+              <td class="center"><span class="tag-check">✓ Included</span></td>
+            </tr>
+            <tr data-cat="Core Inventory">
+              <td><b>Real-Time Store Balance &amp; Low-Stock Alerts</b><div style="font-size: 10px; color: #64748B;">Instant stock counting per branch with critical reorder warnings</div></td>
+              <td><span class="pill pill-blue">Core Inventory</span></td>
+              <td class="center"><span class="tag-check">✓ Standard Badges</span></td>
+              <td class="center" style="background: #FFFDF8;"><span class="tag-check">✓ Configurable Thresholds</span></td>
+              <td class="center"><span class="tag-check">✓ Automated Alert Engine</span></td>
+            </tr>
+            <tr data-cat="Core Inventory">
+              <td><b>Beginning Inventory Initialization</b><div style="font-size: 10px; color: #64748B;">Establish initial physical tire counts when onboarding a store</div></td>
+              <td><span class="pill pill-blue">Core Inventory</span></td>
+              <td class="center"><span class="tag-check">✓ Included</span></td>
+              <td class="center" style="background: #FFFDF8;"><span class="tag-check">✓ Included</span></td>
+              <td class="center"><span class="tag-check">✓ Included</span></td>
+            </tr>
+
+            <!-- Transfers & Multi-Branch -->
+            <tr data-cat="Transfers & Multi-Branch">
+              <td><b>Store Branches &amp; Hub Locations Quota</b><div style="font-size: 10px; color: #64748B;">Number of physical store branches tracked concurrently</div></td>
+              <td><span class="pill pill-green">Transfers &amp; Multi-Branch</span></td>
+              <td class="center"><b>1 Branch Only</b></td>
+              <td class="center" style="background: #FFFDF8;"><b>Up to 5 Branches</b></td>
+              <td class="center"><b>Unlimited Branches</b></td>
+            </tr>
+            <tr data-cat="Transfers & Multi-Branch">
+              <td><b>Inter-Branch Transfer Pipeline</b><div style="font-size: 10px; color: #64748B;">3-stage flow: Origin Dispatch &rarr; In-Transit &rarr; Destination Receiving</div></td>
+              <td><span class="pill pill-green">Transfers &amp; Multi-Branch</span></td>
+              <td class="center"><span class="tag-no">— N/A (Single Store)</span></td>
+              <td class="center" style="background: #FFFDF8;"><span class="pill pill-green">✓ Full In-Transit Engine</span></td>
+              <td class="center"><span class="pill pill-green">✓ Intercompany Transfers</span></td>
+            </tr>
+            <tr data-cat="Transfers & Multi-Branch">
+              <td><b>Multiple Sister Companies (Multi-Tenant)</b><div style="font-size: 10px; color: #64748B;">Manage multiple distinct companies (e.g. Sun Maru, Marpe, CMR8)</div></td>
+              <td><span class="pill pill-green">Transfers &amp; Multi-Branch</span></td>
+              <td class="center">1 Company Entity</td>
+              <td class="center" style="background: #FFFDF8;">1 Company Entity</td>
+              <td class="center"><span class="pill pill-purple">✓ Multiple Sister Entities</span></td>
+            </tr>
+            <tr data-cat="Transfers & Multi-Branch">
+              <td><b>Consolidated Enterprise Overview</b><div style="font-size: 10px; color: #64748B;">Consolidated multi-company scope filter to inspect total group stock</div></td>
+              <td><span class="pill pill-green">Transfers &amp; Multi-Branch</span></td>
+              <td class="center"><span class="tag-no">— Single Store</span></td>
+              <td class="center" style="background: #FFFDF8;"><span class="tag-check">✓ All Branches Scope</span></td>
+              <td class="center"><span class="pill pill-purple">✓ Group Consolidated Scope</span></td>
+            </tr>
+
+            <!-- AI & Analytics -->
+            <tr data-cat="AI & Analytics">
+              <td><b>AI Conversational Stock Advisor</b><div style="font-size: 10px; color: #64748B;">Natural-language AI assistant for stock inquiries &amp; restocking plans</div></td>
+              <td><span class="pill pill-amber">AI &amp; Analytics</span></td>
+              <td class="center"><span class="tag-no">— Locked / Upgrade</span></td>
+              <td class="center" style="background: #FFFDF8;"><span class="pill pill-green">✓ Full AI Advisor</span></td>
+              <td class="center"><span class="pill pill-green">✓ Full AI + Custom Prompts</span></td>
+            </tr>
+            <tr data-cat="AI & Analytics">
+              <td><b>Sales Velocity &amp; 30-Day Restock Forecasting</b><div style="font-size: 10px; color: #64748B;">Analyzes sales velocity to compute replenishment order quantities</div></td>
+              <td><span class="pill pill-amber">AI &amp; Analytics</span></td>
+              <td class="center"><span class="tag-no">— Basic Stock Levels</span></td>
+              <td class="center" style="background: #FFFDF8;"><span class="tag-check">✓ Automated Forecasts</span></td>
+              <td class="center"><span class="tag-check">✓ Dynamic Seasonal Forecasts</span></td>
+            </tr>
+            <tr data-cat="AI & Analytics">
+              <td><b>Depletion Countdown Timers</b><div style="font-size: 10px; color: #64748B;">Estimates exact days remaining before popular sizes run out of stock</div></td>
+              <td><span class="pill pill-amber">AI &amp; Analytics</span></td>
+              <td class="center"><span class="tag-no">— Manual Calculation</span></td>
+              <td class="center" style="background: #FFFDF8;"><span class="tag-check">✓ Depletion Estimates</span></td>
+              <td class="center"><span class="tag-check">✓ Overseas Shipping Buffers</span></td>
+            </tr>
+
+            <!-- Mobile & Device -->
+            <tr data-cat="Mobile & Device">
+              <td><b>Standalone Android App (.APK)</b><div style="font-size: 10px; color: #64748B;">Native APK with direct login, desktop isolation &amp; full screen</div></td>
+              <td><span class="pill pill-purple">Mobile &amp; Device</span></td>
+              <td class="center"><span class="tag-no">Mobile Web Browser</span></td>
+              <td class="center" style="background: #FFFDF8;"><span class="tag-check">✓ Android APK Included</span></td>
+              <td class="center"><span class="pill pill-purple">✓ White-Label Custom APK</span></td>
+            </tr>
+            <tr data-cat="Mobile & Device">
+              <td><b>Barcode &amp; QR Code Hardware / Camera Scan</b><div style="font-size: 10px; color: #64748B;">Scan tire label barcodes directly on mobile to check in/out</div></td>
+              <td><span class="pill pill-purple">Mobile &amp; Device</span></td>
+              <td class="center"><span class="tag-no">— Manual SKU Search</span></td>
+              <td class="center" style="background: #FFFDF8;"><span class="tag-check">✓ Phone Camera Scanning</span></td>
+              <td class="center"><span class="tag-check">✓ Industrial Barcode Scanners</span></td>
+            </tr>
+
+            <!-- Security & Governance -->
+            <tr data-cat="Security & Governance">
+              <td><b>Staff User Accounts &amp; Seats Quota</b><div style="font-size: 10px; color: #64748B;">Authorized concurrent user logins with scoped permissions</div></td>
+              <td><span class="pill pill-blue">Security &amp; Governance</span></td>
+              <td class="center">1 Admin + 1 Staff</td>
+              <td class="center" style="background: #FFFDF8;">Up to 10 Accounts</td>
+              <td class="center">Unlimited Staff Accounts</td>
+            </tr>
+            <tr data-cat="Security & Governance">
+              <td><b>Stock Adjustment Approval Workflow</b><div style="font-size: 10px; color: #64748B;">Requires manager authorization before altering stock discrepancies</div></td>
+              <td><span class="pill pill-blue">Security &amp; Governance</span></td>
+              <td class="center">Direct Admin Adjustments</td>
+              <td class="center" style="background: #FFFDF8;"><span class="pill pill-amber">✓ Manager Approval Required</span></td>
+              <td class="center"><span class="pill pill-amber">✓ Dual-Authorization Rules</span></td>
+            </tr>
+            <tr data-cat="Security & Governance">
+              <td><b>QuickBooks-Style Role-Based Access Control</b><div style="font-size: 10px; color: #64748B;">Branch-specific user scoping, hiding unassigned store locations</div></td>
+              <td><span class="pill pill-blue">Security &amp; Governance</span></td>
+              <td class="center">Standard Staff / Admin</td>
+              <td class="center" style="background: #FFFDF8;"><span class="tag-check">✓ Granular Branch Scoping</span></td>
+              <td class="center"><span class="tag-check">✓ Custom Role Matrix</span></td>
+            </tr>
+            <tr data-cat="Security & Governance">
+              <td><b>Data Export Capabilities</b><div style="font-size: 10px; color: #64748B;">Spreadsheet and printable formats for store inventory audits</div></td>
+              <td><span class="pill pill-blue">Security &amp; Governance</span></td>
+              <td class="center">Print &amp; PDF Ledgers</td>
+              <td class="center" style="background: #FFFDF8;"><span class="tag-check">✓ Excel, CSV, &amp; PDF</span></td>
+              <td class="center"><span class="tag-check">✓ Excel, CSV, PDF &amp; API</span></td>
+            </tr>
+            <tr data-cat="Security & Governance">
+              <td><b>Tamper-Proof Audit Trail Logging</b><div style="font-size: 10px; color: #64748B;">Logs every transaction with user ID, store, IP &amp; timestamp</div></td>
+              <td><span class="pill pill-blue">Security &amp; Governance</span></td>
+              <td class="center">90 Days Retention</td>
+              <td class="center" style="background: #FFFDF8;">1–2 Years Retention</td>
+              <td class="center">Unlimited Archive Retention</td>
+            </tr>
+            <tr data-cat="Security & Governance">
+              <td><b>Bulk CSV &amp; Excel Master Importer</b><div style="font-size: 10px; color: #64748B;">Batch import full tire catalogs, pricing lists &amp; mass stock updates</div></td>
+              <td><span class="pill pill-blue">Security &amp; Governance</span></td>
+              <td class="center"><span class="tag-no">— N/A</span></td>
+              <td class="center" style="background: #FFFDF8;"><span class="tag-no">— Standard Reports</span></td>
+              <td class="center"><span class="pill pill-purple">✓ Automated Bulk Master Importer</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Technical Infrastructure Callout -->
+    <div class="tech-box">
+      <div class="tech-title">Technical Architecture &amp; Security Standards (Included Across All Plans)</div>
+      <div class="tech-grid">
+        <div><b>Strict Row-Level Scoping:</b> Database isolation ensures complete confidentiality between store branches and sister business entities.</div>
+        <div><b>Tamper-Proof Audit Logging:</b> Continuous automatic capture of user identity, IP address, and exact timestamps on every transaction.</div>
+        <div><b>Touch &amp; Mobile Optimized:</b> High-speed responsive web design tailored for warehouse terminals, barcode scanners, and cashier tablets.</div>
+      </div>
+    </div>
+
+    <!-- Page Footer -->
+    <div class="page-footer">
+      <div>
+        <b>KM Castillo Software Solutions</b> • Tire Inventory Management System
+      </div>
+      <div>
+        Confidential Commercial Architecture • Software Licensing Specification
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="copy-toast">
+    ✓ Custom Plan Specification copied to clipboard!
+  </div>
+
+  <script>
+    // Global state
+    let activeCategory = 'all';
+    let calculatedTier = 'premium';
+
+    function runCalculator() {
+      const branches = parseInt(document.getElementById('input-branches').value, 10);
+      const users = parseInt(document.getElementById('input-users').value, 10);
+      
+      const transfers = document.getElementById('chk-transfers').checked;
+      const ai = document.getElementById('chk-ai').checked;
+      const apk = document.getElementById('chk-apk').checked;
+      const multicomp = document.getElementById('chk-multicomp').checked;
+      const approval = document.getElementById('chk-approval').checked;
+      const bulkImport = document.getElementById('chk-bulk').checked;
+
+      // Update badge labels
+      document.getElementById('val-branches').textContent = branches + (branches === 1 ? ' Branch' : ' Branches');
+      document.getElementById('val-users').textContent = users + (users === 1 ? ' User' : ' Users');
+
+      let tier = 'basic';
+      const reasons = [];
+
+      // Logic for Custom (Tier 3)
+      if (branches > 5 || users > 10 || multicomp || bulkImport) {
+        tier = 'custom';
+        if (branches > 5) reasons.push(branches + ' branches exceeds standard multi-branch tier (max 5)');
+        if (users > 10) reasons.push(users + ' staff accounts requires enterprise unlimited seat pool');
+        if (multicomp) reasons.push('Multiple Sister Companies (e.g. Sun Maru, Marpe, CMR8) require enterprise multi-tenancy');
+        if (bulkImport) reasons.push('Bulk CSV/Excel master catalog importer selected');
+      }
+      // Logic for Premium (Tier 2)
+      else if (branches > 1 || users > 2 || transfers || ai || apk || approval) {
+        tier = 'premium';
+        if (branches > 1) reasons.push(branches + ' branch locations require multi-branch sync (up to 5)');
+        if (users > 2) reasons.push(users + ' user accounts require expanded role-based access control (up to 10)');
+        if (transfers) reasons.push('Inter-Branch Stock Transfer Engine required');
+        if (ai) reasons.push('AI Predictive Stock Advisor & Restock Forecasting enabled');
+        if (apk) reasons.push('Standalone Android APK & Barcode Scanner selected');
+        if (approval) reasons.push('Stock Adjustment Approval Workflow required');
+      }
+      // Logic for Basic (Tier 1)
+      else {
+        tier = 'basic';
+        reasons.push('Single retail tire store operation');
+        reasons.push(users + ' user accounts fit within starter limit (max 2)');
+        reasons.push('Core Stock In/Out and balance reporting needs only');
+      }
+
+      calculatedTier = tier;
+      renderRecommendation(tier, reasons);
+      setFocusedTier(tier);
+    }
+
+    function renderRecommendation(tier, reasons) {
+      const card = document.getElementById('rec-card');
+      const badge = document.getElementById('rec-badge');
+      const title = document.getElementById('rec-title');
+      const desc = document.getElementById('rec-desc');
+      const list = document.getElementById('rec-reasons');
+
+      list.innerHTML = reasons.map(r => '<li>' + r + '</li>').join('');
+
+      if (tier === 'basic') {
+        badge.textContent = 'RECOMMENDED: BASIC PLAN';
+        badge.style.background = '#475569';
+        badge.style.color = '#FFFFFF';
+        title.textContent = '🥉 Basic Plan';
+        desc.textContent = 'Starter setup for a single retail tire store. Includes tire SKU catalog, supplier delivery receipts, sales logging, and real-time stock balances.';
+        card.style.borderColor = '#64748B';
+      } else if (tier === 'premium') {
+        badge.textContent = 'RECOMMENDED: PREMIUM PLAN';
+        badge.style.background = '#C5A059';
+        badge.style.color = '#0B132B';
+        title.textContent = '🥈 Premium Plan';
+        desc.textContent = 'The multi-branch powerhouse. Includes inter-branch transfer pipeline with in-transit tracking, conversational AI forecasting, Android APK, and manager adjustment approvals.';
+        card.style.borderColor = '#C5A059';
+      } else {
+        badge.textContent = 'RECOMMENDED: CUSTOM ENTERPRISE';
+        badge.style.background = '#7C3AED';
+        badge.style.color = '#FFFFFF';
+        title.textContent = '🥇 Custom Enterprise';
+        desc.textContent = 'Enterprise architecture for wholesale distributors or owners managing multiple sister companies (Sun Maru, Marpe, CMR8) with unlimited stores, group consolidated stock views, and bulk catalog tools.';
+        card.style.borderColor = '#7C3AED';
+      }
+    }
+
+    function setFocusedTier(tier, fromUserClick = false) {
+      calculatedTier = tier;
+      const cards = {
+        basic: document.getElementById('card-basic'),
+        premium: document.getElementById('card-premium'),
+        custom: document.getElementById('card-custom')
+      };
+
+      Object.keys(cards).forEach(k => {
+        if (k === tier) {
+          cards[k].classList.add('selected-tier');
+        } else {
+          cards[k].classList.remove('selected-tier');
+        }
+      });
+
+      if (fromUserClick) {
+        const reasonsMap = {
+          basic: [
+            'Single store operation focused',
+            'Up to 2 staff accounts (1 Admin + 1 Staff)',
+            'Essential stock in/out and low-stock monitoring'
+          ],
+          premium: [
+            'Multi-branch transfer engine with in-transit tracking',
+            'Stock adjustment approval workflow',
+            'AI predictive inventory advisor & restock forecast',
+            'Standalone Android APK with camera barcode scanning'
+          ],
+          custom: [
+            'Multiple sister companies under one enterprise login',
+            'Unlimited branches, hubs and staff user pool',
+            'Consolidated group rollups & bulk master inventory import'
+          ]
+        };
+        renderRecommendation(tier, reasonsMap[tier]);
+      }
+    }
+
+    function scrollToMatrix() {
+      document.getElementById('matrix-section').scrollIntoView({ behavior: 'smooth' });
+    }
+
+    function filterCategory(cat, btn) {
+      activeCategory = cat;
+      const buttons = document.querySelectorAll('.category-pills .cat-btn');
+      buttons.forEach(b => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      filterMatrix();
+    }
+
+    function filterMatrix() {
+      const search = (document.getElementById('matrix-search').value || '').toLowerCase().trim();
+      const rows = document.querySelectorAll('#matrix-table tbody tr');
+
+      rows.forEach(row => {
+        const cat = row.getAttribute('data-cat');
+        const text = row.textContent.toLowerCase();
+
+        const matchCat = (activeCategory === 'all' || cat === activeCategory);
+        const matchSearch = (!search || text.includes(search));
+
+        if (matchCat && matchSearch) {
+          row.style.display = '';
+        } else {
+          row.style.display = 'none';
+        }
+      });
+    }
+
+    function copyPlanSummary() {
+      const branches = document.getElementById('input-branches').value;
+      const users = document.getElementById('input-users').value;
+      const tierName = calculatedTier.toUpperCase();
+
+      const summary = 
+`KM CASTILLO TIRE INVENTORY SYSTEM - SUBSCRIPTION SPECIFICATION
+=============================================================
+Calculated Tier Recommendation: ${tierName} PLAN
+Number of Store Branches: ${branches}
+Staff / User Accounts: ${users}
+Inter-Branch Transfers: ${document.getElementById('chk-transfers').checked ? 'YES' : 'NO'}
+AI Predictive Advisor: ${document.getElementById('chk-ai').checked ? 'YES' : 'NO'}
+Standalone Android APK: ${document.getElementById('chk-apk').checked ? 'YES' : 'NO'}
+Multiple Sister Companies: ${document.getElementById('chk-multicomp').checked ? 'YES' : 'NO'}
+Adjustment Approvals: ${document.getElementById('chk-approval').checked ? 'YES' : 'NO'}
+Bulk Master Import: ${document.getElementById('chk-bulk').checked ? 'YES' : 'NO'}
+=============================================================
+Reference Document: KM Castillo Tire Inventory System Plan Explorer`;
+
+      navigator.clipboard.writeText(summary).then(() => {
+        const toast = document.getElementById('copy-toast');
+        toast.style.display = 'block';
+        setTimeout(() => {
+          toast.style.display = 'none';
+        }, 3000);
+      }).catch(err => {
+        alert('Specification:\n\n' + summary);
+      });
+    }
+
+    // Initialize calculator on load
+    runCalculator();
+  </script>
+
+</body>
+</html>

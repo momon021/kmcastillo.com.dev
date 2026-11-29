@@ -1,0 +1,24 @@
+#view-ledgerline .ll-table-header { flex-wrap: wrap; gap: 12px; }
+#view-ledgerline .ll-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#view-ledgerline .ll-filters { display: flex; flex-wrap: wrap; gap: 12px; padding: 16px 20px; }
+#view-ledgerline .ll-filters[hidden], #view-ledgerline [hidden] { display: none; }
+#view-ledgerline .form-field { flex: 1 1 150px; min-width: 0; }
+#view-ledgerline .form-field input, #view-ledgerline .form-field select { width: 100%; }
+#view-ledgerline .ll-empty { padding: 16px 20px; color: var(--text-muted); }
+#view-ledgerline .ll-error { color: #a12227; }
+#view-ledgerline .ll-error:empty { display: none; }
+#view-ledgerline .ll-grid { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
+#view-ledgerline .ll-line { margin-bottom: 12px; }
+#view-ledgerline .ll-line .form-field:first-child { flex-grow: 2; }
+#view-ledgerline .ll-record { border: 0; background: transparent; padding: 0; cursor: pointer; }
+#view-ledgerline .ll-detail-form { display: grid; gap: 14px; }
+#view-ledgerline .ll-detail-form fieldset { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; }
+#ll-dialog { width: min(860px, calc(100% - 24px)); max-height: 92vh; }
+#ll-dialog .dialog-body > * + * { margin-top: 12px; }
+#ll-dialog .dialog-body { overflow: auto; }
+@media print {
+  body:has(#ll-dialog[open]) * { visibility: hidden; }
+  body:has(#ll-dialog[open]) #ll-dialog, body:has(#ll-dialog[open]) #ll-dialog * { visibility: visible; }
+  body:has(#ll-dialog[open]) #ll-dialog { position: absolute; inset: 0 auto auto 0; width: 100%; max-width: none; max-height: none; box-shadow: none; border: 0; }
+  body:has(#ll-dialog[open]) #ll-dialog button, #ll-dialog::backdrop { display: none; }
+}

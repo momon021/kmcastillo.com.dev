@@ -1,0 +1,74 @@
+# ==============================================================================
+# KM Castillo Tax & Accounting Services (kmcastillo.com) - Root Router & Security
+# ==============================================================================
+
+# 1. Primary Directory Indexes
+DirectoryIndex index.php index.html
+
+# 2. Disable Directory Browsing
+Options -Indexes
+
+# 3. Protect Sensitive Configuration, Logs, and Database Files
+<FilesMatch "(^#.*#|\.(bak|conf|dist|fla|in[ci]|log|psd|sh|sql|sw[op]|md|txt)|~|config\.php|composer\.json|package(-lock)?\.json)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# 3b. Explicitly Allow Web App Manifests (PWA & Desktop Software Icons)
+<Files "manifest.json">
+    <IfModule mod_authz_core.c>
+        Require all granted
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Allow from all
+    </IfModule>
+    <IfModule mod_mime.c>
+        AddType application/manifest+json .json
+    </IfModule>
+</Files>
+
+# 4. Security Headers
+<IfModule mod_headers.c>
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set X-XSS-Protection "1; mode=block"
+</IfModule>
+
+# 5. Root Stealth Routing to "KMC Website/" & System Pass-Through
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Block Common Malicious Query String Injections
+    RewriteCond %{QUERY_STRING} (<|%3C).*script.*(>|%3E) [NC,OR]
+    RewriteCond %{QUERY_STRING} GLOBALS(=|\[|\%[0-9A-Z]{0,2}) [OR]
+    RewriteCond %{QUERY_STRING} _REQUEST(=|\[|\%[0-9A-Z]{0,2}) [OR]
+    RewriteCond %{QUERY_STRING} (union.*select|concat.*\(|information_schema|benchmark\(|sleep\() [NC]
+    RewriteRule .* - [F,L]
+
+    # Clean URL routing for login and download_page
+    RewriteRule ^login/?$ "login.php" [L,QSA]
+    RewriteRule ^download_page/?$ "KMC Website/download_page/index.php" [L,QSA]
+
+    # Seamless Compatibility for Existing Installed Android APK & iPhone Web Clips
+    RewriteRule ^tax_accounting_inventory/(.*)$ "Inventory System/Tire_Inventory/$1" [L,QSA]
+    RewriteRule ^GMFOTBS_inventory/(.*)$ "Inventory System/MainSource_Inventory/$1" [L,QSA]
+
+    # Passthrough: Real root directories (Inventory System, KMC_ECO_System, KMC Website)
+    RewriteCond %{REQUEST_URI} (Inventory[\s%20\+]+System|KMC_ECO_System|KMC[\s%20\+]+Website) [NC]
+    RewriteRule ^ - [L]
+
+    # Passthrough: Real files existing directly in root (e.g. login_dispatch.php)
+    RewriteCond %{REQUEST_FILENAME} -f [OR]
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^ - [L]
+
+    # Stealth Rewrite: Silently serve all website pages and assets from "KMC Website/"
+    RewriteRule ^(.*)$ "KMC Website/$1" [L,QSA]
+</IfModule>

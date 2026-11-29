@@ -1,0 +1,926 @@
+{
+    "coa": [
+        {
+            "code": "1010",
+            "name": "Cash in Bank - UnionBank \/ BPI",
+            "type": "Asset",
+            "detail": "Bank"
+        },
+        {
+            "code": "1100",
+            "name": "Accounts Receivable",
+            "type": "Asset",
+            "detail": "Accounts Receivable"
+        },
+        {
+            "code": "1150",
+            "name": "Merchandise \/ Tire Inventory",
+            "type": "Asset",
+            "detail": "Other Current Assets"
+        },
+        {
+            "code": "1200",
+            "name": "Input VAT (12% Recoverable)",
+            "type": "Asset",
+            "detail": "Other Current Assets"
+        },
+        {
+            "code": "1210",
+            "name": "Creditable Withholding Tax (BIR 2307)",
+            "type": "Asset",
+            "detail": "Other Current Assets"
+        },
+        {
+            "code": "1500",
+            "name": "Property & Office Equipment",
+            "type": "Asset",
+            "detail": "Fixed Assets"
+        },
+        {
+            "code": "2000",
+            "name": "Accounts Payable",
+            "type": "Liability",
+            "detail": "Accounts Payable"
+        },
+        {
+            "code": "2100",
+            "name": "Output VAT Payable (12%)",
+            "type": "Liability",
+            "detail": "Other Current Liabilities"
+        },
+        {
+            "code": "2110",
+            "name": "Expanded Withholding Tax Payable (0619E\/1601EQ)",
+            "type": "Liability",
+            "detail": "Other Current Liabilities"
+        },
+        {
+            "code": "2120",
+            "name": "Withholding Tax on Compensation (1601C)",
+            "type": "Liability",
+            "detail": "Other Current Liabilities"
+        },
+        {
+            "code": "2130",
+            "name": "SSS, PhilHealth & Pag-IBIG Contributions Payable",
+            "type": "Liability",
+            "detail": "Other Current Liabilities"
+        },
+        {
+            "code": "3000",
+            "name": "Capital \/ Retained Earnings",
+            "type": "Equity",
+            "detail": "Owner's Equity"
+        },
+        {
+            "code": "4000",
+            "name": "Sales \/ Service Revenue (VATable)",
+            "type": "Income",
+            "detail": "Service\/Fee Income"
+        },
+        {
+            "code": "5000",
+            "name": "Cost of Goods Sold \/ Direct Cost",
+            "type": "COGS",
+            "detail": "Supplies & Materials"
+        },
+        {
+            "code": "6000",
+            "name": "Rent Expense (5% EWT)",
+            "type": "Expense",
+            "detail": "Rent or Lease"
+        },
+        {
+            "code": "6100",
+            "name": "Salaries & Wages Expense",
+            "type": "Expense",
+            "detail": "Payroll Expenses"
+        },
+        {
+            "code": "6200",
+            "name": "Professional & Retainer Fees (10% EWT)",
+            "type": "Expense",
+            "detail": "Legal & Professional Fees"
+        },
+        {
+            "code": "6300",
+            "name": "Utilities, Electricity & Internet",
+            "type": "Expense",
+            "detail": "Utilities"
+        },
+        {
+            "code": "6400",
+            "name": "Taxes, Permits & SEC\/BIR Licenses",
+            "type": "Expense",
+            "detail": "Taxes Paid"
+        }
+    ],
+    "clients": {
+        "Sun Maru Enterprise": [
+            {
+                "id": "POS-SYNC-955",
+                "date": "2026-11-16",
+                "type": "POS & Inventory Sync",
+                "ref": "TIRE-POS-1116",
+                "payee": "Sun Maru Enterprise (POS & Multi-Branch Stock Sync)",
+                "memo": "Automated POS Sales, Output VAT & Cost of Goods Sold (COGS) sync from KMC Inventory System",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "1010",
+                        "debit": 168000,
+                        "credit": 0,
+                        "tax": "POS Cash\/Bank"
+                    },
+                    {
+                        "account": "4000",
+                        "debit": 0,
+                        "credit": 150000,
+                        "tax": "12% Output VAT"
+                    },
+                    {
+                        "account": "2100",
+                        "debit": 0,
+                        "credit": 18000,
+                        "tax": "12% Output VAT"
+                    },
+                    {
+                        "account": "5000",
+                        "debit": 92000,
+                        "credit": 0,
+                        "tax": "COGS"
+                    },
+                    {
+                        "account": "1150",
+                        "debit": 0,
+                        "credit": 92000,
+                        "tax": "Inventory Asset"
+                    }
+                ]
+            },
+            {
+                "id": "JE-2026-001",
+                "date": "2026-11-02",
+                "type": "Journal Entry",
+                "ref": "INIT-CAP",
+                "payee": "Sun Maru Enterprise (Initial Working Capital)",
+                "memo": "Opening working capital & bank balance setup in QBO",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "1010",
+                        "debit": 850000,
+                        "credit": 0,
+                        "tax": "Out of Scope"
+                    },
+                    {
+                        "account": "3000",
+                        "debit": 0,
+                        "credit": 850000,
+                        "tax": "Out of Scope"
+                    }
+                ]
+            },
+            {
+                "id": "INV-2026-101",
+                "date": "2026-11-05",
+                "type": "Sales \/ Invoice",
+                "ref": "OR-4401",
+                "payee": "Corporate B2B Customer",
+                "memo": "Monthly vatable sales revenue collected in bank (12% Output VAT)",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "1010",
+                        "debit": 560000,
+                        "credit": 0,
+                        "tax": "None"
+                    },
+                    {
+                        "account": "4000",
+                        "debit": 0,
+                        "credit": 500000,
+                        "tax": "12% Output VAT"
+                    },
+                    {
+                        "account": "2100",
+                        "debit": 0,
+                        "credit": 60000,
+                        "tax": "12% Output VAT"
+                    }
+                ]
+            },
+            {
+                "id": "EXP-2026-201",
+                "date": "2026-11-08",
+                "type": "Expense \/ Bill",
+                "ref": "CV-8812",
+                "payee": "Rosas Commercial Properties Inc.",
+                "memo": "Monthly office\/store rent with 12% Input VAT and 5% EWT (BIR 0619E)",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "6000",
+                        "debit": 60000,
+                        "credit": 0,
+                        "tax": "12% Input VAT"
+                    },
+                    {
+                        "account": "1200",
+                        "debit": 7200,
+                        "credit": 0,
+                        "tax": "12% Input VAT"
+                    },
+                    {
+                        "account": "2110",
+                        "debit": 0,
+                        "credit": 3000,
+                        "tax": "5% EWT (WC100)"
+                    },
+                    {
+                        "account": "1010",
+                        "debit": 0,
+                        "credit": 64200,
+                        "tax": "None"
+                    }
+                ]
+            },
+            {
+                "id": "EXP-2026-202",
+                "date": "2026-11-09",
+                "type": "Expense \/ Bill",
+                "ref": "SOA-243013",
+                "payee": "K.M. Castillo Tax and Accounting Services",
+                "memo": "Accounting setup & monthly inventory system subscription (10% EWT)",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "6200",
+                        "debit": 16000,
+                        "credit": 0,
+                        "tax": "10% EWT (WC010)"
+                    },
+                    {
+                        "account": "2110",
+                        "debit": 0,
+                        "credit": 1600,
+                        "tax": "10% EWT (WC010)"
+                    },
+                    {
+                        "account": "1010",
+                        "debit": 0,
+                        "credit": 14400,
+                        "tax": "None"
+                    }
+                ]
+            },
+            {
+                "id": "EXP-2026-203",
+                "date": "2026-11-15",
+                "type": "Payroll Journal",
+                "ref": "PAY-1115",
+                "payee": "Staff Payroll Cutoff",
+                "memo": "Semi-monthly payroll with 1601C withholding tax & statutory deductions",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "6100",
+                        "debit": 145000,
+                        "credit": 0,
+                        "tax": "Compensation"
+                    },
+                    {
+                        "account": "2120",
+                        "debit": 0,
+                        "credit": 8400,
+                        "tax": "1601C WHT"
+                    },
+                    {
+                        "account": "2130",
+                        "debit": 0,
+                        "credit": 11600,
+                        "tax": "SSS\/PHIC\/HDMF"
+                    },
+                    {
+                        "account": "1010",
+                        "debit": 0,
+                        "credit": 125000,
+                        "tax": "None"
+                    }
+                ]
+            }
+        ],
+        "Marpe Logistics Corp": [
+            {
+                "id": "JE-2026-001",
+                "date": "2026-11-02",
+                "type": "Journal Entry",
+                "ref": "INIT-CAP",
+                "payee": "Marpe Logistics Corp (Initial Working Capital)",
+                "memo": "Opening working capital & bank balance setup in QBO",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "1010",
+                        "debit": 850000,
+                        "credit": 0,
+                        "tax": "Out of Scope"
+                    },
+                    {
+                        "account": "3000",
+                        "debit": 0,
+                        "credit": 850000,
+                        "tax": "Out of Scope"
+                    }
+                ]
+            },
+            {
+                "id": "INV-2026-101",
+                "date": "2026-11-05",
+                "type": "Sales \/ Invoice",
+                "ref": "OR-4401",
+                "payee": "Corporate B2B Customer",
+                "memo": "Monthly vatable sales revenue collected in bank (12% Output VAT)",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "1010",
+                        "debit": 560000,
+                        "credit": 0,
+                        "tax": "None"
+                    },
+                    {
+                        "account": "4000",
+                        "debit": 0,
+                        "credit": 500000,
+                        "tax": "12% Output VAT"
+                    },
+                    {
+                        "account": "2100",
+                        "debit": 0,
+                        "credit": 60000,
+                        "tax": "12% Output VAT"
+                    }
+                ]
+            },
+            {
+                "id": "EXP-2026-201",
+                "date": "2026-11-08",
+                "type": "Expense \/ Bill",
+                "ref": "CV-8812",
+                "payee": "Rosas Commercial Properties Inc.",
+                "memo": "Monthly office\/store rent with 12% Input VAT and 5% EWT (BIR 0619E)",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "6000",
+                        "debit": 60000,
+                        "credit": 0,
+                        "tax": "12% Input VAT"
+                    },
+                    {
+                        "account": "1200",
+                        "debit": 7200,
+                        "credit": 0,
+                        "tax": "12% Input VAT"
+                    },
+                    {
+                        "account": "2110",
+                        "debit": 0,
+                        "credit": 3000,
+                        "tax": "5% EWT (WC100)"
+                    },
+                    {
+                        "account": "1010",
+                        "debit": 0,
+                        "credit": 64200,
+                        "tax": "None"
+                    }
+                ]
+            },
+            {
+                "id": "EXP-2026-202",
+                "date": "2026-11-09",
+                "type": "Expense \/ Bill",
+                "ref": "SOA-243013",
+                "payee": "K.M. Castillo Tax and Accounting Services",
+                "memo": "Accounting setup & monthly inventory system subscription (10% EWT)",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "6200",
+                        "debit": 16000,
+                        "credit": 0,
+                        "tax": "10% EWT (WC010)"
+                    },
+                    {
+                        "account": "2110",
+                        "debit": 0,
+                        "credit": 1600,
+                        "tax": "10% EWT (WC010)"
+                    },
+                    {
+                        "account": "1010",
+                        "debit": 0,
+                        "credit": 14400,
+                        "tax": "None"
+                    }
+                ]
+            },
+            {
+                "id": "EXP-2026-203",
+                "date": "2026-11-15",
+                "type": "Payroll Journal",
+                "ref": "PAY-1115",
+                "payee": "Staff Payroll Cutoff",
+                "memo": "Semi-monthly payroll with 1601C withholding tax & statutory deductions",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "6100",
+                        "debit": 145000,
+                        "credit": 0,
+                        "tax": "Compensation"
+                    },
+                    {
+                        "account": "2120",
+                        "debit": 0,
+                        "credit": 8400,
+                        "tax": "1601C WHT"
+                    },
+                    {
+                        "account": "2130",
+                        "debit": 0,
+                        "credit": 11600,
+                        "tax": "SSS\/PHIC\/HDMF"
+                    },
+                    {
+                        "account": "1010",
+                        "debit": 0,
+                        "credit": 125000,
+                        "tax": "None"
+                    }
+                ]
+            }
+        ],
+        "CMR8 Trading Inc.": [
+            {
+                "id": "JE-2026-001",
+                "date": "2026-11-02",
+                "type": "Journal Entry",
+                "ref": "INIT-CAP",
+                "payee": "CMR8 Trading Inc. (Initial Working Capital)",
+                "memo": "Opening working capital & bank balance setup in QBO",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "1010",
+                        "debit": 850000,
+                        "credit": 0,
+                        "tax": "Out of Scope"
+                    },
+                    {
+                        "account": "3000",
+                        "debit": 0,
+                        "credit": 850000,
+                        "tax": "Out of Scope"
+                    }
+                ]
+            },
+            {
+                "id": "INV-2026-101",
+                "date": "2026-11-05",
+                "type": "Sales \/ Invoice",
+                "ref": "OR-4401",
+                "payee": "Corporate B2B Customer",
+                "memo": "Monthly vatable sales revenue collected in bank (12% Output VAT)",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "1010",
+                        "debit": 560000,
+                        "credit": 0,
+                        "tax": "None"
+                    },
+                    {
+                        "account": "4000",
+                        "debit": 0,
+                        "credit": 500000,
+                        "tax": "12% Output VAT"
+                    },
+                    {
+                        "account": "2100",
+                        "debit": 0,
+                        "credit": 60000,
+                        "tax": "12% Output VAT"
+                    }
+                ]
+            },
+            {
+                "id": "EXP-2026-201",
+                "date": "2026-11-08",
+                "type": "Expense \/ Bill",
+                "ref": "CV-8812",
+                "payee": "Rosas Commercial Properties Inc.",
+                "memo": "Monthly office\/store rent with 12% Input VAT and 5% EWT (BIR 0619E)",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "6000",
+                        "debit": 60000,
+                        "credit": 0,
+                        "tax": "12% Input VAT"
+                    },
+                    {
+                        "account": "1200",
+                        "debit": 7200,
+                        "credit": 0,
+                        "tax": "12% Input VAT"
+                    },
+                    {
+                        "account": "2110",
+                        "debit": 0,
+                        "credit": 3000,
+                        "tax": "5% EWT (WC100)"
+                    },
+                    {
+                        "account": "1010",
+                        "debit": 0,
+                        "credit": 64200,
+                        "tax": "None"
+                    }
+                ]
+            },
+            {
+                "id": "EXP-2026-202",
+                "date": "2026-11-09",
+                "type": "Expense \/ Bill",
+                "ref": "SOA-243013",
+                "payee": "K.M. Castillo Tax and Accounting Services",
+                "memo": "Accounting setup & monthly inventory system subscription (10% EWT)",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "6200",
+                        "debit": 16000,
+                        "credit": 0,
+                        "tax": "10% EWT (WC010)"
+                    },
+                    {
+                        "account": "2110",
+                        "debit": 0,
+                        "credit": 1600,
+                        "tax": "10% EWT (WC010)"
+                    },
+                    {
+                        "account": "1010",
+                        "debit": 0,
+                        "credit": 14400,
+                        "tax": "None"
+                    }
+                ]
+            },
+            {
+                "id": "EXP-2026-203",
+                "date": "2026-11-15",
+                "type": "Payroll Journal",
+                "ref": "PAY-1115",
+                "payee": "Staff Payroll Cutoff",
+                "memo": "Semi-monthly payroll with 1601C withholding tax & statutory deductions",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "6100",
+                        "debit": 145000,
+                        "credit": 0,
+                        "tax": "Compensation"
+                    },
+                    {
+                        "account": "2120",
+                        "debit": 0,
+                        "credit": 8400,
+                        "tax": "1601C WHT"
+                    },
+                    {
+                        "account": "2130",
+                        "debit": 0,
+                        "credit": 11600,
+                        "tax": "SSS\/PHIC\/HDMF"
+                    },
+                    {
+                        "account": "1010",
+                        "debit": 0,
+                        "credit": 125000,
+                        "tax": "None"
+                    }
+                ]
+            }
+        ],
+        "Golden Horizon Retail Corp.": [
+            {
+                "id": "JE-2026-001",
+                "date": "2026-11-02",
+                "type": "Journal Entry",
+                "ref": "INIT-CAP",
+                "payee": "Golden Horizon Retail Corp. (Initial Working Capital)",
+                "memo": "Opening working capital & bank balance setup in QBO",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "1010",
+                        "debit": 850000,
+                        "credit": 0,
+                        "tax": "Out of Scope"
+                    },
+                    {
+                        "account": "3000",
+                        "debit": 0,
+                        "credit": 850000,
+                        "tax": "Out of Scope"
+                    }
+                ]
+            },
+            {
+                "id": "INV-2026-101",
+                "date": "2026-11-05",
+                "type": "Sales \/ Invoice",
+                "ref": "OR-4401",
+                "payee": "Corporate B2B Customer",
+                "memo": "Monthly vatable sales revenue collected in bank (12% Output VAT)",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "1010",
+                        "debit": 560000,
+                        "credit": 0,
+                        "tax": "None"
+                    },
+                    {
+                        "account": "4000",
+                        "debit": 0,
+                        "credit": 500000,
+                        "tax": "12% Output VAT"
+                    },
+                    {
+                        "account": "2100",
+                        "debit": 0,
+                        "credit": 60000,
+                        "tax": "12% Output VAT"
+                    }
+                ]
+            },
+            {
+                "id": "EXP-2026-201",
+                "date": "2026-11-08",
+                "type": "Expense \/ Bill",
+                "ref": "CV-8812",
+                "payee": "Rosas Commercial Properties Inc.",
+                "memo": "Monthly office\/store rent with 12% Input VAT and 5% EWT (BIR 0619E)",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "6000",
+                        "debit": 60000,
+                        "credit": 0,
+                        "tax": "12% Input VAT"
+                    },
+                    {
+                        "account": "1200",
+                        "debit": 7200,
+                        "credit": 0,
+                        "tax": "12% Input VAT"
+                    },
+                    {
+                        "account": "2110",
+                        "debit": 0,
+                        "credit": 3000,
+                        "tax": "5% EWT (WC100)"
+                    },
+                    {
+                        "account": "1010",
+                        "debit": 0,
+                        "credit": 64200,
+                        "tax": "None"
+                    }
+                ]
+            },
+            {
+                "id": "EXP-2026-202",
+                "date": "2026-11-09",
+                "type": "Expense \/ Bill",
+                "ref": "SOA-243013",
+                "payee": "K.M. Castillo Tax and Accounting Services",
+                "memo": "Accounting setup & monthly inventory system subscription (10% EWT)",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "6200",
+                        "debit": 16000,
+                        "credit": 0,
+                        "tax": "10% EWT (WC010)"
+                    },
+                    {
+                        "account": "2110",
+                        "debit": 0,
+                        "credit": 1600,
+                        "tax": "10% EWT (WC010)"
+                    },
+                    {
+                        "account": "1010",
+                        "debit": 0,
+                        "credit": 14400,
+                        "tax": "None"
+                    }
+                ]
+            },
+            {
+                "id": "EXP-2026-203",
+                "date": "2026-11-15",
+                "type": "Payroll Journal",
+                "ref": "PAY-1115",
+                "payee": "Staff Payroll Cutoff",
+                "memo": "Semi-monthly payroll with 1601C withholding tax & statutory deductions",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "6100",
+                        "debit": 145000,
+                        "credit": 0,
+                        "tax": "Compensation"
+                    },
+                    {
+                        "account": "2120",
+                        "debit": 0,
+                        "credit": 8400,
+                        "tax": "1601C WHT"
+                    },
+                    {
+                        "account": "2130",
+                        "debit": 0,
+                        "credit": 11600,
+                        "tax": "SSS\/PHIC\/HDMF"
+                    },
+                    {
+                        "account": "1010",
+                        "debit": 0,
+                        "credit": 125000,
+                        "tax": "None"
+                    }
+                ]
+            }
+        ],
+        "HAZEL DAYAO CONEJOS": [
+            {
+                "id": "JE-2026-001",
+                "date": "2026-11-02",
+                "type": "Journal Entry",
+                "ref": "INIT-CAP",
+                "payee": "HAZEL DAYAO CONEJOS (Initial Working Capital)",
+                "memo": "Opening working capital & bank balance setup in QBO",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "1010",
+                        "debit": 850000,
+                        "credit": 0,
+                        "tax": "Out of Scope"
+                    },
+                    {
+                        "account": "3000",
+                        "debit": 0,
+                        "credit": 850000,
+                        "tax": "Out of Scope"
+                    }
+                ]
+            },
+            {
+                "id": "INV-2026-101",
+                "date": "2026-11-05",
+                "type": "Sales \/ Invoice",
+                "ref": "OR-4401",
+                "payee": "Corporate B2B Customer",
+                "memo": "Monthly vatable sales revenue collected in bank (12% Output VAT)",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "1010",
+                        "debit": 560000,
+                        "credit": 0,
+                        "tax": "None"
+                    },
+                    {
+                        "account": "4000",
+                        "debit": 0,
+                        "credit": 500000,
+                        "tax": "12% Output VAT"
+                    },
+                    {
+                        "account": "2100",
+                        "debit": 0,
+                        "credit": 60000,
+                        "tax": "12% Output VAT"
+                    }
+                ]
+            },
+            {
+                "id": "EXP-2026-201",
+                "date": "2026-11-08",
+                "type": "Expense \/ Bill",
+                "ref": "CV-8812",
+                "payee": "Rosas Commercial Properties Inc.",
+                "memo": "Monthly office\/store rent with 12% Input VAT and 5% EWT (BIR 0619E)",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "6000",
+                        "debit": 60000,
+                        "credit": 0,
+                        "tax": "12% Input VAT"
+                    },
+                    {
+                        "account": "1200",
+                        "debit": 7200,
+                        "credit": 0,
+                        "tax": "12% Input VAT"
+                    },
+                    {
+                        "account": "2110",
+                        "debit": 0,
+                        "credit": 3000,
+                        "tax": "5% EWT (WC100)"
+                    },
+                    {
+                        "account": "1010",
+                        "debit": 0,
+                        "credit": 64200,
+                        "tax": "None"
+                    }
+                ]
+            },
+            {
+                "id": "EXP-2026-202",
+                "date": "2026-11-09",
+                "type": "Expense \/ Bill",
+                "ref": "SOA-243013",
+                "payee": "K.M. Castillo Tax and Accounting Services",
+                "memo": "Accounting setup & monthly inventory system subscription (10% EWT)",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "6200",
+                        "debit": 16000,
+                        "credit": 0,
+                        "tax": "10% EWT (WC010)"
+                    },
+                    {
+                        "account": "2110",
+                        "debit": 0,
+                        "credit": 1600,
+                        "tax": "10% EWT (WC010)"
+                    },
+                    {
+                        "account": "1010",
+                        "debit": 0,
+                        "credit": 14400,
+                        "tax": "None"
+                    }
+                ]
+            },
+            {
+                "id": "EXP-2026-203",
+                "date": "2026-11-15",
+                "type": "Payroll Journal",
+                "ref": "PAY-1115",
+                "payee": "Staff Payroll Cutoff",
+                "memo": "Semi-monthly payroll with 1601C withholding tax & statutory deductions",
+                "reconciled": true,
+                "lines": [
+                    {
+                        "account": "6100",
+                        "debit": 145000,
+                        "credit": 0,
+                        "tax": "Compensation"
+                    },
+                    {
+                        "account": "2120",
+                        "debit": 0,
+                        "credit": 8400,
+                        "tax": "1601C WHT"
+                    },
+                    {
+                        "account": "2130",
+                        "debit": 0,
+                        "credit": 11600,
+                        "tax": "SSS\/PHIC\/HDMF"
+                    },
+                    {
+                        "account": "1010",
+                        "debit": 0,
+                        "credit": 125000,
+                        "tax": "None"
+                    }
+                ]
+            }
+        ]
+    }
+}

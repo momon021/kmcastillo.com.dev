@@ -1,0 +1,951 @@
+(function () {
+  'use strict';
+
+  const CFG = window.KMC_OPS || { csrf: '', userId: 0 };
+
+  function toast(msg, isError = false) {
+    const el = document.getElementById('opsToast');
+    if (!el) return;
+    el.textContent = msg;
+    el.style.background = isError ? '#991B1B' : '#0F172A';
+    el.style.display = 'block';
+    clearTimeout(el._t);
+    el._t = setTimeout(() => { el.style.display = 'none'; }, 3800);
+  }
+  window.opsToast = toast;
+
+  async function apiPost(action, formDataOrObj) {
+    let fd;
+    if (formDataOrObj instanceof FormData) {
+      fd = formDataOrObj;
+    } else {
+      fd = new FormData();
+      Object.entries(formDataOrObj || {}).forEach(([k, v]) => {
+        if (Array.isArray(v)) {
+          v.forEach(item => fd.append(k + '[]', item));
+        } else if (v !== undefined && v !== null) {
+          fd.append(k, String(v));
+        }
+      });
+    }
+    fd.set('action', action);
+    const res = await fetch('ops_api.php', {
+      method: 'POST',
+      headers: { 'X-CSRF-Token': CFG.csrf, 'X-Requested-With': 'XMLHttpRequest' },
+      body: fd,
+      credentials: 'same-origin'
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || 'Request failed.');
+    }
+    return data;
+  }
+  window.opsApiPost = apiPost;
+
+  // Sidebar & Tab Navigation
+  function openSidebar() {
+    document.getElementById('opsSidebar')?.classList.add('open');
+    document.getElementById('opsBackdrop')?.classList.add('open');
+  }
+  function closeSidebar() {
+    document.getElementById('opsSidebar')?.classList.remove('open');
+    document.getElementById('opsBackdrop')?.classList.remove('open');
+  }
+  window.openOpsSidebar = openSidebar;
+  window.closeOpsSidebar = closeSidebar;
+
+  // Context-Aware Intelligent Multi-Token Search (All Tabs)
+  const SEARCH_HINTS = {
+    'view-dashboard': 'Search priority queue, clients, staff...',
+    'view-approvals': 'Search approvals, client, requestor, status...',
+    'view-clients':   'Search clients, TIN, RDO, service line...',
+    'view-documents': 'Search client, doc title, portal, category...',
+    'view-marketing': 'Search proposals, client, nature, stage...',
+    'view-billing':   'Search SOA, client, OR ref, status...',
+    'view-audit':     'Search Audit clients, ref, assignee, notes...',
+    'view-tax':       'Search Tax clients, ref, assignee, notes...',
+    'view-monthly':   'Search Monthly clients, ref, assignee, notes...',
+    'view-reports':   'Search audit trail, user, action, client...',
+    'view-users':     'Search HRIS staff, email, role, dept...'
+  };
+
+  function getSearchTokens() {
+    const raw = (document.getElementById('opsGlobalSearch')?.value || '').trim().toLowerCase();
+    return raw ? raw.split(/\s+/).filter(Boolean) : [];
+  }
+  function rowMatchesTokens(tr, tokens) {
+    if (!tokens.length) return true;
+    const hay = ((tr.getAttribute('data-search') || '') + ' ' + (tr.textContent || '')).toLowerCase();
+    return tokens.every(t => hay.includes(t));
+  }
+
+  function runIntelligentSearch() {
+    const inp = document.getElementById('opsGlobalSearch');
+    const cntEl = document.getElementById('opsSearchCount');
+    const clrEl = document.getElementById('opsSearchClear');
+    const activeView = document.querySelector('.ops-view.active');
+    if (!inp || !activeView) return;
+    const viewId = activeView.id;
+    const tokens = getSearchTokens();
+    if (clrEl) clrEl.style.display = tokens.length ? 'inline-flex' : 'none';
+
+    let matched = 0;
+    if (viewId === 'view-audit' || viewId === 'view-tax' || viewId === 'view-monthly') {
+      window.applyDeptFilters(viewId);
+      // Also filter the task checklist table in this view
+      activeView.querySelectorAll('table.ops-table:not([id^="tbl-"]) tbody tr[data-search]').forEach(tr => {
+        const ok = rowMatchesTokens(tr, tokens);
+        tr.style.display = ok ? '' : 'none';
+      });
+      activeView.querySelectorAll('tbody tr[data-search]').forEach(tr => {
+        if (tr.style.display !== 'none') matched++;
+      });
+    } else if (viewId === 'view-clients') {
+      window.filterClientPortfolio();
+      activeView.querySelectorAll('#opsClientsTable tbody tr[data-search]').forEach(tr => {
+        if (tr.style.display !== 'none') matched++;
+      });
+    } else if (viewId === 'view-documents') {
+      window.filterConsolidatedDocs();
+      activeView.querySelectorAll('#opsDocsTable tbody tr[data-search]').forEach(tr => {
+        if (tr.style.display !== 'none') matched++;
+      });
+    } else if (viewId === 'view-billing') {
+      window.filterBillingQueue();
+      activeView.querySelectorAll('#opsBillingTable tbody tr[data-search]').forEach(tr => {
+        if (tr.style.display !== 'none') matched++;
+      });
+    } else if (viewId === 'view-dashboard') {
+      window.filterResourceAccomplishments();
+      activeView.querySelectorAll('tbody tr[data-search]').forEach(tr => {
+        if (tr.closest('#opsResourceAccTable')) {
+          if (tr.style.display !== 'none') matched++;
+          return;
+        }
+        const ok = rowMatchesTokens(tr, tokens);
+        tr.style.display = ok ? '' : 'none';
+        if (ok) matched++;
+      });
+    } else {
+      activeView.querySelectorAll('tbody tr[data-search]').forEach(tr => {
+        const ok = rowMatchesTokens(tr, tokens);
+        tr.style.display = ok ? '' : 'none';
+        if (ok) matched++;
+      });
+    }
+
+    if (cntEl) {
+      if (tokens.length) {
+        cntEl.textContent = `${matched} match${matched === 1 ? '' : 'es'}`;
+        cntEl.style.display = 'inline-block';
+      } else {
+        cntEl.style.display = 'none';
+      }
+    }
+  }
+  window.runOpsSmartSearch = runIntelligentSearch;
+
+  function switchTab(viewId) {
+    const sec = document.getElementById(viewId);
+    if (!sec) return;
+    document.querySelectorAll('.ops-view').forEach(v => v.classList.remove('active'));
+    sec.classList.add('active');
+    document.querySelectorAll('.ops-nav-item[data-view]').forEach(b => {
+      b.classList.toggle('active', b.getAttribute('data-view') === viewId);
+    });
+    const activeBtn = document.querySelector(`.ops-nav-item[data-view="${viewId}"]`);
+    const titleEl = document.getElementById('opsTopbarTitle');
+    const subEl = document.getElementById('opsTopbarSub');
+    if (activeBtn && titleEl) {
+      titleEl.textContent = activeBtn.getAttribute('data-title') || 'KMC Operations';
+    }
+    if (activeBtn && subEl) {
+      subEl.textContent = activeBtn.getAttribute('data-sub') || 'K.M. Castillo Tax & Accounting Services — Practice Management';
+    }
+    const sInp = document.getElementById('opsGlobalSearch');
+    if (sInp) {
+      sInp.value = '';
+      sInp.placeholder = SEARCH_HINTS[viewId] || 'Smart search current tab...';
+      runIntelligentSearch();
+    }
+    try { history.replaceState(null, '', '#' + viewId); } catch (e) {}
+    closeSidebar();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+  window.switchOpsTab = switchTab;
+
+  document.querySelectorAll('.ops-nav-item[data-view]').forEach(btn => {
+    btn.addEventListener('click', () => switchTab(btn.getAttribute('data-view')));
+  });
+
+  // Restore hash tab on load
+  const initialHash = (location.hash || '').replace('#', '');
+  if (initialHash && document.getElementById(initialHash)) {
+    switchTab(initialHash);
+  } else {
+    const sInp = document.getElementById('opsGlobalSearch');
+    if (sInp) sInp.placeholder = SEARCH_HINTS['view-dashboard'];
+  }
+
+  const searchInput = document.getElementById('opsGlobalSearch');
+  if (searchInput) {
+    searchInput.addEventListener('input', runIntelligentSearch);
+    searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && searchInput.value) {
+        searchInput.value = '';
+        runIntelligentSearch();
+      }
+    });
+  }
+  document.getElementById('opsSearchClear')?.addEventListener('click', () => {
+    if (searchInput) {
+      searchInput.value = '';
+      runIntelligentSearch();
+      searchInput.focus();
+    }
+  });
+
+  // Customizable Dashboard Widgets (per-user localStorage)
+  const dashKey = 'kmc_ops_dash_widgets_u' + CFG.userId;
+  function loadDashPrefs() {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(dashKey) || 'null'); } catch (e) {}
+    document.querySelectorAll('.dash-widget-chk').forEach(chk => {
+      const wid = chk.value;
+      if (saved && typeof saved[wid] === 'boolean') {
+        chk.checked = saved[wid];
+      }
+      const el = document.getElementById(wid);
+      if (el) el.style.display = chk.checked ? '' : 'none';
+    });
+  }
+  document.querySelectorAll('.dash-widget-chk').forEach(chk => {
+    chk.addEventListener('change', () => {
+      const prefs = {};
+      document.querySelectorAll('.dash-widget-chk').forEach(c => {
+        prefs[c.value] = c.checked;
+        const el = document.getElementById(c.value);
+        if (el) el.style.display = c.checked ? '' : 'none';
+      });
+      try { localStorage.setItem(dashKey, JSON.stringify(prefs)); } catch (e) {}
+      toast('Dashboard layout saved for your account.');
+    });
+  });
+  loadDashPrefs();
+
+  // Powerful Live-Polling Notification Center
+  let opsNotifTab = 'ALL';
+  let opsMaxNotifId = 0;
+  let opsNotifInitialized = false;
+  document.querySelectorAll('#opsNotifList .ops-notif-row[data-notif-id]').forEach(r => {
+    const id = Number(r.getAttribute('data-notif-id') || 0);
+    if (id > opsMaxNotifId) opsMaxNotifId = id;
+  });
+
+  const bellBtn = document.getElementById('opsNotifBellBtn');
+  const notifPanel = document.getElementById('opsNotifPanel');
+  if (bellBtn && notifPanel) {
+    bellBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = !notifPanel.classList.contains('open');
+      if (willOpen && window.innerWidth <= 640) {
+        const r = bellBtn.getBoundingClientRect();
+        notifPanel.style.top = Math.max(60, Math.round(r.bottom + 8)) + 'px';
+      } else if (willOpen) {
+        notifPanel.style.top = '';
+      }
+      notifPanel.classList.toggle('open');
+      if (willOpen) pollOpsNotifs(true);
+    });
+    document.addEventListener('click', (e) => {
+      const wrap = document.getElementById('opsNotifWrap');
+      if (wrap && !wrap.contains(e.target)) notifPanel.classList.remove('open');
+    });
+  }
+
+  function applyOpsNotifTabFilter() {
+    document.querySelectorAll('#opsNotifList .ops-notif-row').forEach(r => {
+      const isRead = r.getAttribute('data-read') === '1';
+      r.style.display = (opsNotifTab === 'UNREAD' && isRead) ? 'none' : '';
+    });
+  }
+
+  window.setOpsNotifTab = (btn, mode) => {
+    opsNotifTab = mode || 'ALL';
+    document.querySelectorAll('#opsNotifPanel .ops-notif-tab').forEach(t => t.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    applyOpsNotifTabFilter();
+  };
+
+  window.handleOpsNotifClick = async (id, targetTab, isRead) => {
+    if (!isRead && id > 0) {
+      try {
+        await apiPost('mark_notif_read', { ids: [id] });
+        pollOpsNotifs(true);
+      } catch (e) {}
+    }
+    switchTab(targetTab || 'view-dashboard');
+    notifPanel?.classList.remove('open');
+  };
+
+  function renderOpsNotifs(data) {
+    const unread = Number(data.unread_count || 0);
+    const badge = document.getElementById('opsBellBadge');
+    if (badge) {
+      badge.textContent = String(unread);
+      badge.style.display = unread > 0 ? '' : 'none';
+    }
+    const headTitle = document.getElementById('opsNotifHeadTitle');
+    if (headTitle) headTitle.textContent = `Notifications (${unread} unread)`;
+    const tabCnt = document.getElementById('opsNotifUnreadTabCnt');
+    if (tabCnt) tabCnt.textContent = String(unread);
+
+    const pinned = document.getElementById('opsNotifPinned');
+    if (pinned) {
+      const parts = [];
+      const pApp = Number(data.pending_approvals || 0);
+      const ovBill = Number(data.overdue_billing || 0);
+      if (pApp > 0) {
+        parts.push(`⚡ <b>${pApp} pending approval${pApp > 1 ? 's' : ''}</b> — <a href="#view-approvals" onclick="event.preventDefault();switchOpsTab('view-approvals');document.getElementById('opsNotifPanel').classList.remove('open');">Review →</a>`);
+      }
+      if (ovBill > 0) {
+        parts.push(`⏰ <b>${ovBill} overdue SOA${ovBill > 1 ? 's' : ''}</b> — <a href="#view-billing" onclick="event.preventDefault();switchOpsTab('view-billing');document.getElementById('opsNotifPanel').classList.remove('open');">Billing →</a>`);
+      }
+      pinned.innerHTML = parts.join(' &nbsp;|&nbsp; ');
+      pinned.style.display = parts.length ? '' : 'none';
+    }
+
+    const list = document.getElementById('opsNotifList');
+    if (!list) return;
+    const checkedIds = new Set(Array.from(document.querySelectorAll('.ops-notif-chk:checked')).map(c => Number(c.value)));
+    const items = data.items || [];
+    if (!items.length) {
+      list.innerHTML = '<div style="padding:20px;text-align:center;font-size:12.5px;color:#64748b;">No operations notifications yet.</div>';
+      return;
+    }
+
+    let newestUnread = null;
+    items.forEach(it => {
+      const id = Number(it.id || 0);
+      if (opsNotifInitialized && id > opsMaxNotifId && !it.is_read && !newestUnread) {
+        newestUnread = it;
+      }
+      if (id > opsMaxNotifId) opsMaxNotifId = id;
+    });
+    opsNotifInitialized = true;
+    if (newestUnread) {
+      toast(`🔔 ${newestUnread.title}: ${newestUnread.message}`);
+    }
+
+    list.innerHTML = items.map(nf => {
+      const isR = Number(nf.is_read || 0) === 1;
+      const tab = esc(nf.target_tab || 'view-dashboard');
+      const chk = checkedIds.has(Number(nf.id)) ? 'checked' : '';
+      return `<div class="ops-notif-row ${isR ? '' : 'unread'}" data-notif-id="${nf.id}" data-read="${isR ? '1' : '0'}" onclick="handleOpsNotifClick(${nf.id}, '${tab}', ${isR ? 1 : 0})">
+        <input type="checkbox" class="ops-notif-chk" value="${nf.id}" ${chk} onclick="event.stopPropagation();" style="margin-top:3px;">
+        <div style="flex:1;min-width:0;">
+          <div style="font-size:12px;font-weight:${isR ? '600' : '800'};color:#0f172a;">${esc(nf.title)}</div>
+          <div style="font-size:11.5px;color:#475569;margin-top:2px;">${esc(nf.message)}</div>
+          <div style="font-size:10.5px;color:#94a3b8;margin-top:3px;">${esc(nf.time_label || '')}${isR ? '' : ' · <b style="color:#1d4ed8;">Unread</b>'}</div>
+        </div>
+      </div>`;
+    }).join('');
+    applyOpsNotifTabFilter();
+  }
+
+  async function pollOpsNotifs(silent = false) {
+    try {
+      const res = await fetch('ops_api.php?action=poll_notifications', { credentials: 'same-origin' });
+      if (!res.ok) return;
+      const d = await res.json();
+      if (d.ok) renderOpsNotifs(d);
+    } catch (e) {
+      if (!silent) {}
+    }
+  }
+  window.pollOpsNotifs = pollOpsNotifs;
+  setTimeout(() => pollOpsNotifs(true), 3500);
+  setInterval(() => { if (!document.hidden) pollOpsNotifs(true); }, 25000);
+
+  document.getElementById('opsNotifCheckAll')?.addEventListener('change', function () {
+    document.querySelectorAll('#opsNotifList .ops-notif-row').forEach(r => {
+      if (r.style.display !== 'none') {
+        const c = r.querySelector('.ops-notif-chk');
+        if (c) c.checked = this.checked;
+      }
+    });
+  });
+
+  document.getElementById('opsNotifMarkSelected')?.addEventListener('click', async () => {
+    const ids = Array.from(document.querySelectorAll('.ops-notif-chk:checked')).map(c => c.value);
+    if (!ids.length) { toast('Select at least one notification first.', true); return; }
+    try {
+      await apiPost('mark_notif_read', { ids });
+      const ca = document.getElementById('opsNotifCheckAll');
+      if (ca) ca.checked = false;
+      toast('Selected notifications marked as read.');
+      await pollOpsNotifs(true);
+    } catch (e) { toast(e.message, true); }
+  });
+
+  document.getElementById('opsNotifMarkAll')?.addEventListener('click', async () => {
+    try {
+      await apiPost('mark_all_notifs_read', {});
+      const ca = document.getElementById('opsNotifCheckAll');
+      if (ca) ca.checked = false;
+      toast('All notifications marked as read.');
+      await pollOpsNotifs(true);
+    } catch (e) { toast(e.message, true); }
+  });
+
+  // Modal Helpers
+  window.openOpsModal = (id) => document.getElementById(id)?.classList.add('open');
+  window.closeOpsModal = (id) => document.getElementById(id)?.classList.remove('open');
+
+  // Client Modal (Add / Edit)
+  window.openClientModal = (clientObj = null) => {
+    const f = document.getElementById('clientForm');
+    if (!f) return;
+    f.reset();
+    f.querySelector('[name="id"]').value = clientObj ? clientObj.id : '';
+    document.getElementById('clientModalTitle').textContent = clientObj ? 'Edit Client Portfolio Profile' : 'Add New Client to Portfolio';
+    if (clientObj) {
+      ['client_code','name','tin','rdo_code','business_type','sec_dti_no','contact_person','contact_email','contact_phone','address','google_drive_url','client_gc_link','billing_terms','retainer_amount','assigned_tl_user_id','status','notes'].forEach(k => {
+        const el = f.querySelector(`[name="${k}"]`);
+        if (el && clientObj[k] !== undefined && clientObj[k] !== null) el.value = clientObj[k];
+      });
+    }
+    window.openOpsModal('clientModal');
+  };
+
+  document.getElementById('clientForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const data = await apiPost('save_client', new FormData(e.target));
+      toast(data.message);
+      setTimeout(() => location.reload(), 600);
+    } catch (err) { toast(err.message, true); }
+  });
+
+  // Client 360° Portfolio Modal (Services, Billing, Documents, Audit History)
+  function esc(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+  window.openClient360 = async (clientId) => {
+    const body = document.getElementById('client360Body');
+    const title = document.getElementById('client360Title');
+    if (!body) return;
+    body.innerHTML = '<div style="padding:24px;text-align:center;color:#64748b;">Loading complete Client 360° profile...</div>';
+    window.openOpsModal('client360Modal');
+    try {
+      const res = await fetch(`ops_api.php?action=get_client_360&client_id=${encodeURIComponent(clientId)}`, { credentials: 'same-origin' });
+      const d = await res.json();
+      if (!d.ok) throw new Error(d.error || 'Failed to load client.');
+      const c = d.client;
+      title.textContent = `${c.name} (${c.client_code}) — Client 360°`;
+
+      const stagesMap = CFG.stages || {};
+      const engRows = (d.engagements || []).map(e => `
+        <tr>
+          <td><b>${esc(e.ref_no)}</b></td>
+          <td>${esc(e.title)}</td>
+          <td><span class="pill pill-normal">${esc(e.service_line)}</span></td>
+          <td>${esc(stagesMap[e.stage_no] || 'Active')}</td>
+          <td><span class="pill ${e.priority_tag==='URGENT'?'pill-urgent':(e.priority_tag==='TO PASS'?'pill-topass':'pill-normal')}">${esc(e.priority_tag)}</span></td>
+          <td>₱${Number(e.contract_fee||0).toLocaleString('en-PH',{minimumFractionDigits:2})}</td>
+          <td>${esc(e.billing_status)}</td>
+        </tr>`).join('') || '<tr><td colspan="7" style="text-align:center;color:#64748b;">No engagements recorded yet.</td></tr>';
+
+      const billRows = (d.billing || []).map(b => `
+        <tr>
+          <td><b>${esc(b.soa_no)}</b></td>
+          <td>${esc(b.description)}</td>
+          <td>₱${Number(b.total_fee||0).toLocaleString('en-PH',{minimumFractionDigits:2})}</td>
+          <td>₱${Number(b.amount_paid||0).toLocaleString('en-PH',{minimumFractionDigits:2})}</td>
+          <td><span class="pill ${b.payment_status==='Fully Paid'?'pill-green':'pill-topass'}">${esc(b.payment_status)}</span></td>
+          <td>${esc(b.or_reference || '—')}</td>
+        </tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:#64748b;">No SOA/Billing records yet.</td></tr>';
+
+      const docRows = (d.documents || []).map(doc => {
+        const href = doc.url || doc.file_path || doc.external_url || '#';
+        const src = doc.source || 'Operations Vault';
+        const srcCls = src === 'Billing & SOA' ? 'pill-green' : (src === 'Marketing Portal' ? 'pill-purple' : 'pill-normal');
+        return `<tr>
+          <td><span class="pill ${srcCls}">${esc(src)}</span></td>
+          <td><b>${esc(doc.title)}</b></td>
+          <td>${esc(doc.category)}</td>
+          <td>${esc(doc.tax_period || '—')}</td>
+          <td>${esc(doc.uploaded_by || doc.uploaded_by_name || '—')}</td>
+          <td><a class="ops-btn ops-btn-sec ops-btn-sm" href="${esc(href)}" target="_blank">Open ↗</a></td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="6" style="text-align:center;color:#64748b;">No documents found across portals yet.</td></tr>';
+
+      const histRows = (d.history || []).map(h => `
+        <tr>
+          <td style="white-space:nowrap;">${esc(h.created_at)}</td>
+          <td><b>${esc(h.user_name)}</b><br><small style="color:#64748b;">${esc(h.user_dept||'')}</small></td>
+          <td><span class="pill pill-normal">${esc(h.action)}</span></td>
+          <td>${esc(h.summary)}</td>
+        </tr>`).join('') || '<tr><td colspan="4" style="text-align:center;color:#64748b;">No transaction history yet.</td></tr>';
+
+      body.innerHTML = `
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:16px;background:#f8fafc;padding:12px;border-radius:10px;border:1px solid #e2e8f0;">
+          <div><small style="color:#64748b;font-weight:700;">TIN / RDO</small><div style="font-weight:800;">${esc(c.tin||'—')} · ${esc(c.rdo_code||'—')}</div></div>
+          <div><small style="color:#64748b;font-weight:700;">Business Type / SEC-DTI</small><div style="font-weight:700;">${esc(c.business_type)} ${c.sec_dti_no ? '· ' + esc(c.sec_dti_no) : ''}</div></div>
+          <div><small style="color:#64748b;font-weight:700;">Contact Person</small><div style="font-weight:700;">${esc(c.contact_person||'—')}<br><small>${esc(c.contact_email||'')} ${esc(c.contact_phone||'')}</small></div></div>
+          <div><small style="color:#64748b;font-weight:700;">Billing & Retainer</small><div style="font-weight:800;color:#15803d;">₱${Number(c.retainer_amount||0).toLocaleString('en-PH',{minimumFractionDigits:2})} <small style="color:#64748b;">(${esc(c.billing_terms)})</small></div></div>
+          <div><small style="color:#64748b;font-weight:700;">Onboarding Links</small>
+            <div style="display:flex;gap:6px;margin-top:3px;flex-wrap:wrap;">
+              ${c.google_drive_url ? `<a class="ops-btn ops-btn-sec ops-btn-sm" href="${esc(c.google_drive_url)}" target="_blank">📁 Drive</a>` : '<span style="font-size:11.5px;color:#94a3b8;">No Drive link</span>'}
+              ${c.client_gc_link ? `<a class="ops-btn ops-btn-sec ops-btn-sm" href="${esc(c.client_gc_link)}" target="_blank">💬 Client GC</a>` : ''}
+            </div>
+          </div>
+        </div>
+
+        <h4 style="margin:12px 0 6px;font-size:13px;font-weight:800;">Availed Services & Active Engagements (${(d.engagements||[]).length})</h4>
+        <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Ref</th><th>Engagement</th><th>Service Line</th><th>Stage</th><th>Tag</th><th>Fee</th><th>Billing</th></tr></thead><tbody>${engRows}</tbody></table></div>
+
+        <h4 style="margin:16px 0 6px;font-size:13px;font-weight:800;">Billing, SOA & Collection Ledger (${(d.billing||[]).length})</h4>
+        <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>SOA No</th><th>Description</th><th>Total Fee</th><th>Paid</th><th>Status</th><th>OR Ref</th></tr></thead><tbody>${billRows}</tbody></table></div>
+
+        <h4 style="margin:16px 0 6px;font-size:13px;font-weight:800;">Consolidated Client Documents (${(d.documents||[]).length})</h4>
+        <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Portal Source</th><th>Document</th><th>Category</th><th>Period</th><th>Uploaded / Source</th><th>Action</th></tr></thead><tbody>${docRows}</tbody></table></div>
+
+        <h4 style="margin:16px 0 6px;font-size:13px;font-weight:800;">Transaction & Audit History (${(d.history||[]).length})</h4>
+        <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Timestamp</th><th>HRIS User</th><th>Action</th><th>Details</th></tr></thead><tbody>${histRows}</tbody></table></div>
+      `;
+    } catch (err) {
+      body.innerHTML = `<div style="padding:20px;color:#b91c1c;font-weight:700;">${esc(err.message)}</div>`;
+    }
+  };
+
+  // Engagement Modal
+  window.openEngagementModal = (engObj = null, defaultService = '') => {
+    const f = document.getElementById('engagementForm');
+    if (!f) return;
+    f.reset();
+    f.querySelector('[name="id"]').value = engObj ? engObj.id : '';
+    document.getElementById('engModalTitle').textContent = engObj ? 'Edit Client Engagement' : 'New Client Engagement';
+    if (defaultService) {
+      const sl = f.querySelector('[name="service_line"]');
+      if (sl) sl.value = defaultService;
+    }
+    if (engObj) {
+      ['client_id','title','service_line','engagement_type','stage_no','priority_tag','contract_fee','assigned_user_id','qa_reviewer_user_id','due_date','period_label','scope_notes'].forEach(k => {
+        const el = f.querySelector(`[name="${k}"]`);
+        if (el && engObj[k] !== undefined && engObj[k] !== null) el.value = engObj[k];
+      });
+      const recChk = f.querySelector('[name="is_recurring"]');
+      if (recChk) recChk.checked = !!Number(engObj.is_recurring || 0);
+    } else if (defaultService === 'Monthly') {
+      const recChk = f.querySelector('[name="is_recurring"]');
+      if (recChk) recChk.checked = true;
+    }
+    window.openOpsModal('engagementModal');
+  };
+
+  document.getElementById('engagementForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const data = await apiPost('save_engagement', new FormData(e.target));
+      toast(data.message);
+      setTimeout(() => location.reload(), 600);
+    } catch (err) { toast(err.message, true); }
+  });
+
+  window.advanceStage = async (engId, nextStage) => {
+    try {
+      const data = await apiPost('advance_stage', { id: engId, stage_no: nextStage });
+      toast(data.message);
+      setTimeout(() => location.reload(), 600);
+    } catch (err) { toast(err.message, true); }
+  };
+
+  window.updateTag = async (engId, tag) => {
+    try {
+      const data = await apiPost('update_engagement_tag', { id: engId, priority_tag: tag });
+      toast(data.message);
+      setTimeout(() => location.reload(), 500);
+    } catch (err) { toast(err.message, true); }
+  };
+
+  // Billing Portal: Payment (50% DP / 100% Full), Issue SOA, Special Case Owner Approval & Queue Filter
+  window.openPaymentModal = (billId, soaNo, totalFee, dpHalf, balance) => {
+    const f = document.getElementById('paymentForm');
+    if (!f) return;
+    f.reset();
+    f.querySelector('[name="billing_id"]').value = billId;
+    const amtInput = f.querySelector('[name="amount_paid"]');
+    const halfVal = Number(dpHalf || Math.round((Number(totalFee || 0) * 0.5) * 100) / 100);
+    const balVal  = Number(balance || totalFee || 0);
+    amtInput.value = balVal > 0 ? balVal.toFixed(2) : '';
+    document.getElementById('payModalTitle').textContent = `Record Payment — ${soaNo}`;
+
+    const b50 = document.getElementById('btnPay50Pct');
+    const b100 = document.getElementById('btnPay100Pct');
+    if (b50) {
+      b50.textContent = `50% Down Payment (₱${halfVal.toLocaleString('en-PH',{minimumFractionDigits:2})})`;
+      b50.onclick = () => { amtInput.value = halfVal.toFixed(2); };
+    }
+    if (b100) {
+      b100.textContent = `100% Full Balance (₱${balVal.toLocaleString('en-PH',{minimumFractionDigits:2})})`;
+      b100.onclick = () => { amtInput.value = balVal.toFixed(2); };
+    }
+    window.openOpsModal('paymentModal');
+  };
+
+  document.getElementById('paymentForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const data = await apiPost('record_payment', new FormData(e.target));
+      toast(data.message);
+      setTimeout(() => location.reload(), 650);
+    } catch (err) { toast(err.message, true); }
+  });
+
+  window.openIssueSoaModal = (br) => {
+    const f = document.getElementById('issueSoaForm');
+    if (!f || !br) return;
+    f.reset();
+    f.querySelector('[name="billing_id"]').value = br.id;
+    f.querySelector('[name="total_fee"]').value = Number(br.total_fee || 0).toFixed(2);
+    f.querySelector('[name="due_date"]').value = br.due_date || new Date(Date.now() + 7*86400000).toISOString().slice(0,10);
+    if (br.payment_terms) {
+      const sel = f.querySelector('[name="payment_terms"]');
+      if (sel) sel.value = br.payment_terms;
+    }
+    document.getElementById('issueSoaTitle').textContent = `Edit / Issue SOA — ${br.soa_no}`;
+    window.openOpsModal('issueSoaModal');
+  };
+
+  document.getElementById('issueSoaForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const data = await apiPost('issue_soa', new FormData(e.target));
+      toast(data.message);
+      setTimeout(() => location.reload(), 600);
+    } catch (err) { toast(err.message, true); }
+  });
+
+  window.openSpecialCaseModal = (billId, soaNo, clientName) => {
+    const f = document.getElementById('specialCaseForm');
+    if (!f) return;
+    f.reset();
+    f.querySelector('[name="billing_id"]').value = billId;
+    document.getElementById('specialCaseTitle').textContent = `Special Case Clearance — ${clientName} (${soaNo})`;
+    window.openOpsModal('specialCaseModal');
+  };
+
+  document.getElementById('specialCaseForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const data = await apiPost('request_owner_clearance', new FormData(e.target));
+      toast(data.message);
+      setTimeout(() => location.reload(), 650);
+    } catch (err) { toast(err.message, true); }
+  });
+
+  window.filterBillingQueue = () => {
+    const bucket = (document.getElementById('billFilterStatus')?.value || '').trim();
+    const tokens = getSearchTokens();
+    document.querySelectorAll('#opsBillingTable tbody tr[data-bucket]').forEach(tr => {
+      const okB = !bucket || tr.getAttribute('data-bucket') === bucket;
+      tr.style.display = (okB && rowMatchesTokens(tr, tokens)) ? '' : 'none';
+    });
+  };
+
+  window.openRouteModal = (billId, soaNo, curService) => {
+    const f = document.getElementById('routeForm');
+    if (!f) return;
+    f.reset();
+    f.querySelector('[name="billing_id"]').value = billId;
+    if (curService) f.querySelector('[name="service_line"]').value = curService;
+    document.getElementById('routeModalTitle').textContent = `Route to Operations Team — ${soaNo}`;
+    window.openOpsModal('routeModal');
+  };
+
+  document.getElementById('routeForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const data = await apiPost('route_after_billing', new FormData(e.target));
+      toast(data.message);
+      setTimeout(() => location.reload(), 600);
+    } catch (err) { toast(err.message, true); }
+  });
+
+  // Tasks
+  document.getElementById('taskForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const data = await apiPost('save_task', new FormData(e.target));
+      toast(data.message);
+      setTimeout(() => location.reload(), 500);
+    } catch (err) { toast(err.message, true); }
+  });
+
+  window.toggleOpsTask = async (taskId) => {
+    try {
+      const data = await apiPost('toggle_task', { task_id: taskId });
+      toast(data.message);
+      setTimeout(() => location.reload(), 400);
+    } catch (err) { toast(err.message, true); }
+  };
+
+  window.quickTaskStatus = async (taskId, status) => {
+    try {
+      const data = await apiPost('handoff_task', { task_id: taskId, status });
+      toast(data.message);
+      setTimeout(() => location.reload(), 550);
+    } catch (err) { toast(err.message, true); }
+  };
+
+  window.openPassTaskModal = (tk) => {
+    const f = document.getElementById('passTaskForm');
+    if (!f || !tk) return;
+    f.reset();
+    f.querySelector('[name="task_id"]').value = tk.id;
+    const disp = document.getElementById('passTaskNameDisplay');
+    if (disp) disp.value = `${tk.ref_no || ''} — ${tk.title || ''}`;
+    if (tk.assigned_user_id) f.querySelector('[name="assigned_user_id"]').value = tk.assigned_user_id;
+    const nextStat = tk.status === 'Pending' ? 'In Progress' : (tk.status === 'In Progress' ? 'For Review' : 'Completed');
+    f.querySelector('[name="status"]').value = nextStat;
+    if (tk.priority_tag) f.querySelector('[name="priority_tag"]').value = tk.priority_tag;
+    if (tk.remarks) f.querySelector('[name="remarks"]').value = tk.remarks;
+    window.openOpsModal('passTaskModal');
+  };
+
+  document.getElementById('passTaskForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const data = await apiPost('handoff_task', new FormData(e.target));
+      toast(data.message);
+      setTimeout(() => location.reload(), 650);
+    } catch (err) { toast(err.message, true); }
+  });
+
+  let showAllResources = false;
+  window.toggleShowAllResources = () => {
+    showAllResources = !showAllResources;
+    const btn = document.getElementById('toggleAllStaffBtn');
+    if (btn) btn.textContent = showAllResources ? 'Active Only' : 'Show All';
+    window.filterResourceAccomplishments();
+  };
+
+  window.filterResourceAccomplishments = () => {
+    const dept = (document.getElementById('accDeptFilter')?.value || '').trim();
+    const tokens = getSearchTokens();
+    document.querySelectorAll('#opsResourceAccTable tbody tr[data-depts]').forEach(tr => {
+      const depts = (tr.getAttribute('data-depts') || '').split('|').filter(Boolean);
+      const hasLoad = tr.getAttribute('data-hasload') === '1';
+      const okDept = !dept || depts.includes(dept);
+      const okLoad = showAllResources || hasLoad || !!dept || tokens.length > 0;
+      tr.style.display = (okDept && okLoad && rowMatchesTokens(tr, tokens)) ? '' : 'none';
+    });
+  };
+
+  window.filterClientPortfolio = () => {
+    const svc = (document.getElementById('clientFilterSvc')?.value || '').trim();
+    const st  = (document.getElementById('clientFilterStatus')?.value || '').trim();
+    const tokens = getSearchTokens();
+    document.querySelectorAll('#opsClientsTable tbody tr[data-services]').forEach(tr => {
+      const svcs = (tr.getAttribute('data-services') || '').split('|').filter(Boolean);
+      const rowSt = (tr.getAttribute('data-status') || '').trim();
+      const okSvc = !svc || svcs.includes(svc);
+      const okSt  = !st || rowSt === st;
+      tr.style.display = (okSvc && okSt && rowMatchesTokens(tr, tokens)) ? '' : 'none';
+    });
+  };
+
+  window.renewMonthlyCycle = async (engagementId = null) => {
+    const ymInput = document.getElementById('monthlyRenewYm');
+    const ym = (ymInput && ymInput.value) ? ymInput.value : new Date().toISOString().slice(0, 7);
+    const label = engagementId ? `Renew this engagement's monthly deliverables for ${ym}?` : `Renew ALL Monthly Recurring engagements for ${ym}? (Already-renewed engagements will be skipped.)`;
+    if (!confirm(label)) return;
+    try {
+      const payload = { period_ym: ym };
+      if (engagementId) payload.engagement_id = engagementId;
+      const data = await apiPost('renew_monthly_cycle', payload);
+      toast(data.message);
+      setTimeout(() => location.reload(), 700);
+    } catch (err) {
+      toast(err.message, true);
+    }
+  };
+
+  // One Approval Center
+  document.getElementById('approvalForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const data = await apiPost('create_approval', new FormData(e.target));
+      toast(data.message);
+      setTimeout(() => location.reload(), 600);
+    } catch (err) { toast(err.message, true); }
+  });
+
+  window.decideApproval = async (approvalId, decision) => {
+    const remarks = prompt(`Enter remarks for marking Approval #${approvalId} as "${decision}" (optional):`, '');
+    if (remarks === null) return;
+    try {
+      const data = await apiPost('decide_approval', { approval_id: approvalId, decision, remarks });
+      toast(data.message);
+      setTimeout(() => location.reload(), 600);
+    } catch (err) { toast(err.message, true); }
+  };
+
+  // Client Documents Upload / Delete
+  document.getElementById('docUploadForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const data = await apiPost('upload_document', new FormData(e.target));
+      toast(data.message);
+      setTimeout(() => location.reload(), 600);
+    } catch (err) { toast(err.message, true); }
+  });
+
+  window.deleteOpsDoc = async (docId) => {
+    if (!confirm('Delete this document from Client Documents?')) return;
+    try {
+      const data = await apiPost('delete_document', { doc_id: docId });
+      toast(data.message);
+      setTimeout(() => location.reload(), 500);
+    } catch (err) { toast(err.message, true); }
+  };
+
+  // User Management Permissions
+  window.saveUserPerms = async (userId) => {
+    const row = document.querySelector(`tr[data-uid="${userId}"]`);
+    if (!row) return;
+    const opsRole = row.querySelector('.um-role')?.value || 'Associate / Specialist';
+    const depts = Array.from(row.querySelectorAll('.um-dept:checked')).map(c => c.value);
+    const canApprove = row.querySelector('.um-approve')?.checked ? 1 : 0;
+    const canWaive = row.querySelector('.um-waive')?.checked ? 1 : 0;
+    const canManage = row.querySelector('.um-manage')?.checked ? 1 : 0;
+    try {
+      const data = await apiPost('save_user_permissions', {
+        user_id: userId,
+        ops_role: opsRole,
+        departments: depts,
+        can_approve: canApprove,
+        can_waive_dp: canWaive,
+        can_manage_users: canManage
+      });
+      toast(data.message);
+    } catch (err) { toast(err.message, true); }
+  };
+
+  window.filterConsolidatedDocs = () => {
+    const src = (document.getElementById('docFilterSource')?.value || '').trim();
+    const svc = (document.getElementById('docFilterService')?.value || '').trim();
+    const tokens = getSearchTokens();
+    document.querySelectorAll('#opsDocsTable tbody tr[data-source]').forEach(tr => {
+      const okSrc = !src || tr.getAttribute('data-source') === src;
+      const okSvc = !svc || tr.getAttribute('data-service') === svc;
+      tr.style.display = (okSrc && okSvc && rowMatchesTokens(tr, tokens)) ? '' : 'none';
+    });
+  };
+
+  // Service Delivery Queue Multi-Filters (Stage/Clearance Pills + Date Received)
+  const deptActiveFilters = {};
+  window.setDeptFilter = (viewId, btn, filterKey) => {
+    deptActiveFilters[viewId] = filterKey || '';
+    const bar = document.querySelector(`.dq-pills[data-view-id="${viewId}"]`);
+    if (bar) {
+      bar.querySelectorAll('.dq-pill').forEach(b => {
+        b.classList.remove('ops-btn-primary');
+        b.classList.add('ops-btn-sec');
+      });
+    }
+    if (btn) { btn.classList.remove('ops-btn-sec'); btn.classList.add('ops-btn-primary'); }
+    window.applyDeptFilters(viewId);
+  };
+
+  window.applyDeptFilters = (viewId) => {
+    const fKey  = deptActiveFilters[viewId] || '';
+    const fromD = (document.getElementById('from-' + viewId)?.value || '').trim();
+    const toD   = (document.getElementById('to-' + viewId)?.value || '').trim();
+    const tbl   = document.getElementById('tbl-' + viewId);
+    if (!tbl) return;
+    let shown = 0;
+    const tokens = getSearchTokens();
+    tbl.querySelectorAll('tbody tr[data-cleared]').forEach(tr => {
+      const cleared  = tr.getAttribute('data-cleared') === '1';
+      const stage    = Number(tr.getAttribute('data-stage') || 0);
+      const rcv      = tr.getAttribute('data-received') || '';
+      const assId    = Number(tr.getAttribute('data-assignee-id') || 0);
+      const qaId     = Number(tr.getAttribute('data-qa-id') || 0);
+      const myUid    = Number(CFG.userId || 0);
+      let okF = true;
+      if (fKey === 'MINE') okF = (myUid > 0 && (assId === myUid || qaId === myUid));
+      else if (fKey === 'CLEARED') okF = cleared;
+      else if (fKey === 'PREPARING') okF = !cleared;
+      else if (fKey === 'QA') okF = (stage === 10);
+      const okFrom = !fromD || (rcv && rcv >= fromD);
+      const okTo   = !toD || (rcv && rcv <= toD);
+      const vis = okF && okFrom && okTo && rowMatchesTokens(tr, tokens);
+      tr.style.display = vis ? '' : 'none';
+      if (vis) shown++;
+    });
+    const cntEl = document.getElementById('cnt-' + viewId);
+    if (cntEl) cntEl.textContent = String(shown);
+  };
+
+  window.resetDeptFilters = (viewId) => {
+    deptActiveFilters[viewId] = '';
+    const bar = document.querySelector(`.dq-pills[data-view-id="${viewId}"]`);
+    if (bar) {
+      bar.querySelectorAll('.dq-pill').forEach((b, i) => {
+        b.classList.toggle('ops-btn-primary', i === 0);
+        b.classList.toggle('ops-btn-sec', i !== 0);
+      });
+    }
+    const f1 = document.getElementById('from-' + viewId); if (f1) f1.value = '';
+    const f2 = document.getElementById('to-' + viewId); if (f2) f2.value = '';
+    window.applyDeptFilters(viewId);
+  };
+
+  // Engagement Notes & Comments Modal (HRIS-Attributed)
+  function renderCommentItem(c) {
+    return `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:9px;padding:10px 12px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+        <div><b style="font-size:12.5px;color:#0f172a;">${esc(c.user_name)}</b> <span style="font-size:11px;color:#64748b;">· ${esc(c.user_role || '')}</span></div>
+        <small style="color:#94a3b8;">${esc(c.created_at || '')}</small>
+      </div>
+      <div style="font-size:12.5px;color:#334155;white-space:pre-line;">${esc(c.comment)}</div>
+    </div>`;
+  }
+
+  window.openCommentsModal = async (engId) => {
+    const f = document.getElementById('engCommentForm');
+    const list = document.getElementById('engCommentsList');
+    const meta = document.getElementById('engCommentsMeta');
+    const title = document.getElementById('engCommentsTitle');
+    if (!f || !list) return;
+    f.reset();
+    f.querySelector('[name="engagement_id"]').value = engId;
+    list.innerHTML = '<div style="padding:16px;text-align:center;color:#64748b;">Loading notes...</div>';
+    window.openOpsModal('engCommentsModal');
+    try {
+      const res = await fetch(`ops_api.php?action=get_engagement_comments&engagement_id=${encodeURIComponent(engId)}`, { credentials: 'same-origin' });
+      const d = await res.json();
+      if (!d.ok) throw new Error(d.error || 'Failed to load comments.');
+      const e = d.engagement;
+      title.textContent = `Notes & Comments — ${e.client_name} (${e.ref_no})`;
+      meta.innerHTML = `<b>${esc(e.title)}</b> · <span class="pill pill-normal">${esc(e.service_line)}</span><br><small style="color:#64748b;">Received: ${esc((e.created_at||'').slice(0,10))}${e.scope_notes ? ' · ' + esc(e.scope_notes) : ''}</small>`;
+      list.innerHTML = (d.comments && d.comments.length)
+        ? d.comments.map(renderCommentItem).join('')
+        : '<div style="padding:16px;text-align:center;font-size:12px;color:#94a3b8;">No notes or comments yet. Add the first update above!</div>';
+    } catch (err) {
+      list.innerHTML = `<div style="padding:14px;color:#b91c1c;">${esc(err.message)}</div>`;
+    }
+  };
+
+  document.getElementById('engCommentForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const data = await apiPost('add_engagement_comment', new FormData(e.target));
+      toast(data.message);
+      setTimeout(() => location.reload(), 550);
+    } catch (err) { toast(err.message, true); }
+  });
+})();

@@ -1,0 +1,494 @@
+<?php
+require_once 'config.php';
+
+try {
+    // On Localhost, create database if it does not exist yet (On Hostinger, DB is created via hPanel)
+    try {
+        $server = new PDO('mysql:host='.DB_HOST.';charset=utf8mb4', DB_USER, DB_PASS, [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION
+        ]);
+        $server->exec('CREATE DATABASE IF NOT EXISTS `'.DB_NAME.'` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
+    } catch (Throwable $ignoreDbCreate) {
+        // Proceed directly to db() connection on shared hosting
+    }
+    
+    $pdo = db();
+
+    // SECURITY LOCK: If setup has already been completed (users table exists and has accounts),
+    // block public execution unless logged in as an Administrator.
+    try {
+        $existingUsers = (int)$pdo->query("SELECT COUNT(*) FROM users")->fetchColumn();
+        if ($existingUsers > 0 && !is_admin()) {
+            http_response_code(403);
+            exit('Setup Locked: The database is already initialized. Administrator authentication is required.');
+        }
+    } catch (Throwable $tableNotCreatedYet) {
+        // Table does not exist yet; allow initial setup to proceed
+    }
+    
+    // Disable foreign key checks during schema verification
+    $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
+
+    $tables = [
+        // 1. Companies
+        "CREATE TABLE IF NOT EXISTS companies (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            code VARCHAR(30) NOT NULL UNIQUE,
+            name VARCHAR(120) NOT NULL,
+            description VARCHAR(255) NULL,
+            logo VARCHAR(255) NULL,
+            subscription_plan ENUM('Basic','Premium','Custom') NOT NULL DEFAULT 'Premium',
+            plan_status ENUM('Active','Suspended','Trial','Expired') NOT NULL DEFAULT 'Active',
+            max_branches INT NOT NULL DEFAULT 5,
+            max_users INT NOT NULL DEFAULT 10,
+            ai_enabled TINYINT(1) NOT NULL DEFAULT 1,
+            apk_enabled TINYINT(1) NOT NULL DEFAULT 1,
+            subscription_expires_at DATE NULL,
+            license_notes VARCHAR(255) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+        // 2. Branches
+        "CREATE TABLE IF NOT EXISTS branches (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            company_id INT NOT NULL,
+            code VARCHAR(30) NOT NULL UNIQUE,
+            name VARCHAR(120) NOT NULL,
+            address TEXT NULL,
+            phone VARCHAR(50) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+        // 3. Users
+        "CREATE TABLE IF NOT EXISTS users (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            name VARCHAR(120) NOT NULL,
+            username VARCHAR(60) NOT NULL UNIQUE,
+            email VARCHAR(150) NULL,
+            password VARCHAR(255) NOT NULL,
+            role ENUM('Admin','Staff') NOT NULL DEFAULT 'Staff',
+            access_type VARCHAR(40) NOT NULL DEFAULT 'Full_Access',
+            permissions TEXT NULL,
+            company_id INT NULL,
+            branch_id INT NULL,
+            status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE SET NULL,
+            FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+        // 4. Tire Items Catalog (With SRP Retail Price, Dealer Price, Photos & Specifications)
+        "CREATE TABLE IF NOT EXISTS items (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            sku VARCHAR(60) NOT NULL UNIQUE,
+            category VARCHAR(60) NOT NULL DEFAULT 'tires',
+            brand VARCHAR(80) NOT NULL,
+            tire_size VARCHAR(60) NOT NULL,
+            model_pattern VARCHAR(120) NOT NULL,
+            unit VARCHAR(20) NOT NULL DEFAULT 'pcs',
+            srp_price DECIMAL(12,2) NULL DEFAULT NULL,
+            dealer_price DECIMAL(12,2) NULL DEFAULT NULL,
+            reorder_level INT NOT NULL DEFAULT 5,
+            image_url VARCHAR(255) NULL,
+            specification TEXT NULL,
+            description TEXT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+        // 5. Branch Inventory (Separate quantity per branch)
+        "CREATE TABLE IF NOT EXISTS branch_inventory (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            branch_id INT NOT NULL,
+            item_id INT NOT NULL,
+            quantity INT NOT NULL DEFAULT 0,
+            beginning_quantity INT NOT NULL DEFAULT 0,
+            reorder_level INT NOT NULL DEFAULT 5,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_branch_item (branch_id, item_id),
+            FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE,
+            FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+        // 6. Movements (Stock In, Stock Out, Transfers, Adjustments)
+        "CREATE TABLE IF NOT EXISTS movements (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            branch_id INT NOT NULL,
+            item_id INT NOT NULL,
+            movement_type ENUM('IN','OUT','TRANSFER_DISPATCH','TRANSFER_RECEIVE','ADJUSTMENT') NOT NULL,
+            quantity INT NOT NULL,
+            balance_before INT NOT NULL DEFAULT 0,
+            balance_after INT NOT NULL DEFAULT 0,
+            reference_no VARCHAR(80) NULL,
+            po_number VARCHAR(80) NULL,
+            attachment_path VARCHAR(255) NULL,
+            party_name VARCHAR(150) NULL,
+            remarks TEXT NULL,
+            transaction_date DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            created_by INT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE,
+            FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE,
+            FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+        // 7. Transfers (Branch-to-branch & Intercompany)
+        "CREATE TABLE IF NOT EXISTS transfers (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            transfer_ref VARCHAR(60) NOT NULL UNIQUE,
+            from_branch_id INT NOT NULL,
+            to_branch_id INT NOT NULL,
+            status ENUM('In Transit','Received','Cancelled') NOT NULL DEFAULT 'In Transit',
+            notes TEXT NULL,
+            dispatched_by INT NULL,
+            dispatched_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            received_by INT NULL,
+            received_at DATETIME NULL,
+            cancelled_by INT NULL,
+            cancelled_at DATETIME NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (from_branch_id) REFERENCES branches(id) ON DELETE CASCADE,
+            FOREIGN KEY (to_branch_id) REFERENCES branches(id) ON DELETE CASCADE,
+            FOREIGN KEY (dispatched_by) REFERENCES users(id) ON DELETE SET NULL,
+            FOREIGN KEY (received_by) REFERENCES users(id) ON DELETE SET NULL,
+            FOREIGN KEY (cancelled_by) REFERENCES users(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+        // 8. Transfer Items
+        "CREATE TABLE IF NOT EXISTS transfer_items (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            transfer_id INT NOT NULL,
+            item_id INT NOT NULL,
+            quantity INT NOT NULL,
+            FOREIGN KEY (transfer_id) REFERENCES transfers(id) ON DELETE CASCADE,
+            FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+        // 9. Stock Adjustments (Requires reason & Admin Approval)
+        "CREATE TABLE IF NOT EXISTS stock_adjustments (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            adjustment_no VARCHAR(60) NOT NULL UNIQUE,
+            branch_id INT NOT NULL,
+            item_id INT NOT NULL,
+            adjustment_type ENUM('ADD','DEDUCT','SET') NOT NULL,
+            quantity INT NOT NULL,
+            reason TEXT NOT NULL,
+            status ENUM('Pending','Approved','Rejected') NOT NULL DEFAULT 'Pending',
+            requested_by INT NOT NULL,
+            requested_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            approved_by INT NULL,
+            admin_notes TEXT NULL,
+            reviewed_at DATETIME NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE,
+            FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE,
+            FOREIGN KEY (requested_by) REFERENCES users(id) ON DELETE CASCADE,
+            FOREIGN KEY (approved_by) REFERENCES users(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+        // 10. Audit Logs
+        "CREATE TABLE IF NOT EXISTS audit_logs (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NULL,
+            branch_id INT NULL,
+            action VARCHAR(120) NOT NULL,
+            details TEXT NULL,
+            ip_address VARCHAR(45) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+            FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    ];
+
+    foreach ($tables as $sql) {
+        $pdo->exec($sql);
+    }
+    
+    // Check if column additions needed for existing tables (if tables already existed)
+    // 1. users: company_id, branch_id
+    $cols = $pdo->query("SHOW COLUMNS FROM users LIKE 'company_id'")->fetchAll();
+    if (empty($cols)) {
+        $pdo->exec("ALTER TABLE users ADD COLUMN company_id INT NULL AFTER role, ADD COLUMN branch_id INT NULL AFTER company_id");
+    }
+
+    // 1.b users: email, access_type, permissions, status (QuickBooks-style Staff Management)
+    $userCols = $pdo->query("SHOW COLUMNS FROM users")->fetchAll(PDO::FETCH_COLUMN);
+    if ($userCols) {
+        if (!in_array('email', $userCols, true)) {
+            $pdo->exec("ALTER TABLE users ADD COLUMN email VARCHAR(150) NULL AFTER username");
+        }
+        if (!in_array('access_type', $userCols, true)) {
+            $pdo->exec("ALTER TABLE users ADD COLUMN access_type VARCHAR(40) NOT NULL DEFAULT 'Full_Access' AFTER role");
+        }
+        if (!in_array('permissions', $userCols, true)) {
+            $pdo->exec("ALTER TABLE users ADD COLUMN permissions TEXT NULL AFTER access_type");
+        }
+        if (!in_array('status', $userCols, true)) {
+            $pdo->exec("ALTER TABLE users ADD COLUMN status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active' AFTER branch_id");
+        }
+    }
+
+    // 1.c audit_logs: branch_id, details, ip_address
+    $colsAudit = $pdo->query("SHOW COLUMNS FROM audit_logs LIKE 'branch_id'")->fetchAll();
+    if (empty($colsAudit)) {
+        $pdo->exec("ALTER TABLE audit_logs ADD COLUMN branch_id INT NULL AFTER user_id, ADD COLUMN details TEXT NULL AFTER action, ADD COLUMN ip_address VARCHAR(45) NULL AFTER details");
+    }
+
+    // 1.d companies: subscription_plan, plan_status, max_branches, max_users, ai_enabled, apk_enabled, subscription_expires_at, license_notes
+    $compCols = $pdo->query("SHOW COLUMNS FROM companies")->fetchAll(PDO::FETCH_COLUMN);
+    if ($compCols) {
+        if (!in_array('subscription_plan', $compCols, true)) {
+            $pdo->exec("ALTER TABLE companies ADD COLUMN subscription_plan ENUM('Basic','Premium','Custom') NOT NULL DEFAULT 'Premium' AFTER logo");
+        }
+        if (!in_array('plan_status', $compCols, true)) {
+            $pdo->exec("ALTER TABLE companies ADD COLUMN plan_status ENUM('Active','Suspended','Trial','Expired') NOT NULL DEFAULT 'Active' AFTER subscription_plan");
+        }
+        if (!in_array('max_branches', $compCols, true)) {
+            $pdo->exec("ALTER TABLE companies ADD COLUMN max_branches INT NOT NULL DEFAULT 5 AFTER plan_status");
+        }
+        if (!in_array('max_users', $compCols, true)) {
+            $pdo->exec("ALTER TABLE companies ADD COLUMN max_users INT NOT NULL DEFAULT 10 AFTER max_branches");
+        }
+        if (!in_array('ai_enabled', $compCols, true)) {
+            $pdo->exec("ALTER TABLE companies ADD COLUMN ai_enabled TINYINT(1) NOT NULL DEFAULT 1 AFTER max_users");
+        }
+        if (!in_array('apk_enabled', $compCols, true)) {
+            $pdo->exec("ALTER TABLE companies ADD COLUMN apk_enabled TINYINT(1) NOT NULL DEFAULT 1 AFTER ai_enabled");
+        }
+        if (!in_array('subscription_expires_at', $compCols, true)) {
+            $pdo->exec("ALTER TABLE companies ADD COLUMN subscription_expires_at DATE NULL AFTER apk_enabled");
+        }
+        if (!in_array('license_notes', $compCols, true)) {
+            $pdo->exec("ALTER TABLE companies ADD COLUMN license_notes VARCHAR(255) NULL AFTER subscription_expires_at");
+        }
+    }
+
+    // 1.e items: category (supports Tires, Batteries, Rims, Tubes, Flaps, Recaps, MC Tires, Accessories, General)
+    $itemCols = $pdo->query("SHOW COLUMNS FROM items")->fetchAll(PDO::FETCH_COLUMN);
+    if ($itemCols && !in_array('category', $itemCols, true)) {
+        $pdo->exec("ALTER TABLE items ADD COLUMN category VARCHAR(50) NOT NULL DEFAULT 'tires' AFTER brand");
+        // Backfill existing items based on tire_size specifications
+        $pdo->exec("UPDATE items SET category = 'batteries' WHERE tire_size LIKE 'BATTERY%'");
+        $pdo->exec("UPDATE items SET category = 'rims' WHERE tire_size LIKE 'RIM%'");
+        $pdo->exec("UPDATE items SET category = 'tubes' WHERE tire_size LIKE '%TUBE%'");
+        $pdo->exec("UPDATE items SET category = 'flaps' WHERE tire_size = 'FLAP'");
+        $pdo->exec("UPDATE items SET category = 'recap' WHERE tire_size LIKE '%RECAP%'");
+        $pdo->exec("UPDATE items SET category = 'mc_tires' WHERE tire_size = 'MC TIRE'");
+        $pdo->exec("UPDATE items SET category = 'accessories' WHERE tire_size IN ('TIRE VALVE', 'TIRE WEIGHTS', 'TIRE PATCHES')");
+    }
+
+    // 2. Seed Default Companies: Sun Maru, Marpe, CMR8
+    $companies = [
+        ['SUNMARU', 'Sun Maru', 'Sun Maru Tire Trading & Services', 'assets/images/sun_maru_cropped.png'],
+        ['MARPE', 'Marpe', 'Marpe Tire & Auto Supply', 'assets/images/marpe.png'],
+        ['CMR8', 'CMR8', 'CMR8 Tire & Rubber Distribution', 'assets/images/cmr8_cropped.png']
+    ];
+    $stmtC = $pdo->prepare("INSERT INTO companies (code, name, description, logo) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE name=VALUES(name), description=VALUES(description), logo=VALUES(logo)");
+    foreach ($companies as $c) {
+        $stmtC->execute($c);
+    }
+
+    // Map company codes to IDs
+    $compMap = [];
+    foreach ($pdo->query("SELECT id, code FROM companies")->fetchAll() as $row) {
+        $compMap[$row['code']] = (int)$row['id'];
+    }
+
+    // 3. Seed & Migrate Default Branches
+    $legacyBranchRenames = [
+        ['old_code' => 'SM-MAIN',  'new_code' => 'SM-STACRUZ',      'name' => 'SUN MARU MAIN STA. CRUZ', 'address' => 'Santa Cruz, Manila'],
+        ['old_code' => 'SM-BR2',   'new_code' => 'SM-NE-BR',        'name' => 'SUN MARU N.E BRANCH',     'address' => 'Nueva Ecija'],
+        ['old_code' => 'MP-MAIN',  'new_code' => 'MP-TMAPUA',       'name' => 'MARPE BLDG TMAPUA',       'address' => 'T. Mapua St., Santa Cruz, Manila'],
+        ['old_code' => 'MP-BR2',   'new_code' => 'MP-YUSECO',       'name' => 'MARPE BLDG YUSECO',       'address' => 'Yuseco St., Santa Cruz, Manila'],
+        ['old_code' => 'CMR-MAIN', 'new_code' => 'CMR-MORONG',      'name' => 'CMR8 MAIN MORONG',        'address' => 'Morong, Bataan'],
+        ['old_code' => 'CMR-BR2',  'new_code' => 'CMR-DINALUPIHAN', 'name' => 'CMR8 MAIN DINALUPIHAN',   'address' => 'Dinalupihan, Bataan']
+    ];
+    $stmtMigB = $pdo->prepare("UPDATE branches SET code = ?, name = ?, address = ? WHERE code = ?");
+    foreach ($legacyBranchRenames as $mig) {
+        $stmtMigB->execute([$mig['new_code'], $mig['name'], $mig['address'], $mig['old_code']]);
+    }
+
+    $branches = [
+        // Sun Maru branches
+        [$compMap['SUNMARU'], 'SM-STACRUZ', 'SUN MARU MAIN STA. CRUZ', 'Santa Cruz, Manila', '0917-100-0001'],
+        [$compMap['SUNMARU'], 'SM-NE-BR',   'SUN MARU N.E BRANCH',     'Nueva Ecija',        '0917-100-0002'],
+        [$compMap['SUNMARU'], 'SM-NE-WH',   'SUN MARU N.E WAREHOUSE',  'Nueva Ecija Warehouse', '0917-100-0003'],
+        
+        // Marpe branches
+        [$compMap['MARPE'], 'MP-TMAPUA', 'MARPE BLDG TMAPUA', 'T. Mapua St., Santa Cruz, Manila', '0918-200-0001'],
+        [$compMap['MARPE'], 'MP-YUSECO', 'MARPE BLDG YUSECO', 'Yuseco St., Santa Cruz, Manila',   '0918-200-0002'],
+        
+        // CMR8 branches
+        [$compMap['CMR8'], 'CMR-MORONG',      'CMR8 MAIN MORONG',      'Morong, Bataan',      '0919-300-0001'],
+        [$compMap['CMR8'], 'CMR-DINALUPIHAN', 'CMR8 MAIN DINALUPIHAN', 'Dinalupihan, Bataan', '0919-300-0002']
+    ];
+
+    $stmtB = $pdo->prepare("INSERT INTO branches (company_id, code, name, address, phone) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE name=VALUES(name), address=VALUES(address)");
+    foreach ($branches as $b) {
+        $stmtB->execute($b);
+    }
+
+    // Map branch codes to IDs
+    $branchMap = [];
+    foreach ($pdo->query("SELECT id, code FROM branches")->fetchAll() as $row) {
+        $branchMap[$row['code']] = (int)$row['id'];
+    }
+
+    // 4. Seed Super Admin (Software Owner & Developer)
+    $ownerHash = password_hash('Tire.KMC026!', PASSWORD_DEFAULT);
+    $pdo->prepare("INSERT INTO users (name, username, password, role, access_type, company_id, branch_id, status) 
+        VALUES ('KM Castillo Owner', 'kmc_admin', ?, 'Admin', 'Super_Admin', NULL, NULL, 'Active')
+        ON DUPLICATE KEY UPDATE password = VALUES(password), role = 'Admin', access_type = 'Super_Admin', company_id = NULL, status = 'Active'")
+        ->execute([$ownerHash]);
+
+    // Seed Client Owner: admin_tire (manages all 3 client companies: Sun Maru, Marpe, CMR8)
+    $tireHash = password_hash('adminTire.kmc!', PASSWORD_DEFAULT);
+    $pdo->prepare("INSERT INTO users (name, username, password, role, access_type, company_id, branch_id, status) 
+        VALUES ('Tire Business Owner', 'admin_tire', ?, 'Admin', 'Company_Admin', NULL, NULL, 'Active')
+        ON DUPLICATE KEY UPDATE password = VALUES(password), role = 'Admin', access_type = 'Company_Admin', company_id = NULL, status = 'Active'")
+        ->execute([$tireHash]);
+
+    // Seed Staff accounts for each company/branch for easy testing:
+    $staffUsers = [
+        ['Sun Maru Staff', 'staff_sunmaru', 'staff123', 'Staff', $compMap['SUNMARU'], $branchMap['SM-STACRUZ'] ?? null],
+        ['Marpe Staff', 'staff_marpe', 'staff123', 'Staff', $compMap['MARPE'], $branchMap['MP-TMAPUA'] ?? null],
+        ['CMR8 Staff', 'staff_cmr8', 'staff123', 'Staff', $compMap['CMR8'], $branchMap['CMR-MORONG'] ?? null]
+    ];
+    $stmtU = $pdo->prepare("INSERT IGNORE INTO users (name, username, password, role, company_id, branch_id) VALUES (?, ?, ?, ?, ?, ?)");
+    foreach ($staffUsers as $su) {
+        $stmtU->execute([$su[0], $su[1], password_hash($su[2], PASSWORD_DEFAULT), $su[3], $su[4], $su[5]]);
+    }
+
+    // 5. Seed Realistic Sample Tire SKUs (Brand, Tire Size, Model/Pattern, Unit pcs)
+    $sampleTires = [
+        ['TIRE-195-65R15-EP150', 'Bridgestone', '195/65R15', 'Ecopia EP150', 'pcs', 10, 'Passenger Car Eco Radial Tire'],
+        ['TIRE-205-55R16-PRIM4', 'Michelin', '205/55R16', 'Primacy 4', 'pcs', 8, 'Premium Comfort & Wet Grip Tire'],
+        ['TIRE-185-70R14-ATM2', 'Goodyear', '185/70R14', 'Assurance TripleMax 2', 'pcs', 12, 'Durable HydroTred Braking Tire'],
+        ['TIRE-265-70R17-AT015', 'Yokohama', '265/70R17', 'Geolandar A/T G015', 'pcs', 6, 'All-Terrain SUV & Pickup Tire'],
+        ['TIRE-175-65R14-EC300', 'Dunlop', '175/65R14', 'Enasave EC300+', 'pcs', 10, 'Fuel-Efficient Compact Sedan Tire'],
+        ['TIRE-215-60R16-SH406', 'Sailun', '215/60R16', 'Atrezzo SH406', 'pcs', 8, 'High Mileage All-Season Tire'],
+        ['TIRE-225-65R17-HT770', 'Maxxis', '225/65R17', 'Bravo HT-770', 'pcs', 6, 'Highway-Terrain Crossover/SUV Tire'],
+        ['TIRE-205-65R15-TURER', 'Bridgestone', '205/65R15', 'Turanza ER300', 'pcs', 10, 'Luxury Touring Quiet Ride Tire'],
+        ['TIRE-235-60R18-PILSP', 'Michelin', '235/60R18', 'Pilot Sport 4 SUV', 'pcs', 4, 'High Performance Sport Handling Tire'],
+        ['TIRE-195-50R15-DZ102', 'Dunlop', '195/50R15', 'Direzza DZ102', 'pcs', 8, 'Sport Performance Street Tire']
+    ];
+
+    $stmtItem = $pdo->prepare("INSERT IGNORE INTO items (sku, brand, tire_size, model_pattern, unit, reorder_level, description) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    foreach ($sampleTires as $st) {
+        $stmtItem->execute($st);
+    }
+
+    // 6. Initialize Beginning Inventory for Sun Maru sample tires & sync official spreadsheet inventory across all branches
+    $smBranchIds = $pdo->query("SELECT id FROM branches WHERE code IN ('SM-STACRUZ', 'SM-NE-BR', 'SM-NE-WH')")->fetchAll(PDO::FETCH_COLUMN);
+    $sampleItemIds = $pdo->query("SELECT id FROM items WHERE sku LIKE 'TIRE-%'")->fetchAll(PDO::FETCH_COLUMN);
+
+    $stmtInv = $pdo->prepare("INSERT IGNORE INTO branch_inventory (branch_id, item_id, quantity, beginning_quantity, reorder_level) VALUES (?, ?, ?, ?, ?)");
+    $stmtMove = $pdo->prepare("INSERT INTO movements (branch_id, item_id, movement_type, quantity, balance_before, balance_after, reference_no, party_name, remarks, transaction_date, created_by) VALUES (?, ?, 'IN', ?, 0, ?, 'BEG-INV', 'Initial Setup', 'Beginning Inventory Entry', NOW(), 1)");
+
+    foreach ($smBranchIds as $bId) {
+        foreach ($sampleItemIds as $iId) {
+            $exists = $pdo->prepare("SELECT COUNT(*) FROM branch_inventory WHERE branch_id = ? AND item_id = ?");
+            $exists->execute([$bId, $iId]);
+            if (!$exists->fetchColumn()) {
+                $initQty = rand(15, 35);
+                $stmtInv->execute([$bId, $iId, $initQty, $initQty, 5]);
+                $stmtMove->execute([$bId, $iId, $initQty, $initQty]);
+            }
+        }
+    }
+
+    // 7. Seed & synchronize all 1,861 official branch products (Tires + Batteries, Rims, Tubes, Flaps, Recaps, Motorcycle Tires, Valves/Weights/Patches)
+    $seedFile = __DIR__ . '/includes/branch_inventory_seed_data.php';
+    if (is_file($seedFile)) {
+        require_once $seedFile;
+        if (function_exists('sync_official_branch_inventory')) {
+            sync_official_branch_inventory($pdo, 1);
+        }
+    }
+
+    // 8. Synchronize official pricing from spreadsheet and initial tire specifications
+    $tireSyncFile = __DIR__ . '/includes/tire_pricing_sync.php';
+    if (is_file($tireSyncFile)) {
+        require_once $tireSyncFile;
+        if (function_exists('sync_tire_catalog_pricing')) {
+            sync_tire_catalog_pricing($pdo);
+        }
+    }
+
+    $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
+
+    echo '<!DOCTYPE html>
+    <html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <title>Setup Complete | KM Castillo Tire Inventory System</title>
+        <link rel="stylesheet" href="assets/style.css">
+    </head>
+    <body class="login-bg">
+        <main class="login-card" style="max-width: 650px; text-align: left;">
+            <div style="background: #0B132B; padding: 14px 20px; border-radius: 12px; margin-bottom: 18px; text-align: center;">
+                <img src="assets/images/logo.png" alt="KM Castillo" class="login-brand-logo" style="margin: 0; max-height: 55px;">
+            </div>
+            <h2 style="color: #0B132B; margin-bottom: 8px;">Tire Inventory System Setup Complete!</h2>
+            <p style="color: #64748B; margin-bottom: 20px;">The database and all specialized tables for Tire/Gulong quantity monitoring, multi-company/branch management, transfers, and controls are ready.</p>
+            
+            <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 16px; margin-bottom: 20px;">
+                <h4 style="margin-bottom: 8px; color: #0B132B;">Pre-configured Companies &amp; Branches:</h4>
+                <ul style="padding-left: 20px; color: #334155; font-size: 13.5px; line-height: 1.8;">
+                    <li><strong>Sun Maru:</strong> SUN MARU MAIN STA. CRUZ, SUN MARU N.E BRANCH &amp; SUN MARU N.E WAREHOUSE</li>
+                    <li><strong>Marpe:</strong> MARPE BLDG TMAPUA &amp; MARPE BLDG YUSECO</li>
+                    <li><strong>CMR8:</strong> CMR8 MAIN MORONG &amp; CMR8 MAIN DINALUPIHAN</li>
+                </ul>
+            </div>
+
+            <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 16px; margin-bottom: 20px;">
+                <h4 style="margin-bottom: 8px; color: #0B132B;">Default User Accounts for Testing:</h4>
+                <table style="width: 100%; font-size: 13px; border-collapse: collapse;">
+                    <thead>
+                        <tr style="border-bottom: 1px solid #CBD5E1; text-align: left;">
+                            <th style="padding: 6px;">Role</th>
+                            <th style="padding: 6px;">Username</th>
+                            <th style="padding: 6px;">Password</th>
+                            <th style="padding: 6px;">Scope</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr style="border-bottom: 1px solid #F1F5F9;">
+                            <td style="padding: 6px;"><b>Admin / Owner</b></td>
+                            <td style="padding: 6px;"><code>admin_tire</code></td>
+                            <td style="padding: 6px;"><code>adminTire.kmc!</code></td>
+                            <td style="padding: 6px;">All Companies &amp; Branches</td>
+                        </tr>
+                        <tr style="border-bottom: 1px solid #F1F5F9;">
+                            <td style="padding: 6px;">Sun Maru Staff</td>
+                            <td style="padding: 6px;"><code>staff_sunmaru</code></td>
+                            <td style="padding: 6px;"><code>staff123</code></td>
+                            <td style="padding: 6px;">SUN MARU MAIN STA. CRUZ</td>
+                        </tr>
+                        <tr style="border-bottom: 1px solid #F1F5F9;">
+                            <td style="padding: 6px;">Marpe Staff</td>
+                            <td style="padding: 6px;"><code>staff_marpe</code></td>
+                            <td style="padding: 6px;"><code>staff123</code></td>
+                            <td style="padding: 6px;">MARPE BLDG TMAPUA</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 6px;">CMR8 Staff</td>
+                            <td style="padding: 6px;"><code>staff_cmr8</code></td>
+                            <td style="padding: 6px;"><code>staff123</code></td>
+                            <td style="padding: 6px;">CMR8 MAIN MORONG</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div style="text-align: center;">
+                <a href="login.php" class="btn primary" style="display: inline-block; padding: 12px 28px;">Proceed to Login</a>
+            </div>
+        </main>
+    </body>
+    </html>';
+
+} catch (Throwable $e) {
+    http_response_code(500);
+    echo '<h2>Setup Error</h2><pre>'.htmlspecialchars($e->getMessage()).'</pre>';
+}

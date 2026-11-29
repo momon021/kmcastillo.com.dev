@@ -1,0 +1,613 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/config.php';
+if (file_exists(__DIR__ . '/../shared/ecosystem_core.php')) {
+    require_once __DIR__ . '/../shared/ecosystem_core.php';
+}
+if (file_exists(__DIR__ . '/../KMC_Payroll/payroll_engine.php')) {
+    require_once __DIR__ . '/../KMC_Payroll/payroll_engine.php';
+}
+
+$creds = kmc_db_credentials();
+$statusMsg = '';
+$errorMsg = '';
+$dbOnline = false;
+$tableCounts = [];
+
+// Handle POST actions
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+    $action = $_POST['action'] ?? '';
+
+    // 1. Save Credentials & Run Sync
+    if ($action === 'save_and_sync' || $action === 'sync_database') {
+        if ($action === 'save_and_sync') {
+            $newCreds = [
+                'db_host'   => trim($_POST['db_host'] ?? 'localhost'),
+                'db_name'   => trim($_POST['db_name'] ?? ''),
+                'db_user'   => trim($_POST['db_user'] ?? ''),
+                'db_pass'   => (string)($_POST['db_pass'] ?? ''),
+                'smtp_host' => $creds['smtp_host'] ?? 'smtp.hostinger.com',
+                'smtp_port' => (int)($creds['smtp_port'] ?? 465),
+                'smtp_user' => $creds['smtp_user'] ?? 'admin@kmcastillo.com',
+                'smtp_pass' => (string)($creds['smtp_pass'] ?? ''),
+            ];
+            file_put_contents(KMC_ENV_FILE, json_encode($newCreds, JSON_PRETTY_PRINT));
+            $creds = $newCreds;
+        }
+
+        try {
+            $dsn = sprintf('mysql:host=%s;dbname=%s;charset=utf8mb4', $creds['db_host'], $creds['db_name']);
+            $pdo = new PDO($dsn, $creds['db_user'], $creds['db_pass'], [
+                PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+                PDO::ATTR_TIMEOUT            => 10,
+                PDO::MYSQL_ATTR_MULTI_STATEMENTS => true,
+            ]);
+
+            // Execute database.sql (or ecosystem SQL fallback)
+            $sqlFile = __DIR__ . '/database.sql';
+            if (!file_exists($sqlFile)) {
+                $sqlFile = dirname(__DIR__) . '/kmc_ecosystem_hostinger.sql';
+            }
+            if (file_exists($sqlFile)) {
+                $sqlRaw = (string)file_get_contents($sqlFile);
+                $pdo->exec($sqlRaw);
+            }
+            $pdo = null;
+
+            // Sync ecosystem state if available
+            if (function_exists('kmc_get_state') && function_exists('kmc_save_state')) {
+                try {
+                    $state = kmc_get_state();
+                    kmc_save_state($state);
+                } catch (Throwable $e) {}
+            }
+
+            // Sync Payroll relational tables if available
+            if (function_exists('kmc_payroll_load_store') && function_exists('kmc_payroll_save_store')) {
+                try {
+                    $pStore = kmc_payroll_load_store();
+                    kmc_payroll_save_store($pStore);
+                } catch (Throwable $e) {}
+            }
+
+            $statusMsg = 'HRIS & Payroll Database successfully synchronized with all 20 employee records, overtime requests, payroll compensation, cutoff runs, loans, and staff accounts!';
+        } catch (Throwable $e) {
+            $errorMsg = 'Database Sync Failed: ' . $e->getMessage();
+        }
+    }
+
+    // 2. Custom Admin Creation / Reset
+    elseif ($action === 'create_admin') {
+        $adminName = trim($_POST['admin_name'] ?? '');
+        $adminEmail = strtolower(trim($_POST['admin_email'] ?? ''));
+        $adminPass = (string)($_POST['admin_pass'] ?? '');
+
+        if (!filter_var($adminEmail, FILTER_VALIDATE_EMAIL)) {
+            $errorMsg = 'Please enter a valid administrator email address.';
+        } elseif (strlen($adminPass) < 8) {
+            $errorMsg = 'Password must be at least 8 characters long.';
+        } else {
+            try {
+                $p = db();
+                $hash = password_hash($adminPass, PASSWORD_DEFAULT);
+                $check = $p->prepare('SELECT id FROM users WHERE LOWER(email) = ? LIMIT 1');
+                $check->execute([$adminEmail]);
+                $existingId = $check->fetchColumn();
+
+                if ($existingId) {
+                    $p->prepare("UPDATE users SET password_hash = ?, role = 'admin', is_active = 1 WHERE id = ?")
+                      ->execute([$hash, $existingId]);
+                    $statusMsg = "Administrator account [{$adminEmail}] password successfully updated!";
+                } else {
+                    $p->prepare("INSERT INTO users (email, password_hash, role, is_active) VALUES (?, ?, 'admin', 1)")
+                      ->execute([$adminEmail, $hash]);
+                    $uid = (int)$p->lastInsertId();
+
+                    $p->prepare("INSERT INTO employees (user_id, employee_code, full_name, email, employment_status, position, department, date_hired, work_schedule)
+                                 VALUES (?, 'KMC-001', ?, ?, 'Active', 'Owner / Manager', 'Executive Management', CURDATE(), 'Monday–Friday, 8:00 AM–5:00 PM')
+                                 ON DUPLICATE KEY UPDATE full_name = VALUES(full_name), email = VALUES(email)")
+                      ->execute([$uid, $adminName ?: 'Kenneth Castillo', $adminEmail]);
+                    $statusMsg = "New Administrator account [{$adminEmail}] successfully created!";
+                }
+            } catch (Throwable $e) {
+                $errorMsg = 'Failed to configure admin: ' . $e->getMessage();
+            }
+        }
+    }
+}
+
+// Live DB Connection & Table Inspection
+$isLocalXampp = false;
+try {
+    $dsn = sprintf('mysql:host=%s;dbname=%s;charset=utf8mb4', $creds['db_host'], $creds['db_name']);
+    $testPdo = new PDO($dsn, $creds['db_user'], $creds['db_pass'], [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_TIMEOUT => 3,
+    ]);
+    $dbOnline = true;
+    $tables = $testPdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($tables as $tbl) {
+        $cnt = (int)$testPdo->query("SELECT COUNT(*) FROM `$tbl`")->fetchColumn();
+        $tableCounts[$tbl] = $cnt;
+    }
+} catch (Throwable $e) {
+    // If testing on local XAMPP where Hostinger user does not exist locally
+    $isLocal = in_array($_SERVER['SERVER_NAME'] ?? '', ['localhost', '127.0.0.1'], true)
+            || (php_sapi_name() === 'cli' && (stripos(PHP_OS, 'WIN') !== false || is_dir('C:\\xampp')));
+    if ($isLocal) {
+        try {
+            $localPdo = new PDO('mysql:host=localhost;dbname=kmc_hris;charset=utf8mb4', 'root', '', [
+                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                PDO::ATTR_TIMEOUT => 2,
+            ]);
+            $dbOnline = true;
+            $isLocalXampp = true;
+            $tables = $localPdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
+            foreach ($tables as $tbl) {
+                $cnt = (int)$localPdo->query("SELECT COUNT(*) FROM `$tbl`")->fetchColumn();
+                $tableCounts[$tbl] = $cnt;
+            }
+        } catch (Throwable $e2) {
+            $dbOnline = false;
+        }
+    } else {
+        $dbOnline = false;
+    }
+}
+?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HRIS Database Setup &amp; Sync | KM Castillo ECOSYSTEM</title>
+  <link rel="stylesheet" href="assets/style.css">
+  <style>
+    :root {
+      --navy: #09172a;
+      --navy-light: #1e293b;
+      --blue: #0284c7;
+      --blue-hover: #0369a1;
+      --green: #15803d;
+      --green-hover: #166534;
+      --bg: #f8fafc;
+      --card-bg: #ffffff;
+      --border: #e2e8f0;
+      --text-main: #0f172a;
+      --text-sub: #64748b;
+    }
+    body.setup-bg {
+      margin: 0;
+      padding: 32px 16px 60px;
+      background: var(--bg);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+    .setup-container {
+      max-width: 980px;
+      margin: 0 auto;
+    }
+    .setup-topbar {
+      background: var(--navy);
+      color: #ffffff;
+      padding: 22px 28px;
+      border-radius: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-bottom: 24px;
+      box-shadow: 0 10px 25px rgba(9, 23, 42, 0.15);
+    }
+    .setup-brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .setup-brand img {
+      height: 38px;
+      width: auto;
+    }
+    .setup-brand h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 0.3px;
+    }
+    .setup-brand p {
+      margin: 3px 0 0;
+      font-size: 12px;
+      color: #94a3b8;
+    }
+    .topbar-links {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .topbar-btn {
+      background: rgba(255, 255, 255, 0.12);
+      color: #ffffff;
+      text-decoration: none;
+      padding: 9px 16px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 700;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      transition: background 0.15s ease;
+    }
+    .topbar-btn:hover {
+      background: rgba(255, 255, 255, 0.22);
+    }
+    .topbar-btn-primary {
+      background: var(--blue);
+      border-color: var(--blue);
+    }
+    .topbar-btn-primary:hover {
+      background: var(--blue-hover);
+    }
+
+    .setup-grid {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 22px;
+    }
+    @media (max-width: 820px) {
+      .setup-grid { grid-template-columns: 1fr; }
+    }
+
+    .setup-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 24px;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
+      margin-bottom: 22px;
+    }
+    .setup-card h2 {
+      margin: 0 0 6px;
+      font-size: 17px;
+      font-weight: 800;
+      color: var(--navy);
+    }
+    .setup-card p.sub {
+      margin: 0 0 18px;
+      font-size: 13px;
+      color: var(--text-sub);
+      line-height: 1.5;
+    }
+
+    .badge-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: 9999px;
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+    .badge-online { background: #dcfce7; color: #15803d; }
+    .badge-offline { background: #fee2e2; color: #991b1b; }
+
+    .alert-banner {
+      padding: 14px 18px;
+      border-radius: 10px;
+      font-size: 13.5px;
+      font-weight: 600;
+      margin-bottom: 20px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .alert-success { background: #dcfce7; border: 1px solid #86efac; color: #14532d; }
+    .alert-danger { background: #fee2e2; border: 1px solid #fca5a5; color: #7f1d1d; }
+
+    .form-group {
+      margin-bottom: 14px;
+    }
+    .form-group label {
+      display: block;
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: #334155;
+      margin-bottom: 5px;
+    }
+    .form-group input {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 13.5px;
+      box-sizing: border-box;
+      background: #fff;
+      color: #0f172a;
+    }
+    .form-group small {
+      display: block;
+      font-size: 11.5px;
+      color: #64748b;
+      margin-top: 4px;
+    }
+
+    .btn-sync {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      background: var(--green);
+      color: #ffffff;
+      border: none;
+      padding: 13px 20px;
+      border-radius: 9px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.15s ease;
+      text-decoration: none;
+      box-sizing: border-box;
+    }
+    .btn-sync:hover { background: var(--green-hover); }
+
+    .btn-save {
+      width: 100%;
+      background: var(--blue);
+      color: #ffffff;
+      border: none;
+      padding: 12px 18px;
+      border-radius: 9px;
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    .btn-save:hover { background: var(--blue-hover); }
+
+    .table-status {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      margin-top: 10px;
+    }
+    .table-status th, .table-status td {
+      padding: 9px 10px;
+      text-align: left;
+      border-bottom: 1px solid #f1f5f9;
+    }
+    .table-status th {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: #64748b;
+      background: #f8fafc;
+    }
+    .code-tag {
+      font-family: monospace;
+      font-size: 12px;
+      background: #f1f5f9;
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: #0f172a;
+    }
+
+    .instructions-list {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 13px;
+      color: #334155;
+      line-height: 1.6;
+    }
+    .instructions-list li {
+      margin-bottom: 8px;
+    }
+  </style>
+</head>
+<body class="setup-bg">
+  <div class="setup-container">
+    <div class="setup-topbar">
+      <div class="setup-brand">
+        <img src="assets/images/KenLogo_white.png" alt="KM Castillo Logo">
+        <div>
+          <h1>KM Castillo HRIS — Database Setup &amp; Sync</h1>
+          <p>Synchronize your Hostinger or Local Database with the Complete HRIS Schema</p>
+        </div>
+      </div>
+      <div class="topbar-links">
+        <a href="login.php" class="topbar-btn topbar-btn-primary">Go to HRIS Login &rarr;</a>
+      </div>
+    </div>
+
+    <?php if ($statusMsg): ?>
+      <div class="alert-banner alert-success">
+        <span>&#10004;</span>
+        <div><?= htmlspecialchars($statusMsg) ?></div>
+      </div>
+    <?php endif; ?>
+
+    <?php if ($errorMsg): ?>
+      <div class="alert-banner alert-danger">
+        <span>&#9888;</span>
+        <div><?= htmlspecialchars($errorMsg) ?></div>
+      </div>
+    <?php endif; ?>
+
+    <div class="setup-grid">
+      <!-- LEFT COLUMN: SYNC & CREDENTIALS -->
+      <div>
+        <!-- 1. ONE-CLICK DATABASE UPDATE -->
+        <div class="setup-card" style="border-top: 4px solid var(--green);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <h2>1. One-Click Database Update / Sync</h2>
+            <?php if ($dbOnline && !$isLocalXampp): ?>
+              <span class="badge-status badge-online">&#9679; Connected: <?= htmlspecialchars($creds['db_name']) ?></span>
+            <?php elseif ($dbOnline && $isLocalXampp): ?>
+              <span class="badge-status badge-online">&#9679; Saved for Hostinger: <?= htmlspecialchars($creds['db_name']) ?></span>
+            <?php else: ?>
+              <span class="badge-status badge-offline">&#9679; Offline / Not Connected</span>
+            <?php endif; ?>
+          </div>
+          <p class="sub">
+            Clicking this button executes <code>database.sql</code> directly against your database. It automatically creates and updates all HRIS tables, adds the new <b>Overtime Requests</b> table, synchronizes all <b>20 Organization Chart employee records</b>, and loads all proposal master price list data.
+          </p>
+
+          <form method="post" style="margin-bottom: 12px;">
+            <input type="hidden" name="action" value="sync_database">
+            <button type="submit" class="btn-sync" <?= !$dbOnline ? 'disabled style="opacity:0.6;cursor:not-allowed;"' : '' ?>>
+              &#9889; Run Database Sync / Update Now
+            </button>
+          </form>
+          <?php if (!$dbOnline): ?>
+            <small style="color:#b91c1c; font-size:12px; display:block; text-align:center;">
+              Database is currently offline. Please configure your Hostinger database credentials below first.
+            </small>
+          <?php endif; ?>
+        </div>
+
+        <!-- 2. DATABASE CREDENTIALS (HOSTINGER / LOCAL) -->
+        <div class="setup-card" style="border-top: 4px solid var(--blue);">
+          <h2>2. Database Connection Credentials</h2>
+          <p class="sub">
+            Update your MySQL database credentials below. On Hostinger, find these under <b>Hostinger hPanel &rarr; Databases &rarr; Management</b>.
+          </p>
+
+          <form method="post">
+            <input type="hidden" name="action" value="save_and_sync">
+            <div class="form-group">
+              <label>MySQL Host</label>
+              <input type="text" name="db_host" value="<?= htmlspecialchars($creds['db_host']) ?>" required>
+              <small>Default is <code>localhost</code> (works for both Hostinger shared hosting and local XAMPP).</small>
+            </div>
+            <div class="form-group">
+              <label>Database Name</label>
+              <input type="text" name="db_name" value="<?= htmlspecialchars($creds['db_name']) ?>" placeholder="e.g. u123456789_kmc_hris" required>
+              <small>On Hostinger, include the account prefix (e.g. <code>u123456789_kmc_hris</code>). On local: <code>kmc_hris</code>.</small>
+            </div>
+            <div class="form-group">
+              <label>Database User</label>
+              <input type="text" name="db_user" value="<?= htmlspecialchars($creds['db_user']) ?>" placeholder="e.g. u123456789_admin" required>
+              <small>On Hostinger, include the prefix (e.g. <code>u123456789_admin</code>). On local: <code>root</code>.</small>
+            </div>
+            <div class="form-group">
+              <label>Database Password</label>
+              <input type="password" name="db_pass" value="<?= htmlspecialchars($creds['db_pass']) ?>" placeholder="Hostinger MySQL database password">
+              <small>Your Hostinger database password (leave blank for default local XAMPP).</small>
+            </div>
+
+            <button type="submit" class="btn-save">
+              &#128190; Save Credentials &amp; Run Database Update
+            </button>
+          </form>
+        </div>
+
+        <!-- 3. CUSTOM ADMIN ACCOUNT -->
+        <div class="setup-card">
+          <h2>3. Create or Reset Administrator Account</h2>
+          <p class="sub">
+            Optional: Set a custom password or create an administrator account. (By default, <code>kenneth@kmcastillo.com</code> with password <code>password123</code> is already available after sync).
+          </p>
+
+          <form method="post">
+            <input type="hidden" name="action" value="create_admin">
+            <div class="form-group">
+              <label>Admin Full Name</label>
+              <input type="text" name="admin_name" value="Kenneth Castillo" required>
+            </div>
+            <div class="form-group">
+              <label>Admin Email Address</label>
+              <input type="email" name="admin_email" value="kenneth@kmcastillo.com" required>
+            </div>
+            <div class="form-group">
+              <label>New Password (min 8 characters)</label>
+              <input type="password" name="admin_pass" minlength="8" placeholder="Enter new admin password" required>
+            </div>
+            <button type="submit" class="topbar-btn topbar-btn-primary" style="width:100%; border:none; padding:11px 16px; cursor:pointer;">
+              Update / Create Administrator Account
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <!-- RIGHT COLUMN: TABLE STATUS & INSTRUCTIONS -->
+      <div>
+        <!-- LIVE TABLE STATUS -->
+        <div class="setup-card">
+          <h2>Live Database Tables Status</h2>
+          <p class="sub">Current tables and row counts in <b><?= htmlspecialchars($creds['db_name']) ?></b>:</p>
+
+          <?php if ($dbOnline && !empty($tableCounts)): ?>
+            <table class="table-status">
+              <thead>
+                <tr>
+                  <th>Table</th>
+                  <th>Rows</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                <?php
+                  $important = [
+                      'users', 'employees', 'overtime_requests', 'documents',
+                      'announcements', 'client_visits', 'activity_logs',
+                      'payroll_company_settings', 'payroll_compensation', 'payroll_custom_items',
+                      'payroll_runs', 'payroll_run_items', 'payroll_loans',
+                      'payroll_disbursements', 'payroll_notifications', 'kmc_state_store'
+                  ];
+                  foreach ($important as $tbl):
+                    $cnt = $tableCounts[$tbl] ?? null;
+                ?>
+                  <tr>
+                    <td><span class="code-tag"><?= htmlspecialchars($tbl) ?></span></td>
+                    <td><b><?= $cnt !== null ? (int)$cnt : 'Not Created' ?></b></td>
+                    <td>
+                      <?php if ($cnt !== null): ?>
+                        <span class="badge-status badge-online" style="padding:2px 8px; font-size:11px;">Active</span>
+                      <?php else: ?>
+                        <span class="badge-status badge-offline" style="padding:2px 8px; font-size:11px;">Missing</span>
+                      <?php endif; ?>
+                    </td>
+                  </tr>
+                <?php endforeach; ?>
+              </tbody>
+            </table>
+          <?php elseif ($dbOnline): ?>
+            <p style="color:#64748b; font-size:13px; text-align:center; padding:16px 0;">
+              No tables found in this database yet. Click <b>"Run Database Sync / Update Now"</b> to install all tables.
+            </p>
+          <?php else: ?>
+            <p style="color:#b91c1c; font-size:13px; text-align:center; padding:16px 0;">
+              Database is unreachable. Enter your Hostinger credentials on the left to connect.
+            </p>
+          <?php endif; ?>
+        </div>
+
+        <!-- STEP BY STEP GUIDE -->
+        <div class="setup-card">
+          <h2>Hostinger Quick Deployment Guide</h2>
+          <ol class="instructions-list">
+            <li>
+              <b>Create Database on Hostinger:</b><br>
+              In Hostinger hPanel &rarr; <b>Databases</b> &rarr; <b>Management</b>, create a MySQL database and user. Note the database name (e.g., <code>u123456789_hris</code>), username, and password.
+            </li>
+            <li>
+              <b>Upload Your Files:</b><br>
+              Upload your <code>KMC_ECO_System</code> directory to Hostinger's <code>public_html</code> via File Manager or FTP.
+            </li>
+            <li>
+              <b>Run this Setup Screen:</b><br>
+              Open <code>https://yourdomain.com/Human Resources Information System/setup.php</code> in your browser. Enter your database details and click <b>Save Credentials &amp; Run Database Update</b>.
+            </li>
+            <li>
+              <b>Log In to HRIS:</b><br>
+              Click <b>Go to HRIS Login &rarr;</b> and log in with your account (e.g. <code>kenneth@kmcastillo.com</code> / <code>password123</code>).
+            </li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

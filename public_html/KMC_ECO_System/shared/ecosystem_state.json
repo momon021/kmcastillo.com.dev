@@ -1,0 +1,404 @@
+{
+    "staff": [
+        {
+            "id": 1,
+            "code": "KMC-001",
+            "name": "Kenneth Castillo",
+            "email": "kenneth@kmcastillo.com",
+            "password_Plain": "password123",
+            "password_hash": "$2y$10$Qah4EhZ1sqApp9Up24Jlz.jPinLhALsuQjsMS9MHtIfBSHMLv1bDK",
+            "role": "owner",
+            "team": "Executive Management",
+            "designation": "Owner \/ Manager",
+            "allowed_systems": [
+                "hub",
+                "hris",
+                "crm",
+                "billing",
+                "onboarding",
+                "tax",
+                "archiving",
+                "scheduling"
+            ]
+        },
+        {
+            "id": 4,
+            "code": "KMC-004",
+            "name": "Joie",
+            "email": "joie@kmcastillo.com",
+            "password_Plain": "password123",
+            "password_hash": "$2y$10$Qah4EhZ1sqApp9Up24Jlz.jPinLhALsuQjsMS9MHtIfBSHMLv1bDK",
+            "role": "leader",
+            "team": "Team Joie",
+            "designation": "Team Leader",
+            "allowed_systems": [
+                "hris",
+                "onboarding",
+                "tax"
+            ]
+        },
+        {
+            "id": 8,
+            "code": "KMC-008",
+            "name": "Christian",
+            "email": "christian@kmcastillo.com",
+            "password_Plain": "password123",
+            "password_hash": "$2y$10$Qah4EhZ1sqApp9Up24Jlz.jPinLhALsuQjsMS9MHtIfBSHMLv1bDK",
+            "role": "member",
+            "team": "Team Angel \/ Creative",
+            "designation": "Team Member",
+            "allowed_systems": [
+                "hris",
+                "onboarding",
+                "crm"
+            ]
+        },
+        {
+            "id": 9,
+            "code": "KMC-009",
+            "name": "Rose",
+            "email": "rose@kmcastillo.com",
+            "password_Plain": "password123",
+            "password_hash": "$2y$10$Qah4EhZ1sqApp9Up24Jlz.jPinLhALsuQjsMS9MHtIfBSHMLv1bDK",
+            "role": "member",
+            "team": "Team Angel",
+            "designation": "Team Member",
+            "allowed_systems": [
+                "hris",
+                "onboarding",
+                "tax"
+            ]
+        },
+        {
+            "id": 10,
+            "code": "KMC-010",
+            "name": "Jess",
+            "email": "jess@kmcastillo.com",
+            "password_Plain": "password123",
+            "password_hash": "$2y$10$Qah4EhZ1sqApp9Up24Jlz.jPinLhALsuQjsMS9MHtIfBSHMLv1bDK",
+            "role": "member",
+            "team": "Team Angel",
+            "designation": "Cashier (KM Bayad Center)",
+            "allowed_systems": [
+                "hris",
+                "billing"
+            ]
+        },
+        {
+            "id": 11,
+            "code": "KMC-011",
+            "name": "Beyonce",
+            "email": "beyonce@kmcastillo.com",
+            "password_Plain": "password123",
+            "password_hash": "$2y$10$Qah4EhZ1sqApp9Up24Jlz.jPinLhALsuQjsMS9MHtIfBSHMLv1bDK",
+            "role": "member",
+            "team": "Team Joie \/ Marketing & SEC",
+            "designation": "Team Member",
+            "allowed_systems": [
+                "hris",
+                "crm",
+                "onboarding",
+                "tax"
+            ]
+        },
+        {
+            "id": 12,
+            "code": "KMC-012",
+            "name": "Sheila",
+            "email": "sheila@kmcastillo.com",
+            "password_Plain": "password123",
+            "password_hash": "$2y$10$Qah4EhZ1sqApp9Up24Jlz.jPinLhALsuQjsMS9MHtIfBSHMLv1bDK",
+            "role": "member",
+            "team": "Team Joie \/ Marketing & Collection",
+            "designation": "Team Member",
+            "allowed_systems": [
+                "hris",
+                "crm",
+                "billing"
+            ]
+        },
+        {
+            "id": 13,
+            "code": "KMC-013",
+            "name": "JP",
+            "email": "jp@kmcastillo.com",
+            "password_Plain": "password123",
+            "password_hash": "$2y$10$Qah4EhZ1sqApp9Up24Jlz.jPinLhALsuQjsMS9MHtIfBSHMLv1bDK",
+            "role": "member",
+            "team": "Team Monja \/ Archiving",
+            "designation": "Team Member",
+            "allowed_systems": [
+                "hris",
+                "onboarding",
+                "archiving"
+            ]
+        },
+        {
+            "id": 15,
+            "code": "KMC-015",
+            "name": "Charly",
+            "email": "charly@kmcastillo.com",
+            "password_Plain": "password123",
+            "password_hash": "$2y$10$Qah4EhZ1sqApp9Up24Jlz.jPinLhALsuQjsMS9MHtIfBSHMLv1bDK",
+            "role": "member",
+            "team": "Team Erika \/ BIR LOA",
+            "designation": "Team Member",
+            "allowed_systems": [
+                "hris",
+                "onboarding",
+                "tax"
+            ]
+        },
+        {
+            "id": 16,
+            "code": "KMC-016",
+            "name": "Eli",
+            "email": "eli@kmcastillo.com",
+            "password_Plain": "password123",
+            "password_hash": "$2y$10$Qah4EhZ1sqApp9Up24Jlz.jPinLhALsuQjsMS9MHtIfBSHMLv1bDK",
+            "role": "member",
+            "team": "Team Erika",
+            "designation": "Team Member",
+            "allowed_systems": [
+                "hris",
+                "onboarding",
+                "tax"
+            ]
+        },
+        {
+            "id": 17,
+            "code": "KMC-017",
+            "name": "Dom",
+            "email": "dom@kmcastillo.com",
+            "password_Plain": "password123",
+            "password_hash": "$2y$10$Qah4EhZ1sqApp9Up24Jlz.jPinLhALsuQjsMS9MHtIfBSHMLv1bDK",
+            "role": "member",
+            "team": "Team Erika",
+            "designation": "Team Member",
+            "allowed_systems": [
+                "hris",
+                "onboarding",
+                "tax"
+            ]
+        },
+        {
+            "id": 18,
+            "code": "KMC-018",
+            "name": "Ace",
+            "email": "ace@kmcastillo.com",
+            "password_Plain": "password123",
+            "password_hash": "$2y$10$Qah4EhZ1sqApp9Up24Jlz.jPinLhALsuQjsMS9MHtIfBSHMLv1bDK",
+            "role": "member",
+            "team": "Team Erika \/ Archiving & Disbursement",
+            "designation": "Team Member",
+            "allowed_systems": [
+                "hris",
+                "billing",
+                "archiving"
+            ]
+        },
+        {
+            "id": 19,
+            "code": "KMC-019",
+            "name": "Steph",
+            "email": "steph@kmcastillo.com",
+            "password_Plain": "password123",
+            "password_hash": "$2y$10$Qah4EhZ1sqApp9Up24Jlz.jPinLhALsuQjsMS9MHtIfBSHMLv1bDK",
+            "role": "member",
+            "team": "Team MAC \/ Creative",
+            "designation": "Team Member",
+            "allowed_systems": [
+                "hris",
+                "onboarding",
+                "crm"
+            ]
+        },
+        {
+            "id": 20,
+            "code": "KMC-020",
+            "name": "Kayla",
+            "email": "kayla@kmcastillo.com",
+            "password_Plain": "password123",
+            "password_hash": "$2y$10$Qah4EhZ1sqApp9Up24Jlz.jPinLhALsuQjsMS9MHtIfBSHMLv1bDK",
+            "role": "member",
+            "team": "Team MAC \/ Creative, Marketing, Disbursement & Scheduling",
+            "designation": "Team Member",
+            "allowed_systems": [
+                "hris",
+                "crm",
+                "billing",
+                "scheduling"
+            ]
+        }
+    ],
+    "pipeline": [
+        {
+            "id": "ENG-2026-001",
+            "client": "Golden Horizon Retail Corp.",
+            "channel": "Facebook Page",
+            "service": "Monthly Bookkeeping & Tax Compliance",
+            "is_special_project": false,
+            "fee": 18000,
+            "paid": 18000,
+            "owner_override": false,
+            "assigned_team": "Team Angel",
+            "assignee": "Christian & Rose",
+            "priority_tag": "TO PASS",
+            "current_step": 5,
+            "status_label": "Step 5: Engaged (Waiting for Step 6 SOA)",
+            "updated_at": "2026-11-16 16:54:31"
+        },
+        {
+            "id": "ENG-2026-002",
+            "client": "MetroBuild Construction Inc.",
+            "channel": "Referral",
+            "service": "Special Project: BIR 2024 VAT LOA Defense",
+            "is_special_project": true,
+            "fee": 85000,
+            "paid": 0,
+            "owner_override": false,
+            "assigned_team": "Team Monja \/ BIR LOA Team",
+            "assignee": "Lawrence & Charly",
+            "priority_tag": "URGENT",
+            "current_step": 6,
+            "status_label": "Step 6: SOA Issued (Blocked: Requires 50% DP \u20b142,500)",
+            "updated_at": "2026-11-16 17:54:31"
+        },
+        {
+            "id": "ENG-2026-003",
+            "client": "Prime Cargo Logistics Phils.",
+            "channel": "Inbound Call",
+            "service": "Full Accounting, Payroll & Quarterly Tax",
+            "is_special_project": false,
+            "fee": 28500,
+            "paid": 28500,
+            "owner_override": false,
+            "assigned_team": "Team Erika",
+            "assignee": "Eli, Dom & Ace",
+            "priority_tag": "TO PASS",
+            "current_step": 8,
+            "status_label": "Step 8: Payment Confirmed \u2014 Ready for Onboarding & Execution",
+            "updated_at": "2026-11-16 18:09:31"
+        },
+        {
+            "id": "ENG-2026-004",
+            "client": "CMR8 Trading Inc.",
+            "channel": "Viber Inquiry",
+            "service": "Special Project: SEC GIS & Amendment",
+            "is_special_project": true,
+            "fee": 25000,
+            "paid": 15000,
+            "owner_override": false,
+            "assigned_team": "Team Joie \/ SEC Team",
+            "assignee": "Jash & Beyonce",
+            "priority_tag": "URGENT",
+            "current_step": 10,
+            "status_label": "Step 10: Team Leader Quality Review Pending",
+            "updated_at": "2026-11-16 18:24:31"
+        },
+        {
+            "id": "ENG-2026-005",
+            "client": "Sun Maru Enterprise",
+            "channel": "Existing Retainer",
+            "service": "BIR Form 2550Q & QBO Bookkeeping Report",
+            "is_special_project": false,
+            "fee": 22000,
+            "paid": 22000,
+            "owner_override": false,
+            "assigned_team": "Team Angel",
+            "assignee": "Rose & Angel",
+            "priority_tag": "TO PASS",
+            "current_step": 11,
+            "status_label": "Step 11: Quality Approved \u2014 Ready for BIR Filing & Client Delivery",
+            "updated_at": "2026-11-16 18:39:31"
+        },
+        {
+            "id": "ENG-2026-006",
+            "client": "Apex Global Holdings",
+            "channel": "Executive Referral",
+            "service": "FY 2026 Audited Financial Statements (AFS)",
+            "is_special_project": true,
+            "fee": 60000,
+            "paid": 60000,
+            "owner_override": true,
+            "assigned_team": "Team MAC",
+            "assignee": "Steph & Kayla",
+            "priority_tag": "TO PASS",
+            "current_step": 12,
+            "status_label": "Step 12: Filed with BIR\/SEC \u2014 Ready for Permanent Archiving",
+            "updated_at": "2026-11-16 18:49:31"
+        }
+    ],
+    "notifications": [
+        {
+            "id": "NTF-101",
+            "target_system": "billing",
+            "from_system": "CRM & Proposal Pipeline",
+            "client": "Golden Horizon Retail Corp.",
+            "message": "Step 5 Engaged: Signed contract confirmed by Marketing. Please prepare SOA\/Invoice (Step 6).",
+            "created_at": "Nov 16, 4:54 PM",
+            "is_read": false
+        },
+        {
+            "id": "NTF-102",
+            "target_system": "onboarding",
+            "from_system": "Billing, SOA & Collection",
+            "client": "Prime Cargo Logistics Phils.",
+            "message": "Step 7 Payment Confirmed by Collection Team. Cleared to start Step 8 Client Onboarding & Step 9 Service Execution.",
+            "created_at": "Nov 16, 6:09 PM",
+            "is_read": false
+        },
+        {
+            "id": "NTF-103",
+            "target_system": "tax",
+            "from_system": "Client Onboarding & Operations",
+            "client": "Sun Maru Enterprise",
+            "message": "Step 10 Quality Review Approved by Team Leader Angel. Ready for Step 11 BIR\/SEC Filing & Client Delivery.",
+            "created_at": "Nov 16, 6:39 PM",
+            "is_read": false
+        },
+        {
+            "id": "NTF-104",
+            "target_system": "archiving",
+            "from_system": "Bookkeeping & Tax Compliance",
+            "client": "Apex Global Holdings",
+            "message": "Step 11 Completed: BIR & SEC AFS filings submitted and sent to client. Ready for Step 12 Permanent File Archiving.",
+            "created_at": "Nov 16, 6:49 PM",
+            "is_read": false
+        },
+        {
+            "id": "NTF-105",
+            "target_system": "scheduling",
+            "from_system": "Client Onboarding & Operations",
+            "client": "Prime Cargo Logistics Phils.",
+            "message": "Step 8 Onboarding initiated: Please schedule client kickoff meeting and align timeline.",
+            "created_at": "Nov 16, 6:14 PM",
+            "is_read": true
+        }
+    ],
+    "soas": [
+        {
+            "soa_no": "243013",
+            "eng_id": "",
+            "client_name": "HAZEL DAYAO CONEJOS",
+            "client_email": "hazeldayaoconejos@gmail.com",
+            "date": "11\/09\/2026",
+            "terms": "Due on receipt",
+            "due_date": "11\/09\/2026",
+            "items": [
+                {
+                    "type": "Professional fee-Special",
+                    "description": "Professional fee for One time Set up fee of Inventory Accounting System",
+                    "rate": 10000,
+                    "amount": 10000
+                },
+                {
+                    "type": "Professional fee-Special",
+                    "description": "Professional fee for the Monthly Inventory System Subscription (Sun Maru, Marpe and CMR8)",
+                    "rate": 6000,
+                    "amount": 6000
+                }
+            ]
+        }
+    ]
+}

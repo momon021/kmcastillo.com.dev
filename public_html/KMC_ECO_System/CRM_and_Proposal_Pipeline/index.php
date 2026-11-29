@@ -1,0 +1,4782 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/marketing_engine.php';
+
+$me = kmc_require_system_login('crm');
+$isAdmin = kmc_mkt_is_admin($me);
+$store = kmc_mkt_load();
+$branding = kmc_mkt_branding($store);
+$routingMap = kmc_mkt_specialist_routing();
+$flash = '';
+$flashType = 'ok';
+$activeTab = $_GET['tab'] ?? 'view-dashboard';
+
+// Helper to build absolute URL back to this Marketing dashboard for email notification links
+$mktDashboardBaseUrl = (function (): string {
+    $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+    $host   = $_SERVER['HTTP_HOST'] ?? 'localhost';
+    $script = $_SERVER['SCRIPT_NAME'] ?? '/KMC_ECO_System/CRM_and_Proposal_Pipeline/index.php';
+    return $scheme . '://' . $host . $script;
+})();
+
+// Lightweight JSON polling endpoint for live Marketing notifications
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && !empty($_GET['mkt_poll_notifs'])) {
+    header('Content-Type: application/json; charset=UTF-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate');
+    $data = kmc_mkt_get_user_notifications($store, $me, $isAdmin);
+    echo json_encode(['ok' => true, 'unread_count' => $data['unread_count'], 'items' => $data['items']]);
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $act = $_POST['mkt_action'] ?? '';
+    $activeTab = $_POST['return_tab'] ?? 'view-dashboard';
+
+    // AJAX: Mark single Marketing notification as read
+    if ($act === 'mark_notif_read') {
+        $nid = trim((string)($_POST['notif_id'] ?? ''));
+        $uKey = kmc_mkt_user_key($me);
+        $changed = false;
+        if ($nid !== '' && isset($store['notifications']) && is_array($store['notifications'])) {
+            foreach ($store['notifications'] as &$nRow) {
+                if (($nRow['id'] ?? '') === $nid) {
+                    if (!isset($nRow['read_by']) || !is_array($nRow['read_by'])) {
+                        $nRow['read_by'] = [];
+                    }
+                    if (!in_array($uKey, $nRow['read_by'], true)) {
+                        $nRow['read_by'][] = $uKey;
+                        $changed = true;
+                    }
+                    break;
+                }
+            }
+            unset($nRow);
+            if ($changed) {
+                kmc_mkt_save($store);
+            }
+        }
+        $data = kmc_mkt_get_user_notifications($store, $me, $isAdmin);
+        header('Content-Type: application/json; charset=UTF-8');
+        echo json_encode(['ok' => true, 'unread_count' => $data['unread_count']]);
+        exit;
+    }
+
+    // AJAX: Mark all visible Marketing notifications as read
+    if ($act === 'mark_all_notifs_read') {
+        $uKey = kmc_mkt_user_key($me);
+        $changed = false;
+        if (isset($store['notifications']) && is_array($store['notifications'])) {
+            foreach ($store['notifications'] as &$nRow) {
+                if (!is_array($nRow)) continue;
+                if (!kmc_mkt_notification_matches_user($nRow, $me, $isAdmin)) continue;
+                if (!isset($nRow['read_by']) || !is_array($nRow['read_by'])) {
+                    $nRow['read_by'] = [];
+                }
+                if (!in_array($uKey, $nRow['read_by'], true)) {
+                    $nRow['read_by'][] = $uKey;
+                    $changed = true;
+                }
+            }
+            unset($nRow);
+            if ($changed) {
+                kmc_mkt_save($store);
+            }
+        }
+        header('Content-Type: application/json; charset=UTF-8');
+        echo json_encode(['ok' => true, 'unread_count' => 0]);
+        exit;
+    }
+
+    // 1. Add Client Inquiry (4 Sources -> Auto-Route to Angel, Sheila, Beyonce, or Kayla)
+    if ($act === 'add_client_inquiry') {
+        $company = trim($_POST['company_name'] ?? '');
+        $tinClean = trim($_POST['tin'] ?? '000-000-000-000');
+        if ($company !== '') {
+            // MKT-G6: Duplicate Company Name / TIN detection
+            $dupFound = '';
+            foreach ($store['clients'] as $existingC) {
+                if (strcasecmp(trim((string)($existingC['company_name'] ?? '')), $company) === 0) {
+                    $dupFound = "Company Name [{$company}] already exists ({$existingC['id']}).";
+                    break;
+                }
+                if ($tinClean !== '' && $tinClean !== '000-000-000-000' && trim((string)($existingC['tin'] ?? '')) === $tinClean) {
+                    $dupFound = "TIN [{$tinClean}] is already registered under [{$existingC['company_name']}] ({$existingC['id']}).";
+                    break;
+                }
+            }
+            if ($dupFound !== '') {
+                $flash = "Duplicate Client Blocked: {$dupFound} Please select the existing client in Proposal Generator instead.";
+                $flashType = 'err';
+            } else {
+                if (!is_dir(KMC_MKT_UPLOAD_DIR)) {
+                    @mkdir(KMC_MKT_UPLOAD_DIR, 0775, true);
+                }
+                // MKT-G2: Only store real uploaded filenames (never synthesize fake PDF names)
+                $corName = '';
+                if (!empty($_FILES['cor_file']['name']) && $_FILES['cor_file']['error'] === UPLOAD_ERR_OK) {
+                    $safeCor = 'COR_' . time() . '_' . preg_replace('/[^A-Za-z0-9._-]/', '_', basename($_FILES['cor_file']['name']));
+                    if (@move_uploaded_file($_FILES['cor_file']['tmp_name'], KMC_MKT_UPLOAD_DIR . '/' . $safeCor)) {
+                        $corName = $safeCor;
+                    }
+                }
+                $docName = '';
+                if (!empty($_FILES['other_docs']['name']) && $_FILES['other_docs']['error'] === UPLOAD_ERR_OK) {
+                    $safeDoc = 'DOC_' . time() . '_' . preg_replace('/[^A-Za-z0-9._-]/', '_', basename($_FILES['other_docs']['name']));
+                    if (@move_uploaded_file($_FILES['other_docs']['tmp_name'], KMC_MKT_UPLOAD_DIR . '/' . $safeDoc)) {
+                        $docName = $safeDoc;
+                    }
+                }
+
+                $contractType = trim($_POST['contract_type'] ?? 'Monthly Retainers Contract');
+                $routeInfo = $routingMap[$contractType] ?? $routingMap['Monthly Retainers Contract'];
+
+                $newClient = [
+                    'id'                  => 'CLI-' . date('Y') . '-' . str_pad((string)(count($store['clients']) + 1), 3, '0', STR_PAD_LEFT),
+                    'company_name'        => $company,
+                    'tin'                 => $tinClean ?: '000-000-000-000',
+                    'rdo'                 => trim($_POST['rdo'] ?? 'RDO 026 - Malabon/Navotas'),
+                    'business_type'       => trim($_POST['business_type'] ?? 'Domestic Corporation (VAT)'),
+                    'source'              => trim($_POST['source'] ?? 'Walk-in (Office Visit)'),
+                    'contract_type'       => $contractType,
+                    'assigned_specialist' => $routeInfo['specialist'],
+                    'contact_person'      => trim($_POST['contact_person'] ?? $company),
+                    'email'               => trim($_POST['email'] ?? 'client@company.ph'),
+                    'phone'               => trim($_POST['phone'] ?? '+63 917 000 0000'),
+                    'address'             => trim($_POST['address'] ?? 'Metro Manila, Philippines'),
+                    'cor_file'            => $corName,
+                    'other_docs'          => $docName,
+                    'inquiry_status'      => 'New',
+                    'encoded_by'          => $me['name'],
+                    'created_at'          => date('Y-m-d'),
+                ];
+                array_unshift($store['clients'], $newClient);
+                kmc_mkt_save($store);
+                $flash = "Inquiry for [{$company}] ({$newClient['source']}) recorded and routed directly to [{$routeInfo['specialist']} — {$contractType}]!";
+            }
+        }
+    }
+
+    // 1b. Update Client Inquiry Qualification Status (MKT-G6)
+    elseif ($act === 'update_inquiry_status') {
+        $cid = trim($_POST['client_id'] ?? '');
+        $qStatus = trim($_POST['inquiry_status'] ?? 'Qualified');
+        if (in_array($qStatus, ['New', 'Qualified', 'Disqualified'], true)) {
+            foreach ($store['clients'] as &$c) {
+                if (($c['id'] ?? '') === $cid) {
+                    $c['inquiry_status'] = $qStatus;
+                    kmc_mkt_save($store);
+                    $flash = "Client inquiry [{$c['company_name']}] status updated to [{$qStatus}].";
+                    break;
+                }
+            }
+            unset($c);
+        }
+        $activeTab = 'view-inquiries';
+    }
+
+    // 2. Automated Proposal Generator (Select Nature 1/2/3 + Scope -> Auto PF -> Generate Official Proposal)
+    elseif ($act === 'create_proposal') {
+        $clientId = trim($_POST['client_id'] ?? '');
+        $nature = trim($_POST['nature'] ?? 'Tax Department (includes LOA and SEC)');
+        $contractType = trim($_POST['contract_type'] ?? 'Tax Department Proposal');
+        $codes = $_POST['service_codes'] ?? [];
+        if (!is_array($codes) || empty($codes)) {
+            $codes = ['PF-TAX-001'];
+        }
+
+        $clientObj = null;
+        foreach ($store['clients'] as $c) {
+            if ($c['id'] === $clientId) {
+                $clientObj = $c;
+                break;
+            }
+        }
+        if (!$clientObj) {
+            $clientObj = $store['clients'][0];
+        }
+
+        $pfMap = [];
+        foreach ($store['master_pf'] as $pf) {
+            $pfMap[$pf['code']] = $pf;
+        }
+
+        $stdTotal = 0.0;
+        $summaries = [];
+        $details = [];
+        $prefix = 'KMC-TD';
+        foreach ($codes as $code) {
+            if (isset($pfMap[$code])) {
+                $stdTotal += (float)$pfMap[$code]['standard_pf'];
+                $summaries[] = $pfMap[$code]['service_name'];
+                $details[] = $pfMap[$code]['scope_of_work'];
+                $prefix = $pfMap[$code]['prefix'] ?? 'KMC-TD';
+            }
+        }
+
+        $negotiatedInput = trim($_POST['negotiated_pf'] ?? '');
+        $finalPf = ($negotiatedInput !== '' && is_numeric($negotiatedInput) && (float)$negotiatedInput > 0)
+            ? (float)$negotiatedInput
+            : $stdTotal;
+        $isNegotiated = abs($finalPf - $stdTotal) > 0.01;
+
+        $editRef = trim($_POST['edit_ref_no'] ?? '');
+        $actorName  = trim((string)($me['name'] ?? ($_SESSION['user']['name'] ?? 'Employee')));
+        $actorEmail = strtolower(trim((string)($me['email'] ?? ($_SESSION['user']['email'] ?? ''))));
+        $actorUid   = (int)($me['id'] ?? ($_SESSION['user']['id'] ?? 0));
+
+        if ($editRef !== '') {
+            // Reapproval rule: Any changes to approved PF or Scope of Work require reapproval by Kenneth
+            $editedClientName = $clientObj['company_name'] ?? '';
+            foreach ($store['proposals'] as &$existing) {
+                if ($existing['ref_no'] === $editRef) {
+                    $existing['nature'] = $nature;
+                    $existing['contract_type'] = $contractType;
+                    $existing['service_codes'] = $codes;
+                    $existing['scope_summary'] = implode(' + ', $summaries);
+                    $existing['scope_details'] = implode(' | ', $details);
+                    $existing['standard_pf'] = $stdTotal;
+                    $existing['final_pf'] = $finalPf;
+                    $existing['is_negotiated'] = $isNegotiated;
+                    $existing['status'] = 'For Approval';
+                    $existing['approval_by'] = '';
+                    $existing['approval_date'] = '';
+                    $existing['updated_by_name'] = $actorName;
+                    $existing['updated_by_email'] = $actorEmail;
+                    if (empty($existing['created_by_email']) && $actorEmail !== '') {
+                        $existing['created_by_email'] = $actorEmail;
+                    }
+                    if (empty($existing['created_by_name'])) {
+                        $existing['created_by_name'] = $actorName;
+                    }
+                    if (empty($existing['created_by_id']) && $actorUid > 0) {
+                        $existing['created_by_id'] = $actorUid;
+                    }
+                    $existing['admin_remarks'] = 'Modified PF/Scope of Work by ' . $actorName . ' — Automatically routed back to Kenneth Castillo for Reapproval.';
+                    $editedClientName = (string)($existing['client_name'] ?? $editedClientName);
+                    break;
+                }
+            }
+            unset($existing);
+
+            // Notify Admin(s) of proposal revision awaiting re-approval
+            kmc_mkt_push_notification($store, [
+                'audience'    => 'admin',
+                'type'        => 'proposal_reapproval',
+                'ref_no'      => $editRef,
+                'client_name' => $editedClientName,
+                'title'       => "Proposal Updated for Re-Approval: {$editRef}",
+                'message'     => "{$actorName} updated PF/Scope for {$editedClientName} (PF: ₱" . number_format($finalPf, 2) . "). Ready for your review.",
+                'actor_name'  => $actorName,
+                'tab'         => 'view-approval-center',
+            ]);
+            kmc_mkt_save($store);
+
+            $adminEmails = kmc_mkt_resolve_admin_emails($branding);
+            kmc_mkt_send_proposal_notif_email(
+                $adminEmails,
+                $branding,
+                "[For Re-Approval] Proposal {$editRef} — {$editedClientName}",
+                "Proposal Updated — Re-Approval Required",
+                "For Approval",
+                "#d97706",
+                [
+                    'Reference No.' => $editRef,
+                    'Client'        => $editedClientName,
+                    'Updated By'    => $actorName,
+                    'Contract Type' => $contractType,
+                    'Scope of Work' => implode(' + ', $summaries),
+                    'Proposed PF'   => 'PHP ' . number_format($finalPf, 2) . ($isNegotiated ? ' (Negotiated)' : ' (Standard)'),
+                ],
+                $mktDashboardBaseUrl . '?tab=view-approval-center',
+                'Review in Approval Center'
+            );
+
+            $flash = "Proposal [{$editRef}] updated. Per Owner Policy, changes to PF or Scope of Work automatically reset status to [For Approval] and notified Admin.";
+        } else {
+            $nextNum = 2026110 + count($store['proposals']) + 1;
+            $refNo = $prefix . '-' . $nextNum;
+            $preparedBy = trim($_POST['prepared_by'] ?? ($clientObj['assigned_specialist'] ?? 'Angel'));
+
+            $newProp = [
+                'ref_no'           => $refNo,
+                'client_id'        => $clientObj['id'],
+                'client_name'      => $clientObj['company_name'],
+                'client_email'     => $clientObj['email'],
+                'nature'           => $nature,
+                'contract_type'    => $contractType,
+                'scope_summary'    => implode(' + ', $summaries),
+                'service_codes'    => $codes,
+                'scope_details'    => implode(' | ', $details),
+                'standard_pf'      => $stdTotal,
+                'final_pf'         => $finalPf,
+                'is_negotiated'    => $isNegotiated,
+                'prepared_by'      => $preparedBy,
+                'created_by_id'    => $actorUid,
+                'created_by_name'  => $actorName,
+                'created_by_email' => $actorEmail,
+                'status'           => 'For Approval',
+                'approval_by'      => '',
+                'approval_date'    => '',
+                'admin_remarks'    => $isNegotiated
+                    ? "Special / Negotiated PF (₱" . number_format($finalPf) . " vs Standard ₱" . number_format($stdTotal) . ") prepared by {$preparedBy} — Requires Kenneth Castillo approval."
+                    : "Prepared by {$preparedBy} ({$contractType}) — Pending Kenneth Castillo approval.",
+                'email_sent_at'    => '',
+                'created_at'       => date('Y-m-d'),
+            ];
+            array_unshift($store['proposals'], $newProp);
+
+            // Notify Admin(s) of new proposal awaiting approval
+            kmc_mkt_push_notification($store, [
+                'audience'    => 'admin',
+                'type'        => 'proposal_created',
+                'ref_no'      => $refNo,
+                'client_name' => $clientObj['company_name'],
+                'title'       => "New Proposal for Approval: {$refNo}",
+                'message'     => "{$actorName} (Specialist: {$preparedBy}) created proposal {$refNo} for {$clientObj['company_name']} — ₱" . number_format($finalPf, 2) . ".",
+                'actor_name'  => $actorName,
+                'tab'         => 'view-approval-center',
+            ]);
+            kmc_mkt_save($store);
+
+            $adminEmails = kmc_mkt_resolve_admin_emails($branding);
+            kmc_mkt_send_proposal_notif_email(
+                $adminEmails,
+                $branding,
+                "[New Proposal for Approval] {$refNo} — {$clientObj['company_name']}",
+                "New Marketing Proposal Awaiting Approval",
+                "For Approval",
+                "#2563eb",
+                [
+                    'Reference No.' => $refNo,
+                    'Client'        => $clientObj['company_name'],
+                    'Created By'    => $actorName . ($preparedBy !== '' && strcasecmp($actorName, $preparedBy) !== 0 ? " (Specialist: {$preparedBy})" : ''),
+                    'Contract Type' => $contractType,
+                    'Scope of Work' => implode(' + ', $summaries),
+                    'Proposed PF'   => 'PHP ' . number_format($finalPf, 2) . ($isNegotiated ? ' (Negotiated)' : ' (Standard)'),
+                ],
+                $mktDashboardBaseUrl . '?tab=view-approval-center',
+                'Open Approval Center'
+            );
+
+            $flash = "Automated Proposal [{$refNo}] generated for {$clientObj['company_name']} (Nature: {$nature} • Auto PF: ₱" . number_format($finalPf, 2) . ") — Admin has been notified for Approval!";
+        }
+    }
+
+    // 3. Admin (Kenneth Castillo) Approval Decision: Approve, Return for Revision, or Reject
+    elseif ($act === 'admin_decision') {
+        if (!$isAdmin) {
+            $flash = 'Access Denied: Only Kenneth Castillo (Admin) has final proposal approval authority.';
+            $flashType = 'err';
+        } else {
+            $refNo = trim($_POST['ref_no'] ?? '');
+            $decision = trim($_POST['decision'] ?? 'Approved');
+            $remarks = trim($_POST['admin_remarks'] ?? '');
+            $decidedProp = null;
+            foreach ($store['proposals'] as &$p) {
+                if ($p['ref_no'] === $refNo) {
+                    $p['status'] = $decision;
+                    $p['approval_by'] = $me['name'];
+                    $p['approval_date'] = date('Y-m-d H:i');
+                    if ($remarks !== '') {
+                        $p['admin_remarks'] = $remarks;
+                    } elseif ($decision === 'Approved') {
+                        $p['admin_remarks'] = 'Approved by ' . $me['name'] . '. Unlocked for client email dispatch.';
+                    } elseif ($decision === 'Draft / For Revision') {
+                        $p['admin_remarks'] = 'Returned for Revision by ' . $me['name'] . '. Please review scope/PF.';
+                    } else {
+                        $p['admin_remarks'] = 'Rejected / Declined by ' . $me['name'] . '.';
+                    }
+                    $decidedProp = $p;
+                    break;
+                }
+            }
+            unset($p);
+
+            if ($decidedProp !== null) {
+                $empEmail = kmc_mkt_resolve_employee_email($decidedProp);
+                $empName  = (string)($decidedProp['created_by_name'] ?? ($decidedProp['prepared_by'] ?? 'Marketing Specialist'));
+                $empUid   = (int)($decidedProp['created_by_id'] ?? 0);
+                $clientNm = (string)($decidedProp['client_name'] ?? '');
+                $finalRemarks = (string)($decidedProp['admin_remarks'] ?? '');
+
+                if ($decision === 'Approved') {
+                    $nType  = 'proposal_approved';
+                    $nTitle = "Proposal Approved: {$refNo}";
+                    $nBadge = 'Approved';
+                    $nColor = '#16a34a';
+                    $nMsg   = "{$me['name']} APPROVED proposal {$refNo} ({$clientNm}). Remarks: {$finalRemarks}";
+                } elseif ($decision === 'Draft / For Revision') {
+                    $nType  = 'proposal_revision';
+                    $nTitle = "Proposal Returned for Revision: {$refNo}";
+                    $nBadge = 'For Revision';
+                    $nColor = '#d97706';
+                    $nMsg   = "{$me['name']} returned proposal {$refNo} ({$clientNm}) for REVISION. Remarks: {$finalRemarks}";
+                } else {
+                    $nType  = 'proposal_rejected';
+                    $nTitle = "Proposal Rejected: {$refNo}";
+                    $nBadge = 'Rejected / Declined';
+                    $nColor = '#dc2626';
+                    $nMsg   = "{$me['name']} REJECTED proposal {$refNo} ({$clientNm}). Remarks: {$finalRemarks}";
+                }
+
+                // Notify the employee who created / prepared the proposal
+                kmc_mkt_push_notification($store, [
+                    'audience'       => 'employee',
+                    'target_email'   => $empEmail,
+                    'target_name'    => $empName,
+                    'target_user_id' => $empUid,
+                    'type'           => $nType,
+                    'ref_no'         => $refNo,
+                    'client_name'    => $clientNm,
+                    'title'          => $nTitle,
+                    'message'        => $nMsg,
+                    'actor_name'     => (string)$me['name'],
+                    'tab'            => 'view-proposal-monitoring',
+                ]);
+
+                if ($empEmail !== '') {
+                    kmc_mkt_send_proposal_notif_email(
+                        [$empEmail],
+                        $branding,
+                        "[{$nBadge}] Proposal {$refNo} — {$clientNm}",
+                        $nTitle,
+                        $nBadge,
+                        $nColor,
+                        [
+                            'Reference No.' => $refNo,
+                            'Client'        => $clientNm,
+                            'Decision'      => $nBadge,
+                            'Reviewed By'   => (string)$me['name'],
+                            'Admin Remarks' => $finalRemarks,
+                        ],
+                        $mktDashboardBaseUrl . '?tab=view-proposal-monitoring',
+                        'View Proposal in Dashboard'
+                    );
+                }
+            }
+
+            kmc_mkt_save($store);
+            $flash = "Admin Decision Recorded: Proposal [{$refNo}] marked as [{$decision}] by {$me['name']} — Employee has been notified.";
+        }
+    }
+
+    // 4. Email Approved Proposal to Client via SMTP (Strictly Blocked if not Approved)
+    elseif ($act === 'send_proposal_email') {
+        $refNo = trim($_POST['ref_no'] ?? '');
+        foreach ($store['proposals'] as &$p) {
+            if ($p['ref_no'] === $refNo) {
+                if (!in_array($p['status'], ['Approved', 'Sent', 'For Follow-up'], true)) {
+                    $flash = "Blocked: Proposal [{$refNo}] cannot be emailed until approved by {$branding['approver_name']}!";
+                    $flashType = 'err';
+                    break;
+                }
+                // MKT-G7: Include direct contract link + dynamic branding in email
+                $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+                $host   = $_SERVER['HTTP_HOST'] ?? 'localhost';
+                $dirUri = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/CRM_and_Proposal_Pipeline/index.php'), '/\\');
+                $contractUrl = $scheme . '://' . $host . $dirUri . '/proposal_pdf.php?ref=' . urlencode($p['ref_no']);
+
+                $subject = "Official Engagement Proposal ({$p['ref_no']}) - {$branding['company_name']}";
+                $htmlBody = "<div style='font-family:Segoe UI,Arial,sans-serif;color:#0f172a;max-width:640px;'>"
+                    . "<h2 style='color:#0d1e3a;margin-bottom:4px;'>" . htmlspecialchars($branding['company_name']) . "</h2>"
+                    . "<p style='color:#475569;font-size:13px;margin-top:0;'>Official Engagement Proposal &bull; Ref No: <b>{$p['ref_no']}</b></p>"
+                    . "<p>Dear <b>" . htmlspecialchars($p['client_name']) . "</b>,</p>"
+                    . "<p>Greetings from <b>" . htmlspecialchars($branding['company_name']) . "</b>! Please find below our approved Engagement Proposal for <b>" . htmlspecialchars($p['scope_summary']) . "</b>:</p>"
+                    . "<table style='width:100%;border-collapse:collapse;margin:14px 0;font-size:13px;'>"
+                    . "<tr style='background:#0d1e3a;color:#fff;'><th style='padding:8px;text-align:left;'>Scope of Work</th><th style='padding:8px;text-align:right;'>Agreed PF</th></tr>"
+                    . "<tr><td style='padding:10px;border:1px solid #cbd5e1;'><b>" . htmlspecialchars($p['scope_summary']) . "</b><br><small>" . htmlspecialchars($p['scope_details']) . "</small></td>"
+                    . "<td style='padding:10px;border:1px solid #cbd5e1;text-align:right;font-weight:700;'>PHP " . number_format((float)$p['final_pf'], 2) . "</td></tr>"
+                    . "</table>"
+                    . "<p style='margin:16px 0;'><a href='" . htmlspecialchars($contractUrl) . "' style='display:inline-block;background:#1e3a8a;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:700;'>&#128196; View / Print Official Engagement Contract (PDF)</a></p>"
+                    . "<p style='font-size:12.5px;color:#334155;'>Approved by: <b>" . htmlspecialchars($branding['approver_name']) . " (" . htmlspecialchars($branding['approver_title']) . ")</b><br>Prepared by: <b>" . htmlspecialchars($p['prepared_by']) . " (Marketing Team)</b></p>"
+                    . "</div>";
+                $plainBody = "Engagement Proposal {$p['ref_no']} for {$p['client_name']} - Scope: {$p['scope_summary']} - Agreed PF: PHP " . number_format((float)$p['final_pf'], 2) . "\nContract Link: {$contractUrl}";
+
+                $res = kmc_send_smtp_email([], $p['client_email'], $subject, $htmlBody, $plainBody);
+                $p['status'] = 'Sent';
+                $p['email_sent_at'] = date('Y-m-d H:i');
+
+                array_unshift($store['followups'], [
+                    'id'              => 'FUP-' . strtoupper(substr(bin2hex(random_bytes(2)), 0, 4)),
+                    'ref_no'          => $p['ref_no'],
+                    'date_badge'      => date('M j', strtotime('+3 days')),
+                    'due_date'        => date('Y-m-d', strtotime('+3 days')),
+                    'client_name'     => $p['client_name'],
+                    'remarks'         => 'Follow-up on sent ' . ($p['contract_type'] ?? 'proposal') . ' (' . $p['scope_summary'] . ')',
+                    'assigned_to'     => $p['prepared_by'],
+                    'status'          => 'For Follow-up',
+                    'client_response' => 'Proposal emailed to ' . $p['client_email'] . '; awaiting client signed conforme.',
+                ]);
+
+                kmc_mkt_save($store);
+                $flash = "Approved Proposal [{$refNo}] emailed to {$p['client_email']} ({$res['message']}) and scheduled in Follow-up Tracker!";
+                break;
+            }
+        }
+        unset($p);
+    }
+
+    // 5. Log Client Follow-up / Mark Client as Engaged or Declined
+    elseif ($act === 'update_followup') {
+        $refNo = trim($_POST['ref_no'] ?? '');
+        $newStatus = trim($_POST['new_status'] ?? 'For Follow-up');
+        $response = trim($_POST['client_response'] ?? '');
+        $assigned = trim($_POST['assigned_to'] ?? $me['name']);
+        $dueDate = trim($_POST['due_date'] ?? date('Y-m-d', strtotime('+2 days')));
+
+        $clientName = 'Client';
+        $blockedEngagement = false;
+        foreach ($store['proposals'] as &$p) {
+            if ($p['ref_no'] === $refNo) {
+                $clientName = $p['client_name'];
+                // MKT-G5: Prevent transitioning unapproved proposals directly to Engaged
+                if ($newStatus === 'Engaged' && in_array($p['status'], ['For Approval', 'Draft / For Revision', 'Declined'], true)) {
+                    $blockedEngagement = true;
+                    $flash = "Blocked: Proposal [{$refNo}] is currently [{$p['status']}] and must be approved by {$branding['approver_name']} before it can be marked Engaged.";
+                    $flashType = 'err';
+                    break;
+                }
+                if (in_array($newStatus, ['Engaged', 'Declined', 'For Follow-up'], true)) {
+                    $p['status'] = $newStatus;
+                }
+                break;
+            }
+        }
+        unset($p);
+
+        if (!$blockedEngagement) {
+        $updatedExisting = false;
+        foreach ($store['followups'] as &$f) {
+            if ($f['ref_no'] === $refNo) {
+                $f['status'] = $newStatus;
+                $f['assigned_to'] = $assigned;
+                $f['due_date'] = $dueDate;
+                $f['date_badge'] = date('M j', strtotime($dueDate));
+                if ($response !== '') {
+                    $f['client_response'] = $response;
+                }
+                $updatedExisting = true;
+                break;
+            }
+        }
+        unset($f);
+
+        if (!$updatedExisting) {
+            array_unshift($store['followups'], [
+                'id'              => 'FUP-' . strtoupper(substr(bin2hex(random_bytes(2)), 0, 4)),
+                'ref_no'          => $refNo,
+                'date_badge'      => date('M j', strtotime($dueDate)),
+                'due_date'        => $dueDate,
+                'client_name'     => $clientName,
+                'remarks'         => 'Follow-up logged by ' . $assigned,
+                'assigned_to'     => $assigned,
+                'status'          => $newStatus,
+                'client_response' => $response ?: 'Follow-up recorded.',
+            ]);
+        }
+
+        kmc_mkt_save($store);
+        $flash = "Follow-up for [{$refNo}] ({$clientName}) updated to [{$newStatus}].";
+        }
+    }
+
+    // 6. Operations Turnover (Endorse Engaged Proposal, COR, Supporting Docs, Agreed PF & Scope to Operations, Billing & Bookkeeping)
+    elseif ($act === 'endorse_turnover') {
+        $refNo = trim($_POST['ref_no'] ?? '');
+        $targetTeam = trim($_POST['endorsed_to_team'] ?? 'Team Angel (Bookkeeping & Tax Compliance)');
+
+        // MKT-G3: Block duplicate turnover for same ref_no
+        $alreadyTurnedOver = false;
+        foreach ($store['turnovers'] as $existingTov) {
+            if (($existingTov['ref_no'] ?? '') === $refNo) {
+                $alreadyTurnedOver = true;
+                break;
+            }
+        }
+
+        $prop = null;
+        $blockedTurnover = false;
+        if ($alreadyTurnedOver) {
+            $blockedTurnover = true;
+            $flash = "Blocked: Proposal [{$refNo}] has already been endorsed to Operations. Duplicate turnovers are not allowed.";
+            $flashType = 'err';
+        } else {
+            foreach ($store['proposals'] as &$p) {
+                if ($p['ref_no'] === $refNo) {
+                    // MKT-G3: Require Owner-approved status before endorsement
+                    if (!in_array($p['status'], ['Approved', 'Sent', 'For Follow-up', 'Engaged'], true)) {
+                        $blockedTurnover = true;
+                        $flash = "Blocked: Proposal [{$refNo}] is [{$p['status']}] and cannot be endorsed to Operations until approved by {$branding['approver_name']}!";
+                        $flashType = 'err';
+                        break;
+                    }
+                    $p['status'] = 'Engaged';
+                    $prop = $p;
+                    break;
+                }
+            }
+            unset($p);
+        }
+
+        if ($prop && !$blockedTurnover) {
+            $clientObj = null;
+            foreach ($store['clients'] as $c) {
+                if ($c['id'] === ($prop['client_id'] ?? '') || $c['company_name'] === $prop['client_name']) {
+                    $clientObj = $c;
+                    break;
+                }
+            }
+            $corFile = trim((string)($clientObj['cor_file'] ?? ''));
+            $otherDocs = trim((string)($clientObj['other_docs'] ?? ''));
+
+            // MKT-G3: Optional signed Client Conforme upload
+            $conformeFile = '';
+            if (!empty($_FILES['conforme_file']['name']) && $_FILES['conforme_file']['error'] === UPLOAD_ERR_OK) {
+                if (!is_dir(KMC_MKT_UPLOAD_DIR)) {
+                    @mkdir(KMC_MKT_UPLOAD_DIR, 0775, true);
+                }
+                $safeConf = 'CONFORME_' . time() . '_' . preg_replace('/[^A-Za-z0-9._-]/', '_', basename($_FILES['conforme_file']['name']));
+                if (@move_uploaded_file($_FILES['conforme_file']['tmp_name'], KMC_MKT_UPLOAD_DIR . '/' . $safeConf)) {
+                    $conformeFile = $safeConf;
+                }
+            }
+
+            $newTurnover = [
+                'turnover_id'      => 'TOV-' . date('Y') . '-' . str_pad((string)(count($store['turnovers']) + 1), 3, '0', STR_PAD_LEFT),
+                'ref_no'           => $prop['ref_no'],
+                'client_name'      => $prop['client_name'],
+                'nature'           => $prop['nature'],
+                'agreed_pf'        => (float)$prop['final_pf'],
+                'scope_of_work'    => $prop['scope_summary'] . ' — ' . $prop['scope_details'],
+                'cor_attached'     => $corFile !== '' ? $corFile : 'Pending COR Upload',
+                'supporting_docs'  => 'Official Approved Proposal ' . $prop['ref_no'] . ($otherDocs !== '' ? ', ' . $otherDocs : ''),
+                'conforme_file'    => $conformeFile,
+                'endorsed_by'      => $prop['prepared_by'] . ' (Marketing)',
+                'endorsed_to_team' => $targetTeam,
+                'endorsed_at'      => date('Y-m-d H:i'),
+                'ops_status'       => 'Pending Operations Acknowledgment',
+                'acknowledged_by'  => '',
+                'acknowledged_at'  => '',
+            ];
+            array_unshift($store['turnovers'], $newTurnover);
+            kmc_mkt_save($store);
+
+            // Push directly to shared KMC Ecosystem Pipeline (Billing Step 6, Operations Step 8, Scheduling & QuickBooks)
+            $ecoState = kmc_get_state();
+            $isSpec = stripos($prop['nature'], 'Audit') !== false || stripos($prop['nature'], 'Tax Department') !== false;
+            array_unshift($ecoState['pipeline'], [
+                'id'                 => $prop['ref_no'],
+                'client'             => $prop['client_name'],
+                'channel'            => $clientObj['source'] ?? 'Marketing Turnover',
+                'service'            => $prop['scope_summary'],
+                'is_special_project' => $isSpec,
+                'fee'                => (float)$prop['final_pf'],
+                'paid'               => 0,
+                'owner_override'     => false,
+                'assigned_team'      => $targetTeam,
+                'assignee'           => $prop['prepared_by'],
+                'priority_tag'       => 'URGENT',
+                'current_step'       => 6,
+                'status_label'       => 'Step 6: Endorsed from Marketing (' . $prop['ref_no'] . ') — Ready for Billing SOA & Operations Turnover',
+                'updated_at'         => date('Y-m-d H:i:s'),
+            ]);
+            kmc_add_notification($ecoState, 'billing', 'Marketing Module', $prop['client_name'], "Engaged Proposal {$prop['ref_no']} (PF: ₱" . number_format((float)$prop['final_pf']) . ") endorsed by {$prop['prepared_by']}. Please issue SOA.");
+            kmc_add_notification($ecoState, 'onboarding', 'Marketing Module', $prop['client_name'], "Operations Turnover Package ({$prop['ref_no']}, COR: {$corFile}) endorsed to {$targetTeam}. Please acknowledge receipt.");
+            kmc_add_notification($ecoState, 'scheduling', 'Marketing Module', $prop['client_name'], "New Engaged Client ({$prop['client_name']}) turned over to {$targetTeam}. Please schedule kickoff meeting.");
+            kmc_save_state($ecoState);
+
+            // Also auto-initialize client ledger in QuickBooks Bookkeeping Engine so no duplicate encoding is needed
+            require_once __DIR__ . '/../Bookkeeping_and_Tax_Compliance/qbo_engine.php';
+            $qboStore = kmc_qbo_load_store();
+            if (!isset($qboStore['clients'][$prop['client_name']])) {
+                $qboStore['clients'][$prop['client_name']] = kmc_qbo_seed_transactions($prop['client_name']);
+                kmc_qbo_save_store($qboStore);
+            }
+
+            $flash = "Operations Turnover Package for [{$prop['client_name']}] ({$prop['ref_no']}) endorsed to {$targetTeam} and live-synced with Billing/SOA, Onboarding, Scheduling & QuickBooks!";
+        }
+    }
+
+    // 7. Operations Acknowledgment of Turnover
+    elseif ($act === 'acknowledge_turnover') {
+        $tovId = trim($_POST['turnover_id'] ?? '');
+        foreach ($store['turnovers'] as &$t) {
+            if ($t['turnover_id'] === $tovId) {
+                $t['ops_status'] = 'Acknowledged by Operations';
+                $t['acknowledged_by'] = $me['name'] . ' (' . $me['designation'] . ')';
+                $t['acknowledged_at'] = date('Y-m-d H:i');
+                break;
+            }
+        }
+        unset($t);
+        kmc_mkt_save($store);
+        $flash = "Operations Receipt Acknowledged for Turnover [{$tovId}] by {$me['name']}.";
+    }
+
+    // 8. Admin Master PF Price List Update (Kenneth Castillo Only)
+    elseif ($act === 'save_master_pf') {
+        if (!$isAdmin) {
+            $flash = 'Access Denied: Only Kenneth Castillo (Admin) can modify standard Master PF rates and Scope of Work.';
+            $flashType = 'err';
+        } else {
+            $code = strtoupper(trim($_POST['pf_code'] ?? ''));
+            $cat = trim($_POST['pf_category'] ?? 'Tax Department (includes LOA and SEC)');
+            $subType = trim($_POST['pf_sub_type'] ?? 'Tax Department Proposal');
+            $spec = trim($_POST['pf_specialist'] ?? 'Kayla');
+            $name = trim($_POST['pf_name'] ?? '');
+            $scope = trim($_POST['pf_scope'] ?? '');
+            $rate = (float)($_POST['pf_rate'] ?? 10000);
+            $freq = trim($_POST['pf_freq'] ?? 'Monthly Retainer Contract');
+
+            if ($code !== '' && $name !== '') {
+                $prefixMap = [
+                    'Audit' => 'KMC-AUD',
+                    'Tax Department (includes LOA and SEC)' => 'KMC-TD',
+                    'Monthly' => 'KMC-MON',
+                ];
+                $found = false;
+                foreach ($store['master_pf'] as &$pf) {
+                    if ($pf['code'] === $code) {
+                        $pf['category'] = $cat;
+                        $pf['sub_type'] = $subType;
+                        $pf['default_specialist'] = $spec;
+                        $pf['prefix'] = $prefixMap[$cat] ?? 'KMC-TD';
+                        $pf['service_name'] = $name;
+                        $pf['scope_of_work'] = $scope;
+                        $pf['standard_pf'] = $rate;
+                        $pf['billing_frequency'] = $freq;
+                        $found = true;
+                        break;
+                    }
+                }
+                unset($pf);
+                if (!$found) {
+                    $store['master_pf'][] = [
+                        'code' => $code,
+                        'category' => $cat,
+                        'sub_type' => $subType,
+                        'default_specialist' => $spec,
+                        'prefix' => $prefixMap[$cat] ?? 'KMC-TD',
+                        'service_name' => $name,
+                        'scope_of_work' => $scope,
+                        'standard_pf' => $rate,
+                        'billing_frequency' => $freq,
+                        'is_special_project' => $cat !== 'Monthly',
+                    ];
+                }
+                kmc_mkt_save($store);
+                $flash = "Master Price List service [{$code}] updated by Admin ({$me['name']}) to ₱" . number_format($rate, 2) . ".";
+            }
+        }
+    }
+
+    // 9. Automated Proposal Generator — Add / Edit Scope Service directly from Create Proposal (Authorized Marketing Staff & Admins)
+    elseif ($act === 'save_proposal_scope') {
+        $origCode = strtoupper(trim((string)($_POST['orig_code'] ?? '')));
+        $code     = strtoupper(trim((string)($_POST['pf_code'] ?? '')));
+        $cat      = trim((string)($_POST['pf_category'] ?? 'Tax Department (includes LOA and SEC)'));
+        $subType  = trim((string)($_POST['pf_sub_type'] ?? 'Tax Department Proposal'));
+        $spec     = trim((string)($_POST['pf_specialist'] ?? 'Kayla'));
+        $name     = trim((string)($_POST['pf_name'] ?? ''));
+        $scope    = trim((string)($_POST['pf_scope'] ?? ''));
+        $rate     = max(0.0, (float)($_POST['pf_rate'] ?? 0));
+        $freq     = trim((string)($_POST['pf_freq'] ?? 'One-Time / Per Engagement'));
+
+        if ($name === '') {
+            $flash = 'Service / Scope Name is required.';
+            $flashType = 'err';
+        } else {
+            if ($code === '') {
+                $code = 'PF-CUSTOM-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
+            }
+            $prefixMap = [
+                'Audit' => 'KMC-AUD',
+                'Tax Department (includes LOA and SEC)' => 'KMC-TD',
+                'Monthly' => 'KMC-MON',
+            ];
+            $matchKey = $origCode !== '' ? $origCode : $code;
+            $updated = false;
+            foreach ($store['master_pf'] as &$pf) {
+                if (strtoupper((string)($pf['code'] ?? '')) === $matchKey) {
+                    $pf['code']               = $code;
+                    $pf['category']           = $cat;
+                    $pf['sub_type']           = $subType;
+                    $pf['default_specialist'] = $spec;
+                    $pf['prefix']             = $prefixMap[$cat] ?? 'KMC-TD';
+                    $pf['service_name']       = $name;
+                    $pf['scope_of_work']      = $scope;
+                    $pf['standard_pf']        = $rate;
+                    $pf['billing_frequency']  = $freq;
+                    $pf['is_special_project'] = ($cat !== 'Monthly');
+                    $updated = true;
+                    break;
+                }
+            }
+            unset($pf);
+
+            if (!$updated) {
+                array_unshift($store['master_pf'], [
+                    'code'               => $code,
+                    'category'           => $cat,
+                    'sub_type'           => $subType,
+                    'default_specialist' => $spec,
+                    'prefix'             => $prefixMap[$cat] ?? 'KMC-TD',
+                    'service_name'       => $name,
+                    'scope_of_work'      => $scope,
+                    'standard_pf'        => $rate,
+                    'billing_frequency'  => $freq,
+                    'is_special_project' => ($cat !== 'Monthly'),
+                    'is_disabled'        => false,
+                ]);
+                $flash = "Added new proposal service [{$name}] ({$code}) — ₱" . number_format($rate, 2) . ".";
+            } else {
+                $flash = "Updated proposal service [{$name}] ({$code}) — ₱" . number_format($rate, 2) . ".";
+            }
+            kmc_mkt_save($store);
+        }
+        $activeTab = 'view-create-proposal';
+    }
+
+    // 10. Automated Proposal Generator — Disable / Enable Scope Service (Authorized Marketing Staff & Admins)
+    elseif ($act === 'toggle_disable_proposal_scope') {
+        $targetCode = strtoupper(trim((string)($_POST['pf_code'] ?? '')));
+        $mode       = trim((string)($_POST['disable_mode'] ?? 'disable'));
+        $isDisable  = ($mode === 'disable');
+        $foundName  = '';
+
+        foreach ($store['master_pf'] as &$pf) {
+            if (strtoupper((string)($pf['code'] ?? '')) === $targetCode) {
+                $pf['is_disabled'] = $isDisable;
+                $foundName = (string)($pf['service_name'] ?? $targetCode);
+                break;
+            }
+        }
+        unset($pf);
+
+        if ($foundName !== '') {
+            kmc_mkt_save($store);
+            $flash = $isDisable
+                ? "Service [{$foundName}] ({$targetCode}) has been disabled and hidden from active proposal selection."
+                : "Service [{$foundName}] ({$targetCode}) has been re-enabled.";
+        } else {
+            $flash = "Service [{$targetCode}] was not found.";
+            $flashType = 'err';
+        }
+        $activeTab = 'view-create-proposal';
+    }
+
+    // 10b. Save Dynamic Company & Proposal Contract Branding Settings (Level 1 Admin Only)
+    elseif ($act === 'save_mkt_branding') {
+        if (!$isAdmin) {
+            $flash = "Access Denied: Only Level 1 Admin can update Company & Proposal Branding Settings.";
+            $flashType = 'err';
+        } else {
+            $store['branding'] = [
+                'company_name'   => trim((string)($_POST['b_company_name'] ?? '')) ?: $branding['company_name'],
+                'brand_title'    => trim((string)($_POST['b_brand_title'] ?? '')) ?: $branding['brand_title'],
+                'brand_subtitle' => trim((string)($_POST['b_brand_subtitle'] ?? '')) ?: $branding['brand_subtitle'],
+                'approver_name'  => trim((string)($_POST['b_approver_name'] ?? '')) ?: $branding['approver_name'],
+                'approver_title' => trim((string)($_POST['b_approver_title'] ?? '')) ?: $branding['approver_title'],
+                'address'        => trim((string)($_POST['b_address'] ?? '')) ?: $branding['address'],
+                'email'          => trim((string)($_POST['b_email'] ?? '')) ?: $branding['email'],
+                'payment_terms'  => trim((string)($_POST['b_payment_terms'] ?? '')) ?: $branding['payment_terms'],
+                'bank_details'   => trim((string)($_POST['b_bank_details'] ?? '')) ?: $branding['bank_details'],
+            ];
+            kmc_mkt_save($store);
+            $branding = kmc_mkt_branding($store);
+            $flash = "Company & Proposal Contract Branding updated successfully! All proposals, PDFs, and emails now reflect these settings.";
+        }
+        $activeTab = 'view-master-pf';
+    }
+
+    // 11. Proposal Monitoring — Update Proposal Date (Syncs Live to Dashboard Monthly Bar Chart)
+    elseif ($act === 'update_proposal_date') {
+        $pIdx    = (int)($_POST['proposal_idx'] ?? -1);
+        $pRef    = trim((string)($_POST['ref_no'] ?? ''));
+        $newDate = trim((string)($_POST['created_at'] ?? ''));
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $newDate)) {
+            $updated = false;
+            if ($pIdx >= 0 && isset($store['proposals'][$pIdx]) && (string)($store['proposals'][$pIdx]['ref_no'] ?? '') === $pRef) {
+                $store['proposals'][$pIdx]['created_at'] = $newDate;
+                $updated = true;
+            } else {
+                foreach ($store['proposals'] as &$p) {
+                    if ((string)($p['ref_no'] ?? '') === $pRef) {
+                        $p['created_at'] = $newDate;
+                        $updated = true;
+                        break;
+                    }
+                }
+                unset($p);
+            }
+            if ($updated) {
+                kmc_mkt_save($store);
+                $flash = "Updated date for proposal [{$pRef}] to {$newDate}. Dashboard Monthly Bar Chart updated!";
+            } else {
+                $flash = "Proposal [{$pRef}] not found.";
+                $flashType = 'err';
+            }
+        } else {
+            $flash = 'Please enter a valid date (YYYY-MM-DD).';
+            $flashType = 'err';
+        }
+        $activeTab = 'view-proposal-monitoring';
+    }
+
+    // 12. Proposal Deletion — Allow cleanup of outdated or test proposals
+    elseif ($act === 'delete_proposal') {
+        $delRef = trim((string)($_POST['ref_no'] ?? ''));
+        $delIdx = (int)($_POST['proposal_idx'] ?? -1);
+        $removed = null;
+
+        if ($delIdx >= 0 && isset($store['proposals'][$delIdx]) && (string)($store['proposals'][$delIdx]['ref_no'] ?? '') === $delRef) {
+            $removed = $store['proposals'][$delIdx];
+            array_splice($store['proposals'], $delIdx, 1);
+        } elseif ($delRef !== '') {
+            foreach ($store['proposals'] as $idx => $pItem) {
+                if ((string)($pItem['ref_no'] ?? '') === $delRef) {
+                    $removed = $pItem;
+                    array_splice($store['proposals'], $idx, 1);
+                    break;
+                }
+            }
+        }
+
+        if ($removed !== null) {
+            $store['proposals'] = array_values($store['proposals']);
+            kmc_mkt_save($store);
+            $rClient = (string)($removed['client_name'] ?? '');
+            $flash = "Proposal [{$delRef}] ({$rClient}) has been permanently deleted.";
+        } else {
+            $flash = "Proposal [{$delRef}] could not be found.";
+            $flashType = 'err';
+        }
+        $activeTab = trim((string)($_POST['return_tab'] ?? 'view-proposal-monitoring')) ?: 'view-proposal-monitoring';
+    }
+}
+
+$metrics = kmc_mkt_compute_metrics($store);
+$unread = kmc_get_unread_notifications('crm');
+$hrisStaffList = function_exists('kmc_mkt_hris_staff') ? kmc_mkt_hris_staff() : [];
+
+// Connect logged-in user info & profile photo directly to HRIS `employees` table
+date_default_timezone_set('Asia/Manila');
+$hrisEmp = null;
+$isDevAdminNoHris = !empty($me['is_tire_dev']) || strtoupper(trim((string)($me['code'] ?? ''))) === 'DEV-ADMIN';
+if (!$isDevAdminNoHris && function_exists('kmc_pdo')) {
+    $hPdo = kmc_pdo();
+    if ($hPdo instanceof PDO) {
+        try {
+            $hEmail = strtolower(trim((string)($me['email'] ?? ($_SESSION['user']['email'] ?? ''))));
+            $hCode  = strtolower(trim((string)($me['code'] ?? ($_SESSION['user']['code'] ?? ''))));
+            $hUid   = (int)($me['id'] ?? ($_SESSION['user']['id'] ?? 0));
+            $hEmpId = (int)($me['employee_id'] ?? ($_SESSION['user']['employee_id'] ?? 0));
+
+            if ($hEmpId > 0) {
+                $stH = $hPdo->prepare('SELECT id, employee_code, full_name, department, position, employment_status, profile_picture FROM employees WHERE id = ? LIMIT 1');
+                $stH->execute([$hEmpId]);
+                $hrisEmp = $stH->fetch() ?: null;
+            }
+            if (!$hrisEmp && ($hUid > 0 || $hEmail !== '' || $hCode !== '')) {
+                $conds = [];
+                $params = [];
+                if ($hUid > 0) { $conds[] = 'user_id = ?'; $params[] = $hUid; }
+                if ($hEmail !== '') { $conds[] = 'LOWER(email) = ?'; $params[] = $hEmail; }
+                if ($hCode !== '') { $conds[] = 'LOWER(employee_code) = ?'; $params[] = $hCode; }
+                $stH = $hPdo->prepare('SELECT id, employee_code, full_name, department, position, employment_status, profile_picture FROM employees WHERE ' . implode(' OR ', $conds) . ' LIMIT 1');
+                $stH->execute($params);
+                $hrisEmp = $stH->fetch() ?: null;
+            }
+        } catch (Throwable $e) {}
+    }
+}
+$hrisUserName = (string)($hrisEmp['full_name'] ?? ($me['name'] ?? 'User'));
+$hrisDept     = (string)($hrisEmp['department'] ?? ($me['team'] ?? 'Marketing Team'));
+$hrisPos      = (string)($hrisEmp['position'] ?? ($me['designation'] ?? 'Staff'));
+$hrisStatus   = (string)($hrisEmp['employment_status'] ?? 'Active');
+$hrisPhotoUrl = (!empty($hrisEmp['id']) && !empty($hrisEmp['profile_picture']))
+    ? ('../Human Resources Information System/profile-photo.php?id=' . (int)$hrisEmp['id'] . '&v=' . urlencode((string)$hrisEmp['profile_picture']))
+    : '';
+
+// Load Marketing Notifications for the currently signed-in user (Admin or Employee)
+$mktNotifData   = kmc_mkt_get_user_notifications($store, $me, $isAdmin, $hrisUserName);
+$mktNotifItems  = $mktNotifData['items'];
+$mktNotifUnread = (int)$mktNotifData['unread_count'];
+
+function kmc_mkt_status_badge(string $status): string {
+    switch ($status) {
+        case 'For Approval':
+            return '<span class="st-pill st-approval">For Approval</span>';
+        case 'Approved':
+            return '<span class="st-pill st-approved">Approved</span>';
+        case 'Sent':
+            return '<span class="st-pill st-sent">Sent</span>';
+        case 'For Follow-up':
+            return '<span class="st-pill st-followup">For Follow-up</span>';
+        case 'Pending Docs':
+            return '<span class="st-pill st-pendingdocs">Pending Docs</span>';
+        case 'Engaged':
+            return '<span class="st-pill st-engaged">Engaged</span>';
+        case 'Draft / For Revision':
+            return '<span class="st-pill st-draft">For Revision</span>';
+        case 'Declined':
+            return '<span class="st-pill st-declined">Declined</span>';
+        default:
+            return '<span class="st-pill st-sent">' . htmlspecialchars($status) . '</span>';
+    }
+}
+?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Marketing Management Dashboard | KM Castillo ECOSYSTEM</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --sidebar-bg: #0B132B;
+      --sidebar-active: #1D4ED8;
+      --sidebar-hover: rgba(255,255,255,0.06);
+      --bg-main: #f4f6fa;
+      --card-bg: #ffffff;
+      --text-main: #0f172a;
+      --text-body: #1e293b;
+      --text-muted: #64748b;
+      --border-color: #e2e8f0;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+    body { margin: 0; background: var(--bg-main); color: var(--text-body); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+    .mkt-layout { display: flex; min-height: 100vh; }
+
+    /* LEFT SIDEBAR */
+    .mkt-sidebar {
+      width: 255px;
+      background: var(--sidebar-bg);
+      color: #E2E8F0;
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      padding: 18px 14px 14px;
+      border-right: 1px solid rgba(255,255,255,0.08);
+      box-shadow: 2px 0 16px rgba(0,0,0,0.18);
+    }
+    /* Unified HRIS / Payroll Sidebar Header */
+    .mkt-brand-unified {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 6px 6px 16px;
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+      margin-bottom: 14px;
+      text-decoration: none;
+    }
+    .mkt-brand-unified img {
+      height: 42px;
+      width: auto;
+      object-fit: contain;
+      flex-shrink: 0;
+    }
+    .mkt-brand-unified .u-title {
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+      color: #ffffff;
+      line-height: 1.15;
+    }
+    .mkt-brand-unified .u-mod {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.6px;
+      color: #F59E0B;
+      text-transform: uppercase;
+      margin-top: 2px;
+      display: block;
+    }
+    .mkt-brand-unified .u-sub {
+      font-size: 10px;
+      font-weight: 500;
+      color: #94a3b8;
+      display: block;
+      margin-top: 1px;
+    }
+    .mkt-nav-icon svg {
+      width: 18px;
+      height: 18px;
+      fill: currentColor;
+      display: block;
+    }
+    /* HRIS-Style Sidebar Bottom */
+    .side-bottom {
+      margin-top: auto;
+      padding-top: 14px;
+      border-top: 1px solid rgba(255,255,255,0.1);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .user-mini {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 10px;
+      padding: 10px;
+    }
+    .user-mini .avatar {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      background: #2563eb;
+      color: #fff;
+      font-weight: 800;
+      font-size: 14px;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+    .user-mini b {
+      font-size: 12.5px;
+      color: #fff;
+    }
+    .user-mini small {
+      display: block;
+      font-size: 10.5px;
+      color: #94a3b8;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .side-bottom .logout {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 9px 12px;
+      border-radius: 8px;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.3);
+      color: #fca5a5;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      transition: background 0.15s ease;
+    }
+    .side-bottom .logout:hover {
+      background: rgba(239, 68, 68, 0.24);
+      color: #fff;
+    }
+    .mkt-nav { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+    .mkt-nav-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      background: transparent;
+      color: #cbd5e1;
+      border: none;
+      padding: 10px 14px;
+      border-radius: 9px;
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: left;
+      transition: all 0.15s ease;
+    }
+    .mkt-nav-btn:hover { background: var(--sidebar-hover); color: #fff; }
+    .mkt-nav-btn.active { background: var(--sidebar-active); color: #fff; font-weight: 600; box-shadow: 0 4px 12px rgba(37,99,235,0.35); }
+    .mkt-nav-left { display: flex; align-items: center; gap: 11px; }
+    .mkt-nav-icon { width: 18px; text-align: center; font-size: 15px; opacity: 0.9; }
+    .mkt-badge-red {
+      background: #ef4444;
+      color: #fff;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 999px;
+      line-height: 1.2;
+    }
+    .mkt-sidebar-footer {
+      margin-top: 16px;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-size: 12px;
+    }
+    .mkt-sidebar-footer .mod-row { display: flex; align-items: center; justify-content: space-between; font-weight: 700; color: #fff; margin-bottom: 3px; }
+    .mkt-dot-green { width: 8px; height: 8px; background: #22c55e; border-radius: 50%; display: inline-block; box-shadow: 0 0 8px #22c55e; }
+
+    /* MAIN CONTENT AREA */
+    .mkt-main { flex: 1; padding: 20px 26px 36px; max-width: calc(100vw - 248px); }
+
+    /* TOP BAR */
+    .mkt-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+    }
+    .mkt-title-block h1 { margin: 0; font-size: 23px; font-weight: 800; color: #0f172a; letter-spacing: -0.3px; }
+    .mkt-title-block p { margin: 3px 0 0; font-size: 12.5px; color: #64748b; }
+    .mkt-topbar-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .mkt-date-pill {
+      background: #fff;
+      border: 1px solid var(--border-color);
+      border-radius: 9px;
+      padding: 8px 13px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #1e293b;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .mkt-search {
+      background: #fff;
+      border: 1px solid var(--border-color);
+      border-radius: 9px;
+      padding: 7px 13px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 280px;
+    }
+    .mkt-search input { border: none; outline: none; width: 100%; font-size: 12.5px; color: #0f172a; }
+    .mkt-bell {
+      position: relative;
+      background: #fff;
+      border: 1px solid var(--border-color);
+      border-radius: 9px;
+      width: 38px;
+      height: 38px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 16px;
+    }
+    .mkt-bell span {
+      position: absolute;
+      top: -4px;
+      right: -4px;
+      background: #ef4444;
+      color: #fff;
+      font-size: 10px;
+      font-weight: 800;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 4px;
+      border-radius: 999px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .mkt-bell span.zero { display: none; }
+    .mkt-notif-wrap { position: relative; }
+    .mkt-notif-panel {
+      display: none;
+      position: absolute;
+      top: 46px;
+      right: 0;
+      width: 370px;
+      max-width: calc(100vw - 24px);
+      background: #fff;
+      border: 1px solid #cbd5e1;
+      border-radius: 12px;
+      box-shadow: 0 18px 42px rgba(15, 23, 42, 0.18);
+      z-index: 950;
+      overflow: hidden;
+    }
+    .mkt-notif-panel.open { display: block; }
+    .mkt-notif-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px;
+      background: #0B132B;
+      color: #fff;
+    }
+    .mkt-notif-head-title { font-size: 13px; font-weight: 800; display: flex; align-items: center; gap: 7px; }
+    .mkt-notif-head-badge {
+      background: #ef4444;
+      color: #fff;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+    .mkt-notif-markall {
+      background: rgba(255,255,255,0.12);
+      border: 1px solid rgba(255,255,255,0.22);
+      color: #e2e8f0;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 9px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .mkt-notif-markall:hover { background: rgba(255,255,255,0.22); color: #fff; }
+    .mkt-notif-list { max-height: 360px; overflow-y: auto; }
+    .mkt-notif-item {
+      display: flex;
+      gap: 10px;
+      padding: 11px 14px;
+      border-bottom: 1px solid #f1f5f9;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    .mkt-notif-item:hover { background: #f8fafc; }
+    .mkt-notif-item.unread { background: #eff6ff; }
+    .mkt-notif-item.unread:hover { background: #dbeafe; }
+    .mkt-notif-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      margin-top: 5px;
+      flex-shrink: 0;
+    }
+    .mkt-notif-dot.created, .mkt-notif-dot.reapproval { background: #2563eb; }
+    .mkt-notif-dot.approved { background: #16a34a; }
+    .mkt-notif-dot.revision { background: #d97706; }
+    .mkt-notif-dot.rejected { background: #dc2626; }
+    .mkt-notif-body { flex: 1; min-width: 0; }
+    .mkt-notif-title { font-size: 12.5px; font-weight: 800; color: #0f172a; line-height: 1.3; }
+    .mkt-notif-msg { font-size: 11.5px; color: #475569; margin-top: 3px; line-height: 1.4; }
+    .mkt-notif-meta { display: flex; align-items: center; gap: 8px; margin-top: 5px; font-size: 10.5px; color: #64748b; }
+    .mkt-notif-ref { background: #e2e8f0; color: #1e293b; font-weight: 700; padding: 1px 6px; border-radius: 4px; }
+    .mkt-notif-empty { padding: 28px 16px; text-align: center; color: #64748b; font-size: 12.5px; }
+    .mkt-notif-foot {
+      padding: 9px 14px;
+      background: #f8fafc;
+      border-top: 1px solid #e2e8f0;
+      text-align: center;
+    }
+    .mkt-notif-foot button {
+      background: none;
+      border: none;
+      color: #1d4ed8;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .mkt-notif-foot button:hover { text-decoration: underline; }
+    .mkt-user-pill {
+      background: #fff;
+      border: 1px solid var(--border-color);
+      border-radius: 999px;
+      padding: 5px 14px 5px 6px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .mkt-avatar {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: #1e3a8a;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11.5px;
+      font-weight: 800;
+    }
+
+    /* 5 KPI CARDS ROW */
+    .kpi-row {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 1280px) { .kpi-row { grid-template-columns: repeat(3, 1fr); } }
+    .kpi-card {
+      border-radius: 14px;
+      padding: 16px 18px;
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+      border: 1px solid rgba(15,23,42,0.06);
+      box-shadow: 0 2px 8px rgba(15,23,42,0.03);
+      cursor: pointer;
+      transition: transform 0.12s ease;
+    }
+    .kpi-card:hover { transform: translateY(-2px); }
+    .kpi-blue   { background: linear-gradient(135deg, #e8f2ff 0%, #f3f8ff 100%); }
+    .kpi-amber  { background: linear-gradient(135deg, #fff6e0 0%, #fffbf0 100%); }
+    .kpi-cyan   { background: linear-gradient(135deg, #e6f6ff 0%, #f2faff 100%); }
+    .kpi-green  { background: linear-gradient(135deg, #e3f9ed 0%, #f2fdf7 100%); }
+    .kpi-purple { background: linear-gradient(135deg, #f1ebff 0%, #f8f5ff 100%); }
+    .kpi-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: rgba(255,255,255,0.75);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 19px;
+      flex-shrink: 0;
+    }
+    .kpi-info .k-label { font-size: 12.5px; font-weight: 700; color: #1e293b; margin-bottom: 3px; }
+    .kpi-info .k-val { font-size: 27px; font-weight: 900; color: #0f172a; line-height: 1.1; letter-spacing: -0.5px; }
+    .kpi-info .k-sub { font-size: 11.5px; color: #475569; margin-top: 5px; font-weight: 600; }
+    .kpi-info .k-sub.up { color: #16a34a; }
+
+    /* DASHBOARD MIDDLE & BOTTOM GRIDS */
+    .mid-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 1.25fr;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    .bot-grid {
+      display: grid;
+      grid-template-columns: 1.12fr 1.18fr;
+      gap: 16px;
+    }
+    @media (max-width: 1150px) { .mid-grid, .bot-grid { grid-template-columns: 1fr; } }
+
+    .m-card {
+      background: var(--card-bg);
+      border-radius: 14px;
+      border: 1px solid var(--border-color);
+      padding: 18px 20px;
+      box-shadow: 0 2px 10px rgba(15,23,42,0.03);
+    }
+    .m-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .m-card-head h3 { margin: 0; font-size: 15px; font-weight: 800; color: #0f172a; }
+    .view-all-link { font-size: 12.5px; font-weight: 700; color: #2563eb; background: none; border: none; cursor: pointer; padding: 0; }
+
+    /* NATURE OF ENGAGEMENT DONUT + TABLE */
+    .nature-wrap { display: grid; grid-template-columns: 175px 1fr; gap: 14px; align-items: center; }
+    .nature-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    .nature-table th { text-align: left; color: #64748b; font-size: 11px; padding: 6px 6px 8px; border-bottom: 1px solid #f1f5f9; }
+    .nature-table td { padding: 8px 6px; border-bottom: 1px solid #f8fafc; font-weight: 600; }
+    .color-sq { width: 11px; height: 11px; border-radius: 3px; display: inline-block; margin-right: 7px; vertical-align: middle; }
+
+    /* 6-STAGE PROPOSAL PIPELINE CARDS */
+    .pipe-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .pipe-box {
+      flex: 1;
+      border-radius: 11px;
+      padding: 10px 8px;
+      text-align: center;
+      cursor: pointer;
+      border: 1px solid rgba(15,23,42,0.06);
+      transition: transform 0.12s;
+    }
+    .pipe-box:hover { transform: scale(1.03); }
+    .pipe-box .p-icon { font-size: 16px; margin-bottom: 4px; }
+    .pipe-box .p-lbl { font-size: 10.5px; font-weight: 700; color: #334155; line-height: 1.25; min-height: 26px; display: flex; align-items: center; justify-content: center; }
+    .pipe-box .p-num { font-size: 21px; font-weight: 900; color: #0f172a; margin-top: 4px; }
+    .pipe-arrow { color: #64748b; font-weight: 800; font-size: 13px; }
+
+    /* MONTHLY TREND BAR CHART */
+    .trend-bars {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      height: 138px;
+      padding: 18px 8px 0;
+      border-bottom: 1px solid #e2e8f0;
+      gap: 8px;
+    }
+    .t-col { flex: 1; display: flex; flex-direction: column; align-items: center; }
+    .t-val { font-size: 11px; font-weight: 800; color: #1e293b; margin-bottom: 4px; }
+    .t-bar { width: 22px; background: #3b82f6; border-radius: 4px 4px 0 0; transition: height 0.2s; }
+    .t-bar.current { background: #1e3a8a; }
+    .t-month { font-size: 10.5px; color: #64748b; margin-top: 6px; text-align: center; line-height: 1.15; }
+
+    /* TABLES & STATUS PILLS */
+    .mkt-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    .mkt-table th { text-align: left; color: #475569; font-weight: 700; font-size: 11.5px; padding: 9px 8px; border-bottom: 1px solid #e2e8f0; background: #f8fafc; }
+    .mkt-table td { padding: 10px 8px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
+    .st-pill { display: inline-block; padding: 4px 11px; border-radius: 999px; font-size: 11px; font-weight: 700; text-align: center; min-width: 82px; }
+    .st-approval    { background: #fef08a; color: #854d0e; }
+    .st-approved    { background: #bbf7d0; color: #166534; }
+    .st-sent        { background: #bae6fd; color: #075985; }
+    .st-followup    { background: #e9d5ff; color: #6b21a8; }
+    .st-pendingdocs { background: #fde68a; color: #92400e; }
+    .st-engaged     { background: #86efac; color: #14532d; }
+    .st-draft       { background: #e2e8f0; color: #334155; }
+    .st-declined    { background: #fecaca; color: #991b1b; }
+
+    .date-chip {
+      background: #fee2e2;
+      color: #991b1b;
+      font-weight: 800;
+      font-size: 11px;
+      padding: 4px 9px;
+      border-radius: 6px;
+      display: inline-block;
+      min-width: 56px;
+      text-align: center;
+    }
+
+    /* VIEW PANELS */
+    .mkt-view { display: none; }
+    .mkt-view.active { display: block; }
+
+    /* FORMS & BUTTONS */
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 14px; }
+    .f-group label { display: block; font-size: 11.5px; font-weight: 700; color: #334155; margin-bottom: 5px; text-transform: uppercase; }
+    .f-group input, .f-group select, .f-group textarea {
+      width: 100%; padding: 9px 11px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px;
+    }
+    .btn {
+      background: #2563eb; color: #fff; border: none; padding: 9px 15px; border-radius: 8px;
+      font-size: 12.5px; font-weight: 700; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .btn:hover { background: #1d4ed8; }
+    .btn-green { background: #16a34a; }
+    .btn-green:hover { background: #15803d; }
+    .btn-amber { background: #d97706; }
+    .btn-red { background: #dc2626; }
+    .btn-outline { background: #fff; color: #1e293b; border: 1px solid #cbd5e1; }
+    .btn-sm { padding: 5px 10px; font-size: 11.5px; border-radius: 6px; }
+    .flash-banner {
+      padding: 13px 18px; border-radius: 10px; font-size: 13px; font-weight: 700; margin-bottom: 16px;
+      background: #dcfce7; color: #14532d; border: 1px solid #86efac;
+    }
+    .flash-banner.err { background: #fee2e2; color: #7f1d1d; border-color: #fca5a5; }
+    .service-chk-card {
+      border: 1.5px solid #cbd5e1; border-radius: 10px; padding: 11px 14px; background: #f8fafc;
+      display: flex; align-items: flex-start; gap: 10px; cursor: pointer; margin-bottom: 8px; transition: all 0.15s;
+    }
+    .service-chk-card:hover, .service-chk-card.highlighted { border-color: #2563eb; background: #eff6ff; }
+    .nature-pill-btn {
+      border: 1.5px solid #cbd5e1; background: #fff; color: #1e293b; padding: 8px 14px; border-radius: 8px;
+      font-size: 12.5px; font-weight: 700; cursor: pointer;
+    }
+    .nature-pill-btn.active { background: #1e3a8a; color: #fff; border-color: #1e3a8a; }
+    /* MOBILE RESPONSIVE SUPPORT */
+    .mkt-mobile-menu-btn {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      width: 40px;
+      height: 40px;
+      border-radius: 9px;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #0f172a;
+      font-size: 20px;
+      font-weight: 800;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .mkt-sidebar-close {
+      display: none;
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      border: 1px solid rgba(255,255,255,0.2);
+      background: rgba(255,255,255,0.08);
+      color: #fff;
+      font-size: 20px;
+      line-height: 1;
+      cursor: pointer;
+    }
+    .mkt-sidebar-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      z-index: 998;
+    }
+    .mkt-sidebar-backdrop.open {
+      display: block;
+    }
+    .mkt-table {
+      max-width: 100%;
+    }
+    @media (max-width: 1024px) {
+      html, body {
+        overflow-x: hidden;
+      }
+      .mkt-sidebar {
+        position: fixed !important;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 265px;
+        z-index: 999;
+        transform: translateX(-100%);
+        transition: transform 0.25s ease;
+      }
+      .mkt-sidebar.open {
+        transform: translateX(0);
+      }
+      .mkt-mobile-menu-btn {
+        display: inline-flex;
+      }
+      .mkt-sidebar-close {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .mkt-main {
+        width: 100% !important;
+        max-width: 100vw !important;
+        padding: 16px 14px 36px !important;
+      }
+      .mkt-topbar {
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      .mkt-topbar-controls {
+        flex-wrap: wrap;
+        gap: 8px;
+        width: 100%;
+      }
+      .mkt-search {
+        flex: 1;
+        min-width: 180px;
+      }
+      .mkt-table {
+        display: block;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        white-space: nowrap;
+      }
+    }
+    @media (max-width: 768px) {
+      .kpi-row {
+        grid-template-columns: repeat(2, 1fr) !important;
+        gap: 10px !important;
+      }
+      .form-grid,
+      #scopeCardsContainer,
+      .nature-wrap {
+        grid-template-columns: 1fr !important;
+      }
+      .pipe-row {
+        flex-wrap: wrap;
+      }
+      .pipe-box {
+        min-width: 96px;
+      }
+      #scopeCardSearch {
+        width: 100% !important;
+      }
+      .m-card {
+        padding: 14px 12px !important;
+      }
+      #scopeCrudModal .form-grid {
+        grid-template-columns: 1fr !important;
+      }
+      #scopeCrudModal > div,
+      #scopeDisableConfirmModal > div {
+        max-height: 92vh;
+        overflow-y: auto;
+      }
+      /* Stack the 7-column dashboard process bar cleanly on mobile */
+      #view-dashboard > div[style*="grid-template-columns:1fr auto 1fr"] {
+        grid-template-columns: 1fr !important;
+        gap: 8px !important;
+      }
+      #view-dashboard > div[style*="grid-template-columns:1fr auto 1fr"] > div[style*="font-size:18px"] {
+        display: none;
+      }
+    }
+    @media (max-width: 480px) {
+      .kpi-row {
+        grid-template-columns: 1fr !important;
+      }
+      .mkt-title-block h1 {
+        font-size: 18px !important;
+      }
+      .mkt-date-pill {
+        display: none;
+      }
+      .mkt-user-pill > span {
+        display: none;
+      }
+    }
+    /* COMPACT CLIENT INQUIRY FORM */
+    .inq-compact-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px 12px;
+      align-items: end;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 12px;
+    }
+    .inq-span-2 {
+      grid-column: span 2;
+    }
+    .inq-compact-grid .f-group label {
+      display: block;
+      font-size: 11px;
+      font-weight: 700;
+      color: #334155;
+      margin-bottom: 4px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .inq-compact-grid .f-group input[type="text"],
+    .inq-compact-grid .f-group input[type="email"],
+    .inq-compact-grid .f-group select {
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 7px;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      font-size: 12.5px;
+      color: #0f172a;
+      width: 100%;
+    }
+    .inq-compact-grid .f-group input[type="file"] {
+      height: 34px;
+      padding: 4px 8px;
+      border-radius: 7px;
+      border: 1px dashed #cbd5e1;
+      background: #ffffff;
+      font-size: 11.5px;
+      width: 100%;
+    }
+    .inq-compact-grid .f-group input:focus,
+    .inq-compact-grid .f-group select:focus {
+      outline: none;
+      border-color: #2563eb;
+      box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+    }
+    .inq-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    @media (max-width: 1100px) {
+      .inq-compact-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .inq-span-2 {
+        grid-column: span 2;
+      }
+    }
+    @media (max-width: 640px) {
+      .inq-compact-grid {
+        grid-template-columns: 1fr;
+        padding: 10px;
+      }
+      .inq-span-2 {
+        grid-column: span 1;
+      }
+      .inq-actions .btn {
+        width: 100%;
+        justify-content: center;
+      }
+    }
+    /* Cross-Platform Responsive Safeguards + Solid Sticky Topbar & HRIS-Unified Notifications */
+    html, body, .mkt-layout, .mkt-main { overflow-x: clip !important; }
+    .mkt-topbar, header.topbar {
+      position: sticky !important;
+      top: 0 !important;
+      z-index: 80 !important;
+      width: auto;
+      background: #ffffff !important;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 14px 26px !important;
+      margin: -20px -26px 18px !important;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+      box-sizing: border-box;
+    }
+    .mkt-sidebar-backdrop { z-index: 990 !important; }
+    .mkt-sidebar { z-index: 1000 !important; }
+    .mkt-bell {
+      width: 40px !important;
+      height: 40px !important;
+      border-radius: 50% !important;
+      background: #fff !important;
+      border: 1px solid #cbd5e1 !important;
+      color: #334155 !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      position: relative !important;
+      cursor: pointer !important;
+      padding: 0 !important;
+    }
+    .mkt-bell:hover { background: #f8fafc !important; border-color: #94a3b8 !important; }
+    .mkt-bell svg { width: 19px; height: 19px; }
+    .mkt-bell span#mktNotifBadge {
+      position: absolute !important;
+      top: -2px !important;
+      right: -2px !important;
+      min-width: 18px !important;
+      height: 18px !important;
+      padding: 0 4px !important;
+      border-radius: 999px !important;
+      background: #dc2626 !important;
+      color: #fff !important;
+      font-size: 10px !important;
+      font-weight: 800 !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      line-height: 1 !important;
+    }
+    .mkt-bell span#mktNotifBadge.zero { display: none !important; }
+    .mkt-notif-panel {
+      width: 370px !important;
+      max-width: 92vw !important;
+      border: 1px solid #cbd5e1 !important;
+      border-radius: 12px !important;
+      box-shadow: 0 16px 40px rgba(15, 23, 42, 0.18) !important;
+      background: #fff !important;
+      z-index: 1200 !important;
+    }
+    .mkt-notif-head {
+      padding: 11px 14px !important;
+      background: #0f172a !important;
+      color: #fff !important;
+    }
+    .mkt-notif-actionbar {
+      padding: 8px 12px;
+      background: #f8fafc;
+      border-bottom: 1px solid #e2e8f0;
+      display: flex;
+      gap: 6px;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .mkt-notif-btn-sec {
+      padding: 5px 10px;
+      font-size: 11.5px;
+      font-weight: 700;
+      border-radius: 7px;
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      color: #334155;
+      cursor: pointer;
+    }
+    .mkt-notif-btn-sec:hover { background: #f1f5f9; }
+    .mkt-notif-btn-pri {
+      padding: 5px 11px;
+      font-size: 11.5px;
+      font-weight: 700;
+      border-radius: 7px;
+      border: none;
+      background: #0077b6;
+      color: #fff;
+      cursor: pointer;
+    }
+    .mkt-notif-btn-pri:hover { background: #0369a1; }
+    .mkt-notif-item {
+      display: flex !important;
+      align-items: flex-start !important;
+      gap: 9px !important;
+      padding: 10px 14px !important;
+      border-bottom: 1px solid #f1f5f9 !important;
+      background: #fff !important;
+    }
+    .mkt-notif-item.unread { background: #eff6ff !important; }
+    .mkt-notif-item:hover { background: #f8fafc !important; }
+    .mkt-notif-item.unread:hover { background: #dbeafe !important; }
+    .mid-grid > *, .bot-grid > *, .kpi-row > * { min-width: 0; }
+    .m-card { min-width: 0; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    .pipe-row { flex-wrap: wrap; gap: 6px; }
+    .pipe-box { min-width: 82px; }
+    .mkt-sidebar .mkt-brand-unified { padding-right: 40px; }
+    #monthlyTrendChart, #natureDonutChart { max-width: 100% !important; }
+    @media (max-width: 1024px) {
+      .mkt-topbar, header.topbar {
+        margin: -16px -14px 16px !important;
+        padding: 12px 14px !important;
+      }
+      .mkt-view { max-width: 100%; overflow-x: clip; }
+      .nature-wrap { flex-direction: column !important; align-items: stretch !important; }
+      .mkt-table { min-width: 680px; }
+    }
+    @media (max-width: 640px) {
+      .mkt-title-block p,
+      .mkt-date-pill {
+        display: none !important;
+      }
+      .mkt-notif-panel {
+        position: fixed !important;
+        top: 108px;
+        left: 12px !important;
+        right: 12px !important;
+        width: auto !important;
+        max-width: calc(100vw - 24px) !important;
+        z-index: 900 !important;
+      }
+    }
+  </style>
+</head>
+<body>
+<div class="mkt-sidebar-backdrop" id="mktSidebarBackdrop" onclick="closeMktSidebar()"></div>
+<div class="mkt-layout">
+
+  <!-- LEFT SIDEBAR (Unified KMC Ecosystem Style matching HRIS & Payroll) -->
+  <aside class="mkt-sidebar" id="mktSidebar">
+    <button type="button" class="mkt-sidebar-close" id="mktSidebarClose" onclick="closeMktSidebar()" aria-label="Close menu">&times;</button>
+    <a href="#" class="mkt-brand-unified" onclick="event.preventDefault();switchMktTab('view-dashboard');">
+      <img src="assets/images/KenLogo_white.png" alt="KM Castillo">
+      <div>
+        <div class="u-title">KMC ECOSYSTEM</div>
+        <span class="u-mod">KMC MARKETING</span>
+        <span class="u-sub">Proposal &amp; Client Pipeline</span>
+      </div>
+    </a>
+
+    <nav class="mkt-nav">
+      <button class="mkt-nav-btn <?= $activeTab === 'view-dashboard' ? 'active' : '' ?>" data-tab="view-dashboard">
+        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg></span><span>Dashboard</span></span>
+      </button>
+      <button class="mkt-nav-btn <?= $activeTab === 'view-inquiries' ? 'active' : '' ?>" data-tab="view-inquiries">
+        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24"><path d="M19 3h-4.18C14.4 1.84 13.3 1 12 1c-1.3 0-2.4.84-2.82 2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm2 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/></svg></span><span>Client Inquiries</span></span>
+      </button>
+      <button class="mkt-nav-btn <?= $activeTab === 'view-create-proposal' ? 'active' : '' ?>" data-tab="view-create-proposal">
+        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg></span><span>Create Proposal</span></span>
+      </button>
+      <button class="mkt-nav-btn <?= $activeTab === 'view-approval-center' ? 'active' : '' ?>" data-tab="view-approval-center">
+        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-2 16l-4-4 1.41-1.41L10 14.17l6.59-6.59L18 9l-8 8z"/></svg></span><span>Approval Center</span></span>
+        <span class="mkt-badge-red"><?= (int)$metrics['for_approval'] ?></span>
+      </button>
+      <button class="mkt-nav-btn <?= $activeTab === 'view-proposal-monitoring' ? 'active' : '' ?>" data-tab="view-proposal-monitoring">
+        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg></span><span>Proposal Monitoring</span></span>
+      </button>
+      <button class="mkt-nav-btn <?= $activeTab === 'view-followup-tracker' ? 'active' : '' ?>" data-tab="view-followup-tracker">
+        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24"><path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/></svg></span><span>Follow-up Tracker</span></span>
+      </button>
+      <button class="mkt-nav-btn <?= $activeTab === 'view-client-documents' ? 'active' : '' ?>" data-tab="view-client-documents">
+        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24"><path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg></span><span>Client Documents</span></span>
+      </button>
+      <button class="mkt-nav-btn <?= $activeTab === 'view-operations-turnover' ? 'active' : '' ?>" data-tab="view-operations-turnover">
+        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg></span><span>Operations Turnover</span></span>
+      </button>
+      <button class="mkt-nav-btn <?= $activeTab === 'view-marketing-reports' ? 'active' : '' ?>" data-tab="view-marketing-reports">
+        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24"><path d="M5 9.2h3V19H5zM10.6 5h2.8v14h-2.8zm5.6 8H19v6h-2.8z"/></svg></span><span>Marketing Reports</span></span>
+      </button>
+      <button class="mkt-nav-btn <?= $activeTab === 'view-master-pf' ? 'active' : '' ?>" data-tab="view-master-pf">
+        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg></span><span>Master PF &amp; Services</span></span>
+      </button>
+      <button class="mkt-nav-btn <?= $activeTab === 'view-user-management' ? 'active' : '' ?>" data-tab="view-user-management">
+        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg></span><span>User Management</span></span>
+      </button>
+
+      <div style="font-size:10.5px;font-weight:800;letter-spacing:0.8px;color:#94a3b8;text-transform:uppercase;padding:16px 14px 6px;">CONNECTED SYSTEMS</div>
+
+      <a class="mkt-nav-btn" href="../Human%20Resources%20Information%20System/portal_select.php" style="text-decoration:none;color:#10b981;font-weight:700;">
+        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24" style="fill:#10b981;"><path d="M6.99 11L3 15l3.99 4v-3H14v-2H6.99v-3zM21 9l-3.99-4v3H10v2h7.01v3L21 9z"/></svg></span><span>Switch Portal</span></span>
+      </a>
+      <a class="mkt-nav-btn" href="../Human%20Resources%20Information%20System/index.php" style="text-decoration:none;color:#38bdf8;font-weight:700;">
+        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24" style="fill:#38bdf8;"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg></span><span>HRIS System</span></span>
+      </a>
+      <?php if ($isAdmin): ?>
+      <a class="mkt-nav-btn" href="../KMC_Payroll/index.php" style="text-decoration:none;color:#38bdf8;font-weight:700;">
+        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24" style="fill:#38bdf8;"><path d="M20 4H4c-1.11 0-1.99.89-1.99 2L2 18c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V6c0-1.11-.89-2-2-2zm0 14H4v-6h16v6zm0-10H4V6h16v2z"/></svg></span><span>Payroll System</span></span>
+      </a>
+      <?php endif; ?>
+      <a class="mkt-nav-btn" href="../Billing_SOA_and_Collection/index.php" style="text-decoration:none;color:#38bdf8;font-weight:700;">
+        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24" style="fill:#38bdf8;" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm1 17H7v-2h8v2zm2-4H7v-2h10v2zm-4-6V3.5L18.5 9H13z"/></svg></span><span>Billing System</span></span>
+      </a>
+    </nav>
+
+    <div class="side-bottom">
+      <div class="user-mini">
+        <div class="avatar">
+          <?php if ($hrisPhotoUrl !== ''): ?>
+            <img src="<?= htmlspecialchars($hrisPhotoUrl) ?>" alt="" style="width:100%;height:100%;border-radius:50%;object-fit:cover;">
+          <?php else: ?>
+            <?= htmlspecialchars(kmc_initials($hrisUserName)) ?>
+          <?php endif; ?>
+        </div>
+        <div style="overflow: hidden; flex: 1;">
+          <b style="display: block; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;"><?= htmlspecialchars($hrisUserName) ?></b>
+          <small><?= htmlspecialchars($hrisDept) ?> &bull; <?= htmlspecialchars($hrisPos) ?></small>
+          <div style="margin-top: 3px;">
+            <span style="font-size: 9px; background: rgba(16, 185, 129, 0.18); color: #10B981; border: 1px solid rgba(16, 185, 129, 0.35); padding: 1px 6px; font-weight: 800; border-radius: 999px;"><?= htmlspecialchars($hrisStatus) ?></span>
+          </div>
+        </div>
+      </div>
+
+      <a href="logout.php" class="logout" title="Sign out">
+        <svg style="width: 16px; height: 16px; fill: currentColor;" viewBox="0 0 24 24"><path d="M10.09 15.59L11.5 17l5-5-5-5-1.41 1.41L12.67 11H3v2h9.67l-2.58 2.59zM19 3H5c-1.11 0-2 .9-2 2v4h2V5h14v14H5v-4H3v4c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg>
+        <span>Sign Out</span>
+      </a>
+    </div>
+  </aside>
+
+  <!-- MAIN AREA -->
+  <main class="mkt-main">
+
+    <!-- TOP BAR -->
+    <header class="mkt-topbar">
+      <div style="display:flex;align-items:center;gap:12px;">
+        <button type="button" class="mkt-mobile-menu-btn" id="mktMobileMenuBtn" onclick="openMktSidebar()" aria-label="Open menu">&#9776;</button>
+        <div class="mkt-title-block">
+          <h1>Marketing Management Dashboard</h1>
+          <p>Proposals &bull; Clients &bull; Follow-ups &bull; Engagements (100% Live Connected Ecosystem)</p>
+        </div>
+      </div>
+
+      <div class="mkt-topbar-controls">
+        <div class="mkt-date-pill" title="Today's Date (Asia/Manila)">
+          <span>📅</span>
+          <span><?= date('D, M j, Y') ?></span>
+        </div>
+
+        <div class="mkt-search">
+          <span>🔍</span>
+          <input type="text" id="mktSearchInput" placeholder="Search client, proposal or reference no.">
+        </div>
+
+        <div class="mkt-notif-wrap" id="mktNotifWrap">
+          <button type="button" class="mkt-bell" id="mktNotifBellBtn" onclick="toggleMktNotifPanel(event)" title="Proposal Notifications">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+            </svg>
+            <span id="mktNotifBadge" class="<?= $mktNotifUnread > 0 ? '' : 'zero' ?>"><?= $mktNotifUnread ?></span>
+          </button>
+          <div class="mkt-notif-panel" id="mktNotifPanel">
+            <div class="mkt-notif-head">
+              <b style="font-size:13px;">Notifications (<span id="mktNotifHeadCount"><?= $mktNotifUnread ?></span> unread)</b>
+              <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;cursor:pointer;font-weight:600;color:#e2e8f0;" onclick="event.stopPropagation();">
+                <input type="checkbox" id="mktNotifCheckAll" onchange="toggleMktNotifCheckAll(this)"> Check All
+              </label>
+            </div>
+            <div class="mkt-notif-actionbar">
+              <button type="button" class="mkt-notif-btn-sec" onclick="markSelectedMktNotifsRead(event)">Mark Selected Read</button>
+              <button type="button" class="mkt-notif-btn-pri" onclick="markAllMktNotifsRead(event)">Mark All Read</button>
+            </div>
+            <div class="mkt-notif-list" id="mktNotifList" style="max-height:340px;overflow-y:auto;">
+              <?php if (empty($mktNotifItems)): ?>
+                <div class="mkt-notif-empty" style="padding:20px;text-align:center;font-size:12.5px;color:#64748b;">No notifications yet.</div>
+              <?php else: ?>
+                <?php foreach ($mktNotifItems as $ni):
+                  $nTab = (string)($ni['tab'] ?? ($isAdmin ? 'view-approval-center' : 'view-proposal-monitoring'));
+                  $isUnread = empty($ni['is_read']);
+                ?>
+                  <div class="mkt-notif-item <?= $isUnread ? 'unread' : '' ?>"
+                       data-nid="<?= htmlspecialchars((string)$ni['id']) ?>"
+                       onclick="openMktNotifItem('<?= htmlspecialchars((string)$ni['id'], ENT_QUOTES) ?>', '<?= htmlspecialchars($nTab, ENT_QUOTES) ?>', '<?= htmlspecialchars((string)($ni['ref_no'] ?? ''), ENT_QUOTES) ?>')">
+                    <input type="checkbox" class="mkt-notif-chk" value="<?= htmlspecialchars((string)$ni['id']) ?>" style="margin-top:3px;cursor:pointer;" onclick="event.stopPropagation();">
+                    <div class="mkt-notif-body" style="flex:1;min-width:0;">
+                      <div class="mkt-notif-title" style="font-size:12px;font-weight:<?= $isUnread ? '800' : '600' ?>;color:#0f172a;"><?= htmlspecialchars((string)($ni['title'] ?? 'Notification')) ?></div>
+                      <div class="mkt-notif-msg" style="font-size:11.5px;color:#475569;margin-top:2px;line-height:1.4;"><?= htmlspecialchars((string)($ni['message'] ?? '')) ?></div>
+                      <div class="mkt-notif-meta" style="font-size:10.5px;color:#94a3b8;margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <?php if (!empty($ni['ref_no'])): ?>
+                          <span class="mkt-notif-ref"><?= htmlspecialchars((string)$ni['ref_no']) ?></span>
+                        <?php endif; ?>
+                        <span><?= htmlspecialchars((string)($ni['created_at'] ?? '')) ?></span>
+                        <?php if ($isUnread): ?><b style="color:#1d4ed8;">· Unread</b><?php endif; ?>
+                      </div>
+                    </div>
+                  </div>
+                <?php endforeach; ?>
+              <?php endif; ?>
+            </div>
+            <div class="mkt-notif-foot">
+              <button type="button" onclick="closeMktNotifPanel();switchMktTab('<?= $isAdmin ? 'view-approval-center' : 'view-proposal-monitoring' ?>')">
+                <?= $isAdmin ? 'Open Approval Center (' . (int)$metrics['for_approval'] . ' Pending) →' : 'View Proposal Monitoring →' ?>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="mkt-user-pill" onclick="switchMktTab('view-user-management')" style="cursor:pointer;" title="Logged in as <?= htmlspecialchars($hrisUserName) ?>">
+          <div class="mkt-avatar" style="overflow:hidden;">
+            <?php if ($hrisPhotoUrl !== ''): ?>
+              <img src="<?= htmlspecialchars($hrisPhotoUrl) ?>" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%;">
+            <?php else: ?>
+              <?= htmlspecialchars(kmc_initials($hrisUserName)) ?>
+            <?php endif; ?>
+          </div>
+          <span><?= htmlspecialchars($hrisUserName) ?></span>
+          <span style="color:#64748b;font-size:10px;">&#9660;</span>
+        </div>
+      </div>
+    </header>
+
+    <?php if ($flash !== ''): ?>
+      <div class="flash-banner <?= $flashType === 'err' ? 'err' : '' ?>">
+        <?= $flashType === 'err' ? '&#9888; ' : '&#10004; ' ?><?= htmlspecialchars($flash) ?>
+      </div>
+    <?php endif; ?>
+
+    <!-- =====================================================================
+         TAB 1: DASHBOARD (LIVE CONNECTED METRICS + PROCESS FLOW BAR)
+         ===================================================================== -->
+    <section class="mkt-view <?= $activeTab === 'view-dashboard' ? 'active' : '' ?>" id="view-dashboard">
+
+      <!-- Dashboard Global Filter & Saved Options Bar -->
+      <div class="m-card" style="margin-bottom:14px;padding:11px 14px;background:#f8fafc;border:1px solid #e2e8f0;display:grid;gap:9px;">
+        <!-- Row 1: Global Data Filters + Saved Presets -->
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:12px;">
+            <b style="color:#0f172a;font-size:12.5px;">Dashboard Filters:</b>
+            <select id="dashGlobalYear" onchange="applyGlobalDashboardFilters()" style="padding:4px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;font-weight:700;background:#fff;">
+              <option value="ALL">All Years</option>
+            </select>
+            <select id="dashGlobalMonth" onchange="applyGlobalDashboardFilters()" style="padding:4px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;background:#fff;">
+              <option value="ALL">All Months</option>
+              <option value="01">January</option><option value="02">February</option><option value="03">March</option>
+              <option value="04">April</option><option value="05">May</option><option value="06">June</option>
+              <option value="07">July</option><option value="08">August</option><option value="09">September</option>
+              <option value="10">October</option><option value="11">November</option><option value="12">December</option>
+            </select>
+            <select id="dashGlobalNature" onchange="applyGlobalDashboardFilters()" style="padding:4px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;background:#fff;max-width:155px;">
+              <option value="ALL">All Natures</option>
+            </select>
+            <select id="dashGlobalSpecialist" onchange="applyGlobalDashboardFilters()" style="padding:4px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;background:#fff;max-width:155px;">
+              <option value="ALL">All Specialists</option>
+            </select>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <select id="dashPresetSelect" onchange="loadNamedDashPreset(this.value)" style="padding:4px 8px;border:1px solid #93c5fd;border-radius:6px;font-size:11.5px;font-weight:700;background:#eff6ff;color:#1e40af;max-width:165px;">
+              <option value="">Saved Filter Views...</option>
+            </select>
+            <button type="button" class="btn btn-outline btn-sm" onclick="saveNamedDashPreset()" style="padding:4px 9px;font-size:11px;">+ Save Preset</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="deleteNamedDashPreset()" title="Delete selected preset" style="padding:4px 7px;font-size:11px;color:#b91c1c;border-color:#fecaca;">🗑</button>
+          </div>
+        </div>
+
+        <!-- Row 2: Section Visibility Toggles + Save Default -->
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-top:7px;border-top:1px dashed #cbd5e1;">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;">
+            <b style="color:#475569;font-size:11.5px;">Show Sections:</b>
+            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-weight:600;color:#334155;">
+              <input type="checkbox" class="dash-sec-toggle" data-sec="kpi" checked onchange="applyDashboardPrefs()"> KPI Cards
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-weight:600;color:#334155;">
+              <input type="checkbox" class="dash-sec-toggle" data-sec="nature" checked onchange="applyDashboardPrefs()"> Nature Breakdown
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-weight:600;color:#334155;">
+              <input type="checkbox" class="dash-sec-toggle" data-sec="pipeline" checked onchange="applyDashboardPrefs()"> Pipeline Stages
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-weight:600;color:#334155;">
+              <input type="checkbox" class="dash-sec-toggle" data-sec="trend" checked onchange="applyDashboardPrefs()"> Trend Analytics
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-weight:600;color:#334155;">
+              <input type="checkbox" class="dash-sec-toggle" data-sec="bottom" checked onchange="applyDashboardPrefs()"> Recent &amp; Follow-ups
+            </label>
+          </div>
+          <div style="display:flex;align-items:center;gap:7px;">
+            <span id="dashPrefsSavedBadge" style="display:none;font-size:11px;font-weight:700;color:#15803d;background:#dcfce7;padding:3px 8px;border-radius:999px;">&#10003; Saved</span>
+            <button type="button" class="btn btn-primary btn-sm" onclick="saveDashboardPrefs()" style="padding:5px 11px;font-size:11.5px;">💾 Save My Default</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="resetDashboardPrefs()" style="padding:5px 10px;font-size:11.5px;">Reset</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 5 Top KPI Cards (100% Live from Database) -->
+      <div class="kpi-row" id="dashSecKpi">
+        <div class="kpi-card kpi-blue" onclick="switchMktTab('view-proposal-monitoring')">
+          <div class="kpi-icon" style="color:#2563eb;">📄</div>
+          <div class="kpi-info">
+            <div class="k-label">Total Proposals</div>
+            <div class="k-val" id="kpiValTotal"><?= number_format($metrics['total_proposals']) ?></div>
+            <div class="k-sub up" id="kpiSubTotal">&#9650; Live Active Registry</div>
+          </div>
+        </div>
+
+        <div class="kpi-card kpi-amber" onclick="switchMktTab('view-approval-center')">
+          <div class="kpi-icon" style="color:#d97706;">🕒</div>
+          <div class="kpi-info">
+            <div class="k-label">For My Approval</div>
+            <div class="k-val" id="kpiValApproval"><?= number_format($metrics['for_approval']) ?></div>
+            <div class="k-sub">Pending Kenneth Review</div>
+          </div>
+        </div>
+
+        <div class="kpi-card kpi-cyan" onclick="switchMktTab('view-proposal-monitoring')">
+          <div class="kpi-icon" style="color:#0284c7;">✈️</div>
+          <div class="kpi-info">
+            <div class="k-label">Proposals Sent</div>
+            <div class="k-val" id="kpiValSent"><?= number_format($metrics['proposals_sent']) ?></div>
+            <div class="k-sub up">Approved &amp; Dispatched</div>
+          </div>
+        </div>
+
+        <div class="kpi-card kpi-green" onclick="switchMktTab('view-operations-turnover')">
+          <div class="kpi-icon" style="color:#16a34a;">🤝</div>
+          <div class="kpi-info">
+            <div class="k-label">Engaged Clients</div>
+            <div class="k-val" id="kpiValEngaged"><?= number_format($metrics['engaged_clients']) ?></div>
+            <div class="k-sub up" id="kpiSubConv"><?= number_format($metrics['conversion_rate'], 1) ?>% conversion rate</div>
+          </div>
+        </div>
+
+        <div class="kpi-card kpi-purple" onclick="switchMktTab('view-marketing-reports')">
+          <div class="kpi-icon" style="color:#7c3aed;">🪙</div>
+          <div class="kpi-info">
+            <div class="k-label">Total Quotation Value</div>
+            <div class="k-val" id="kpiValQuotation">&#8369;<?= number_format($metrics['total_value'], 0) ?></div>
+            <div class="k-sub" id="kpiSubQuotation">Quoted (filtered view)</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Middle Row: 3 Official Proposal Natures + 6-Stage Proposal Pipeline & Monthly Trend -->
+      <div class="mid-grid" id="dashSecMid">
+        <div class="m-card" id="dashSecNature">
+          <div class="m-card-head">
+            <h3>Proposals by Nature of Engagement (Live)</h3>
+            <span style="font-size:11.5px;color:#64748b;">Click slice or row to filter</span>
+          </div>
+          <div class="nature-wrap">
+            <div style="position:relative;width:175px;height:175px;margin:0 auto;">
+              <canvas id="natureDonutChart" width="175" height="175"></canvas>
+              <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;">
+                <b style="font-size:22px;font-weight:900;color:#0f172a;line-height:1;"><?= number_format($metrics['total_proposals']) ?></b>
+                <span style="font-size:11px;font-weight:700;color:#64748b;margin-top:2px;">Proposals</span>
+              </div>
+            </div>
+
+            <table class="nature-table">
+              <thead>
+                <tr>
+                  <th>Nature / Assigned Specialist</th>
+                  <th style="text-align:right;">Count</th>
+                  <th style="text-align:right;">%</th>
+                  <th style="text-align:right;">Avg. PF</th>
+                </tr>
+              </thead>
+              <tbody>
+                <?php foreach ($metrics['nature_breakdown'] as $cat): ?>
+                  <tr onclick="jumpFilterByNature('<?= htmlspecialchars($cat['key'], ENT_QUOTES) ?>')" style="cursor:pointer;" title="Click to filter Proposal Monitoring by <?= htmlspecialchars($cat['name']) ?>">
+                    <td>
+                      <span class="color-sq" style="background:<?= htmlspecialchars($cat['color']) ?>;"></span>
+                      <b><?= htmlspecialchars($cat['name']) ?></b><br>
+                      <small style="color:#64748b;padding-left:18px;">Specialist: <?= htmlspecialchars($cat['specialist']) ?></small>
+                    </td>
+                    <td style="text-align:right;"><?= (int)$cat['count'] ?></td>
+                    <td style="text-align:right;"><?= (int)$cat['pct'] ?>%</td>
+                    <td style="text-align:right;">&#8369;<?= number_format((float)$cat['avg_pf']) ?></td>
+                  </tr>
+                <?php endforeach; ?>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:16px;">
+          <!-- 6-Stage Proposal Pipeline -->
+          <div class="m-card">
+            <div class="m-card-head">
+              <h3>Proposal Pipeline (Click Any Stage to Filter)</h3>
+            </div>
+            <div class="pipe-row">
+              <div class="pipe-box" style="background:#f1f5f9;" onclick="filterProposalsByStatus('Draft / For Revision')">
+                <div class="p-icon">📝</div>
+                <div class="p-lbl">Draft /<br>For Revision</div>
+                <div class="p-num" id="pipeNumDraft"><?= (int)$metrics['pipe_draft'] ?></div>
+              </div>
+              <span class="pipe-arrow">&#10095;</span>
+              <div class="pipe-box" style="background:#fef9c3;" onclick="switchMktTab('view-approval-center')">
+                <div class="p-icon">🕒</div>
+                <div class="p-lbl">For<br>Approval</div>
+                <div class="p-num" id="pipeNumApproval"><?= (int)$metrics['pipe_approval'] ?></div>
+              </div>
+              <span class="pipe-arrow">&#10095;</span>
+              <div class="pipe-box" style="background:#e0f2fe;" onclick="filterProposalsByStatus('Sent')">
+                <div class="p-icon">✈️</div>
+                <div class="p-lbl">Approved /<br>Sent</div>
+                <div class="p-num" id="pipeNumSent"><?= (int)$metrics['pipe_sent'] ?></div>
+              </div>
+              <span class="pipe-arrow">&#10095;</span>
+              <div class="pipe-box" style="background:#f3e8ff;" onclick="switchMktTab('view-followup-tracker')">
+                <div class="p-icon">📞</div>
+                <div class="p-lbl">For<br>Follow-up</div>
+                <div class="p-num" id="pipeNumFollowup"><?= (int)$metrics['pipe_followup'] ?></div>
+              </div>
+              <span class="pipe-arrow">&#10095;</span>
+              <div class="pipe-box" style="background:#dcfce7;" onclick="switchMktTab('view-operations-turnover')">
+                <div class="p-icon">🤝</div>
+                <div class="p-lbl">Engaged</div>
+                <div class="p-num" id="pipeNumEngaged"><?= (int)$metrics['pipe_engaged'] ?></div>
+              </div>
+              <span class="pipe-arrow">&#10095;</span>
+              <div class="pipe-box" style="background:#fee2e2;" onclick="filterProposalsByStatus('Declined')">
+                <div class="p-icon">✖️</div>
+                <div class="p-lbl">Declined /<br>Closed</div>
+                <div class="p-num" id="pipeNumDeclined"><?= (int)$metrics['pipe_declined'] ?></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Monthly Proposal & Pipeline Trend (Engaged / Pending / Closed + Trendline + Custom Filters) -->
+          <div class="m-card" id="dashSecTrend">
+            <div class="m-card-head" style="margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+              <h3>Pipeline &amp; Monthly Trend Analytics</h3>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                <button type="button" class="nature-pill-btn active" id="btnTrendCount" onclick="setTrendMetric('count')" style="padding:3px 9px;font-size:11px;">Deal Count</button>
+                <button type="button" class="nature-pill-btn" id="btnTrendValue" onclick="setTrendMetric('value')" style="padding:3px 9px;font-size:11px;">Revenue (&#8369;)</button>
+              </div>
+            </div>
+
+            <!-- Custom Analytics Filter Bar -->
+            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px;padding:7px 9px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:11px;">
+              <select id="trendFilterYear" onchange="renderMonthlyTrendChart()" style="padding:3px 7px;border:1px solid #cbd5e1;border-radius:6px;font-size:11px;font-weight:700;background:#fff;">
+                <option value="ALL">All Years</option>
+              </select>
+              <select id="trendFilterNature" onchange="renderMonthlyTrendChart()" style="padding:3px 7px;border:1px solid #cbd5e1;border-radius:6px;font-size:11px;background:#fff;max-width:130px;">
+                <option value="ALL">All Natures</option>
+              </select>
+              <select id="trendFilterSpecialist" onchange="renderMonthlyTrendChart()" style="padding:3px 7px;border:1px solid #cbd5e1;border-radius:6px;font-size:11px;background:#fff;max-width:135px;">
+                <option value="ALL">All Specialists</option>
+              </select>
+              <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;font-weight:700;color:#047857;margin-left:auto;">
+                <input type="checkbox" id="chkTrendEngaged" checked onchange="renderMonthlyTrendChart()"> Engaged
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;font-weight:700;color:#1d4ed8;">
+                <input type="checkbox" id="chkTrendPending" checked onchange="renderMonthlyTrendChart()"> Pending
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;font-weight:700;color:#b91c1c;">
+                <input type="checkbox" id="chkTrendClosed" checked onchange="renderMonthlyTrendChart()"> Closed
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;font-weight:700;color:#0f172a;">
+                <input type="checkbox" id="chkTrendLine" checked onchange="renderMonthlyTrendChart()"> Trendline
+              </label>
+            </div>
+
+            <!-- Live Deal Status Summary Pills (Engaged / Pending / Closed + Conversion) -->
+            <div id="trendStatusSummary" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:8px;font-size:11px;">
+              <div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:7px;padding:5px 8px;">
+                <div style="color:#047857;font-weight:700;font-size:10px;text-transform:uppercase;">Engaged</div>
+                <b id="sumEngagedVal" style="color:#065f46;font-size:13px;">0</b>
+              </div>
+              <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:7px;padding:5px 8px;">
+                <div style="color:#1d4ed8;font-weight:700;font-size:10px;text-transform:uppercase;">Pending</div>
+                <b id="sumPendingVal" style="color:#1e3a8a;font-size:13px;">0</b>
+              </div>
+              <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:7px;padding:5px 8px;">
+                <div style="color:#b91c1c;font-weight:700;font-size:10px;text-transform:uppercase;">Closed</div>
+                <b id="sumClosedVal" style="color:#991b1b;font-size:13px;">0</b>
+              </div>
+              <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:7px;padding:5px 8px;">
+                <div style="color:#475569;font-weight:700;font-size:10px;text-transform:uppercase;">Conversion</div>
+                <b id="sumConvRate" style="color:#0f172a;font-size:13px;">0%</b>
+              </div>
+            </div>
+
+            <div style="position:relative;height:185px;width:100%;">
+              <canvas id="monthlyTrendChart"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Row: Recent Proposals + Follow-up & Action Items -->
+      <div class="bot-grid" id="dashSecBottom">
+        <div class="m-card">
+          <div class="m-card-head">
+            <h3>Recent Proposals</h3>
+            <button class="view-all-link" onclick="switchMktTab('view-proposal-monitoring')">View All &#10095;</button>
+          </div>
+          <table class="mkt-table searchable-table">
+            <thead>
+              <tr>
+                <th>Ref. No.</th>
+                <th>Client</th>
+                <th>Nature / Specialist</th>
+                <th style="text-align:right;">PF (Final)</th>
+                <th style="text-align:center;">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <?php foreach (array_slice($store['proposals'], 0, 5) as $p): ?>
+                <tr>
+                  <td><a href="proposal_pdf.php?ref=<?= urlencode($p['ref_no']) ?>" target="_blank" style="color:#0f172a;font-weight:800;text-decoration:none;"><?= htmlspecialchars($p['ref_no']) ?></a></td>
+                  <td><b><?= htmlspecialchars($p['client_name']) ?></b><br><small style="color:#64748b;"><?= htmlspecialchars($p['scope_summary']) ?></small></td>
+                  <td>
+                    <b style="color:#1e3a8a;"><?= htmlspecialchars($p['nature']) ?></b><br>
+                    <small style="color:#475569;"><?= htmlspecialchars($p['prepared_by']) ?> (<?= htmlspecialchars($p['contract_type'] ?? 'Proposal') ?>)</small>
+                  </td>
+                  <td style="text-align:right;font-weight:800;">&#8369;<?= number_format((float)$p['final_pf']) ?></td>
+                  <td style="text-align:center;"><?= kmc_mkt_status_badge($p['status']) ?></td>
+                </tr>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="m-card">
+          <div class="m-card-head">
+            <h3>Follow-up &amp; Action Items</h3>
+            <button class="view-all-link" onclick="switchMktTab('view-followup-tracker')">View All &#10095;</button>
+          </div>
+          <table class="mkt-table searchable-table">
+            <tbody>
+              <?php foreach (array_slice($store['followups'], 0, 5) as $f): ?>
+                <tr>
+                  <td style="white-space:nowrap;width:1%;"><span class="date-chip" style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;"><span>📅</span><span><?= htmlspecialchars($f['date_badge']) ?></span></span></td>
+                  <td><b><?= htmlspecialchars($f['client_name']) ?></b><br><small style="color:#64748b;">Assigned: <?= htmlspecialchars($f['assigned_to']) ?></small></td>
+                  <td style="color:#334155;"><?= htmlspecialchars($f['remarks']) ?></td>
+                  <td style="text-align:right;"><?= kmc_mkt_status_badge($f['status']) ?></td>
+                </tr>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         TAB 2: CLIENT INQUIRIES (4 SOURCES -> DIRECT MARKETING SPECIALIST ROUTING)
+         ===================================================================== -->
+    <section class="mkt-view <?= $activeTab === 'view-inquiries' ? 'active' : '' ?>" id="view-inquiries">
+      <div class="m-card" style="margin-bottom:18px;">
+        <div class="m-card-head">
+          <h3>Record Client Inquiry &amp; Auto-Route to Marketing Specialist</h3>
+          <span style="font-size:12px;color:#1e3a8a;font-weight:700;">Angel (Audit) &bull; Sheila (Monthly Retainers) &bull; Beyonce (SEC) &bull; Kayla (Tax Dept / LOA)</span>
+        </div>
+        <form method="post" enctype="multipart/form-data">
+          <input type="hidden" name="mkt_action" value="add_client_inquiry">
+          <input type="hidden" name="return_tab" value="view-inquiries">
+
+          <div class="inq-compact-grid">
+            <div class="f-group">
+              <label>Inquiry Source *</label>
+              <select name="source" required>
+                <option value="Walk-in (Office Visit)">Walk-in (Office Visit)</option>
+                <option value="Existing Client (Additional Service)">Existing Client (Additional Service)</option>
+                <option value="Client Referral">Client Referral</option>
+                <option value="Facebook Page / Social Media">Facebook Page / Social Media</option>
+              </select>
+            </div>
+            <div class="f-group">
+              <label>Contract / Proposal Routing *</label>
+              <select name="contract_type" required>
+                <option value="Audit Contract">Audit Contract &rarr; ANGEL</option>
+                <option value="Monthly Retainers Contract">Monthly Retainers &rarr; SHEILA</option>
+                <option value="SEC Proposal">SEC Proposal &rarr; BEYONCE</option>
+                <option value="Tax Department Proposal">Tax Dept / LOA &rarr; KAYLA</option>
+              </select>
+            </div>
+            <div class="f-group">
+              <label>Client / Company Name *</label>
+              <input type="text" name="company_name" required placeholder="e.g. SNS Construction & Supply OPC">
+            </div>
+            <div class="f-group">
+              <label>Business / Tax Classification</label>
+              <select name="business_type">
+                <option>Domestic Corporation (VAT)</option>
+                <option>One Person Corporation (VAT)</option>
+                <option>Sole Proprietorship (Non-VAT)</option>
+                <option>Sole Proprietorship (VAT)</option>
+                <option>Partnership / Professional</option>
+              </select>
+            </div>
+
+            <div class="f-group">
+              <label>BIR TIN</label>
+              <input type="text" name="tin" placeholder="000-000-000-000">
+            </div>
+            <div class="f-group">
+              <label>BIR RDO Code / Jurisdiction</label>
+              <input type="text" name="rdo" value="RDO 026 - Malabon/Navotas">
+            </div>
+            <div class="f-group">
+              <label>Contact Person</label>
+              <input type="text" name="contact_person" placeholder="Authorized Representative">
+            </div>
+            <div class="f-group">
+              <label>Client Email *</label>
+              <input type="email" name="email" required placeholder="client@company.com">
+            </div>
+
+            <div class="f-group">
+              <label>Phone / Viber Number</label>
+              <input type="text" name="phone" placeholder="+63 917 000 0000">
+            </div>
+            <div class="f-group">
+              <label>Registered Business Address</label>
+              <input type="text" name="address" placeholder="Street, Barangay, City">
+            </div>
+            <div class="f-group">
+              <label>Upload BIR COR (Form 2303)</label>
+              <input type="file" name="cor_file" accept=".pdf,.jpg,.jpeg,.png">
+            </div>
+            <div class="f-group">
+              <label>Upload SEC / Supporting Docs</label>
+              <input type="file" name="other_docs" accept=".pdf,.jpg,.jpeg,.png">
+            </div>
+          </div>
+
+          <div class="inq-actions">
+            <span style="font-size:11.5px;color:#64748b;">Fields marked <b>*</b> are required.</span>
+            <button type="submit" class="btn" style="padding:8px 16px;font-size:12.5px;">&#10010; Save Inquiry &amp; Route to Specialist</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="m-card">
+        <div class="m-card-head">
+          <h3>Active Client Inquiries &amp; Direct Specialist Routing (<?= count($store['clients']) ?> Clients)</h3>
+        </div>
+        <table class="mkt-table searchable-table">
+          <thead>
+            <tr>
+              <th>Client ID</th>
+              <th>Company / Client Name</th>
+              <th>Inquiry Source</th>
+              <th>Assigned Contract &amp; Specialist</th>
+              <th>Contact &amp; Email</th>
+              <th>COR &amp; Docs</th>
+              <th>Next Step</th>
+            </tr>
+          </thead>
+          <tbody>
+            <?php foreach ($store['clients'] as $c):
+              $cType = $c['contract_type'] ?? 'Monthly Retainers Contract';
+              $rInfo = $routingMap[$cType] ?? $routingMap['Monthly Retainers Contract'];
+              $bType = $c['business_type'] ?? 'Corporate Client';
+              $cTin = $c['tin'] ?? 'N/A';
+              $cSrc = $c['source'] ?? $c['inquiry_source'] ?? 'Direct Referral';
+              $cSpec = $c['assigned_specialist'] ?? $c['specialist_assigned'] ?? $rInfo['specialist'];
+              $cPerson = $c['contact_person'] ?? $c['company_name'];
+              $cMail = $c['email'] ?? 'client@kmc.com';
+              $cCor = $c['cor_file'] ?? 'COR.pdf';
+              $cDocs = $c['other_docs'] ?? 'N/A';
+            ?>
+              <tr>
+                <td><b><?= htmlspecialchars($c['id'] ?? '') ?></b></td>
+                <td>
+                  <b><?= htmlspecialchars($c['company_name'] ?? '') ?></b><br>
+                  <small style="color:#64748b;"><?= htmlspecialchars($bType) ?> &bull; <?= htmlspecialchars($cTin) ?></small>
+                </td>
+                <td><span class="st-pill st-sent"><?= htmlspecialchars($cSrc) ?></span></td>
+                <td>
+                  <b style="color:#1e3a8a;"><?= htmlspecialchars($cType) ?></b><br>
+                  <span style="font-size:11.5px;color:#15803d;font-weight:700;">👤 Assigned: <?= htmlspecialchars($cSpec) ?></span>
+                </td>
+                <td><?= htmlspecialchars($cPerson) ?><br><small style="color:#2563eb;"><?= htmlspecialchars($cMail) ?></small></td>
+                <td>
+                  <?php
+                    $cCorExists = ($cCor !== '' && $cCor !== 'COR.pdf' && is_file(KMC_MKT_UPLOAD_DIR . '/' . basename($cCor)));
+                    $cDocExists = ($cDocs !== '' && $cDocs !== 'N/A' && is_file(KMC_MKT_UPLOAD_DIR . '/' . basename($cDocs)));
+                  ?>
+                  <?php if ($cCorExists): ?>
+                    <a href="download_doc.php?file=<?= urlencode(basename($cCor)) ?>" target="_blank" style="font-size:11.5px;color:#15803d;font-weight:700;text-decoration:underline;">📄 <?= htmlspecialchars($cCor) ?></a>
+                  <?php else: ?>
+                    <span style="font-size:11px;color:#b45309;font-weight:700;">⏳ COR Pending Upload</span>
+                  <?php endif; ?>
+                  <br>
+                  <?php if ($cDocExists): ?>
+                    <a href="download_doc.php?file=<?= urlencode(basename($cDocs)) ?>" target="_blank" style="font-size:11px;color:#1d4ed8;text-decoration:underline;">📎 <?= htmlspecialchars($cDocs) ?></a>
+                  <?php else: ?>
+                    <small style="color:#64748b;">📎 No extra docs</small>
+                  <?php endif; ?>
+                </td>
+                <td>
+                  <div style="display:flex;flex-direction:column;gap:5px;">
+                    <button type="button" class="btn btn-sm" onclick="launchProposalForClient('<?= htmlspecialchars($c['id'] ?? '') ?>', '<?= htmlspecialchars($rInfo['nature']) ?>', '<?= htmlspecialchars($cType) ?>', '<?= htmlspecialchars($cSpec) ?>')">
+                      &#9889; Auto-Generate Proposal
+                    </button>
+                    <form method="post" style="display:flex;gap:4px;align-items:center;margin:0;">
+                      <input type="hidden" name="mkt_action" value="update_inquiry_status">
+                      <input type="hidden" name="return_tab" value="view-inquiries">
+                      <input type="hidden" name="client_id" value="<?= htmlspecialchars($c['id'] ?? '') ?>">
+                      <?php $qSt = $c['inquiry_status'] ?? 'New'; ?>
+                      <select name="inquiry_status" onchange="this.form.submit()" style="font-size:11px;padding:3px 6px;border-radius:5px;border:1px solid #cbd5e1;font-weight:700;background:<?= $qSt === 'Qualified' ? '#dcfce7' : ($qSt === 'Disqualified' ? '#fee2e2' : '#f8fafc') ?>;">
+                        <option value="New" <?= $qSt === 'New' ? 'selected' : '' ?>>Status: New</option>
+                        <option value="Qualified" <?= $qSt === 'Qualified' ? 'selected' : '' ?>>✓ Qualified</option>
+                        <option value="Disqualified" <?= $qSt === 'Disqualified' ? 'selected' : '' ?>>✕ Disqualified</option>
+                      </select>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+            <?php endforeach; ?>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         TAB 3: AUTOMATED PROPOSAL GENERATOR (3 NATURES + AUTO PF + CONTRACT PDF)
+         ===================================================================== -->
+    <section class="mkt-view <?= $activeTab === 'view-create-proposal' ? 'active' : '' ?>" id="view-create-proposal">
+      <div class="m-card">
+        <div class="m-card-head">
+          <h3>Automated Proposal Generator (Select Nature &amp; Scope &rarr; Auto PF &rarr; Official Proposal)</h3>
+          <span style="font-size:12px;color:#1e3a8a;font-weight:700;">Angel (Audit) &bull; Sheila (Monthly) &bull; Beyonce (SEC) &bull; Kayla (Tax/LOA)</span>
+        </div>
+
+        <form method="post" id="proposalGenForm">
+          <input type="hidden" name="mkt_action" value="create_proposal">
+          <input type="hidden" name="return_tab" value="view-approval-center">
+
+          <div class="form-grid">
+            <div class="f-group">
+              <label>1. Select Client from Inquiry Database *</label>
+              <select name="client_id" id="genClientId" required>
+                <?php foreach ($store['clients'] as $c): ?>
+                  <option value="<?= htmlspecialchars($c['id'] ?? '') ?>">
+                    <?= htmlspecialchars($c['company_name'] ?? '') ?> — [<?= htmlspecialchars($c['source'] ?? $c['inquiry_source'] ?? 'Direct Referral') ?> &rarr; <?= htmlspecialchars($c['assigned_specialist'] ?? $c['specialist_assigned'] ?? 'Sheila') ?>]
+                  </option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+
+            <div class="f-group">
+              <label>2. Nature of Proposal (3 Official Sources) *</label>
+              <select name="nature" id="genNature" required onchange="onNatureChange(this.value)">
+                <option value="Audit">1. Audit (Angel — Audit Contract)</option>
+                <option value="Tax Department (includes LOA and SEC)" selected>2. Tax Department (includes LOA and SEC) (Kayla &amp; Beyonce)</option>
+                <option value="Monthly">3. Monthly (Sheila — Monthly Retainers Contract)</option>
+              </select>
+            </div>
+
+            <div class="f-group">
+              <label>3. Specific Contract / Proposal Type *</label>
+              <select name="contract_type" id="genContractType" onchange="onContractTypeChange(this.value)">
+                <option value="Audit Contract">Audit Contract (Angel)</option>
+                <option value="Tax Department Proposal" selected>Tax Department Proposal / LOA (Kayla)</option>
+                <option value="SEC Proposal">SEC Proposal (Beyonce)</option>
+                <option value="Monthly Retainers Contract">Monthly Retainers Contract (Sheila)</option>
+              </select>
+            </div>
+
+            <div class="f-group">
+              <label>4. Assigned Marketing Specialist (HRIS-Linked)</label>
+              <select name="prepared_by" id="genPreparedBy">
+                <?php
+                  $defaultSpecs = [
+                    'Angel'   => 'Angel — Audit Contract Specialist',
+                    'Sheila'  => 'Sheila — Monthly Retainers Specialist',
+                    'Beyonce' => 'Beyonce — SEC Proposal Specialist',
+                    'Kayla'   => 'Kayla — Tax Department Proposal Specialist',
+                  ];
+                  $listedNames = [];
+                  foreach ($hrisStaffList as $hs) {
+                    if ($hs['is_marketing'] || $hs['is_admin']) {
+                      $listedNames[strtolower($hs['full_name'])] = true;
+                      $sel = (strtolower($hs['full_name']) === strtolower($hrisUserName)) ? 'selected' : '';
+                      echo '<option value="' . htmlspecialchars($hs['full_name']) . '" ' . $sel . '>'
+                         . htmlspecialchars($hs['full_name']) . ' (' . htmlspecialchars($hs['code']) . ' — ' . htmlspecialchars($hs['position']) . ')'
+                         . '</option>';
+                    }
+                  }
+                  foreach ($defaultSpecs as $spKey => $spLbl) {
+                    if (!isset($listedNames[strtolower($spKey)])) {
+                      echo '<option value="' . htmlspecialchars($spKey) . '">' . htmlspecialchars($spLbl) . '</option>';
+                    }
+                  }
+                ?>
+              </select>
+            </div>
+          </div>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+            <?php
+              $activePfList   = array_filter($store['master_pf'], fn($m) => empty($m['is_disabled']));
+              $disabledPfList = array_filter($store['master_pf'], fn($m) => !empty($m['is_disabled']));
+              $cntActiveAll   = count($activePfList);
+              $cntDisabled    = count($disabledPfList);
+              $cntAudit       = count(array_filter($activePfList, fn($m) => $m['category'] === 'Audit'));
+              $cntTax         = count(array_filter($activePfList, fn($m) => $m['category'] === 'Tax Department (includes LOA and SEC)'));
+              $cntMon         = count(array_filter($activePfList, fn($m) => $m['category'] === 'Monthly'));
+            ?>
+            <div>
+              <label style="font-size:12px;font-weight:800;color:#0f172a;text-transform:uppercase;">
+                5. Choose Scope of Work (Automatic Professional Fee Computation from Master Price List):
+              </label>
+              <div style="font-size:11.5px;color:#64748b;margin-top:2px;">
+                Showing <b id="scopeVisibleCount"><?= $cntActiveAll ?></b> of <?= $cntActiveAll ?> active services &bull; Selected: <b id="scopeSelectedCount" style="color:#1e3a8a;">0</b> service(s)<?php if ($cntDisabled > 0): ?> &bull; <span style="color:#b45309;font-weight:700;"><?= $cntDisabled ?> disabled</span><?php endif; ?>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <button type="button" class="btn" onclick="openAddScopeModal()" style="padding:6px 13px;font-size:12px;background:#16a34a;">+ Add</button>
+              <button type="button" class="nature-pill-btn" id="btnFilterDisabled" onclick="filterScopeCards('DISABLED')" style="border-color:#f59e0b;color:#b45309;">Show All Disabled (<?= $cntDisabled ?>)</button>
+              <input type="text" id="scopeCardSearch" placeholder="🔍 Search Service Code, Description or Price..." oninput="filterScopeCardsSearch(this.value)" style="padding:6px 12px;font-size:12px;border:1.5px solid #cbd5e1;border-radius:6px;width:265px;">
+              <button type="button" class="nature-pill-btn active" id="btnFilterAll" onclick="filterScopeCards('ALL')">Show All Services (<?= $cntActiveAll ?>)</button>
+              <button type="button" class="nature-pill-btn" id="btnFilterAudit" onclick="filterScopeCards('Audit')">1. Audit (Angel) (<?= $cntAudit ?>)</button>
+              <button type="button" class="nature-pill-btn" id="btnFilterTax" onclick="filterScopeCards('Tax Department (includes LOA and SEC)')">2. Tax Dept / LOA / SEC (Kayla &amp; Beyonce) (<?= $cntTax ?>)</button>
+              <button type="button" class="nature-pill-btn" id="btnFilterMonthly" onclick="filterScopeCards('Monthly')">3. Monthly (Sheila) (<?= $cntMon ?>)</button>
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px;max-height:540px;overflow-y:auto;padding:8px;background:#f8fafc;border:1.5px solid #e2e8f0;border-radius:10px;" id="scopeCardsContainer">
+            <?php foreach ($store['master_pf'] as $idx => $pf):
+              $isDis = !empty($pf['is_disabled']);
+            ?>
+              <label class="service-chk-card"
+                data-code="<?= htmlspecialchars($pf['code'] ?? '') ?>"
+                data-category="<?= htmlspecialchars($pf['category']) ?>"
+                data-subtype="<?= htmlspecialchars($pf['sub_type'] ?? '') ?>"
+                data-disabled="<?= $isDis ? '1' : '0' ?>"
+                style="<?= $isDis ? 'display:none;opacity:0.75;background:#f1f5f9;border-style:dashed;border-color:#94a3b8;' : '' ?>">
+                <input type="checkbox" name="service_codes[]" value="<?= htmlspecialchars($pf['code']) ?>" data-rate="<?= (float)$pf['standard_pf'] ?>" class="pf-service-chk" onchange="recalcProposalPF()" <?= $isDis ? 'disabled' : '' ?> style="width:18px;height:18px;margin-top:2px;">
+                <div style="flex:1;min-width:0;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                    <b style="font-size:13px;color:#0f172a;">
+                      <code style="background:#e2e8f0;color:#1e293b;font-size:10.5px;font-weight:800;padding:1px 6px;border-radius:4px;margin-right:5px;"><?= htmlspecialchars($pf['code'] ?? '') ?></code>
+                      <?= htmlspecialchars($pf['service_name']) ?>
+                      <?php if ($isDis): ?>
+                        <span style="background:#fee2e2;color:#b91c1c;font-size:10px;font-weight:800;padding:2px 6px;border-radius:999px;margin-left:4px;">DISABLED</span>
+                      <?php endif; ?>
+                    </b>
+                    <span style="font-weight:900;color:#1e3a8a;font-size:13.5px;white-space:nowrap;">&#8369;<?= number_format((float)$pf['standard_pf'], 2) ?></span>
+                  </div>
+                  <div style="font-size:11.5px;color:#475569;margin-top:3px;"><?= htmlspecialchars($pf['scope_of_work']) ?></div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;">
+                    <div style="font-size:10.5px;color:#2563eb;font-weight:700;">
+                      Nature: <?= htmlspecialchars($pf['category']) ?> &bull; Specialist: <?= htmlspecialchars($pf['default_specialist'] ?? 'Marketing') ?> &bull; <?= htmlspecialchars($pf['billing_frequency']) ?>
+                    </div>
+                    <div style="display:flex;gap:5px;flex-shrink:0;">
+                      <button type="button"
+                        onclick="event.preventDefault();event.stopPropagation();openEditScopeModal(this);"
+                        data-code="<?= htmlspecialchars($pf['code'] ?? '') ?>"
+                        data-category="<?= htmlspecialchars($pf['category'] ?? '') ?>"
+                        data-subtype="<?= htmlspecialchars($pf['sub_type'] ?? '') ?>"
+                        data-specialist="<?= htmlspecialchars($pf['default_specialist'] ?? 'Kayla') ?>"
+                        data-name="<?= htmlspecialchars($pf['service_name'] ?? '') ?>"
+                        data-scope="<?= htmlspecialchars($pf['scope_of_work'] ?? '') ?>"
+                        data-rate="<?= (float)($pf['standard_pf'] ?? 0) ?>"
+                        data-freq="<?= htmlspecialchars($pf['billing_frequency'] ?? '') ?>"
+                        style="padding:3px 9px;font-size:11px;font-weight:700;border-radius:5px;border:1px solid #93c5fd;background:#eff6ff;color:#1d4ed8;cursor:pointer;">
+                        Edit
+                      </button>
+                      <?php if (!$isDis): ?>
+                        <button type="button"
+                          onclick="event.preventDefault();event.stopPropagation();openDisableScopeModal(this);"
+                          data-code="<?= htmlspecialchars($pf['code'] ?? '') ?>"
+                          data-name="<?= htmlspecialchars($pf['service_name'] ?? '') ?>"
+                          data-mode="disable"
+                          style="padding:3px 9px;font-size:11px;font-weight:700;border-radius:5px;border:1px solid #fca5a5;background:#fef2f2;color:#b91c1c;cursor:pointer;">
+                          Disable
+                        </button>
+                      <?php else: ?>
+                        <button type="button"
+                          onclick="event.preventDefault();event.stopPropagation();openDisableScopeModal(this);"
+                          data-code="<?= htmlspecialchars($pf['code'] ?? '') ?>"
+                          data-name="<?= htmlspecialchars($pf['service_name'] ?? '') ?>"
+                          data-mode="enable"
+                          style="padding:3px 9px;font-size:11px;font-weight:700;border-radius:5px;border:1px solid #86efac;background:#f0fdf4;color:#15803d;cursor:pointer;">
+                          Enable
+                        </button>
+                      <?php endif; ?>
+                    </div>
+                  </div>
+                </div>
+              </label>
+            <?php endforeach; ?>
+          </div>
+
+          <div class="form-grid" style="background:#eff6ff;border:1.5px solid #93c5fd;border-radius:10px;padding:14px 16px;">
+            <div class="f-group">
+              <label>Automatic Standard PF (From Master Price List)</label>
+              <input type="text" id="stdPfDisplay" value="₱0.00" readonly style="background:#fff;font-weight:900;font-size:16px;color:#1e3a8a;border-color:#2563eb;">
+            </div>
+            <div class="f-group">
+              <label>Special / Negotiated PF Override (Optional — Requires <?= htmlspecialchars($branding['approver_name']) ?> Approval)</label>
+              <input type="number" step="0.01" name="negotiated_pf" id="genNegotiatedPf" placeholder="Leave blank to use Automatic Master PF">
+            </div>
+            <div class="f-group">
+              <label>Optional: Edit Existing Proposal (Auto-Pre-fills &amp; Triggers Reapproval)</label>
+              <select name="edit_ref_no" id="genEditRefNo" onchange="prefillProposalForEdit(this.value)">
+                <option value="">— Create New Proposal —</option>
+                <?php foreach ($store['proposals'] as $p): ?>
+                  <option value="<?= htmlspecialchars($p['ref_no']) ?>"><?= htmlspecialchars($p['ref_no']) ?> — <?= htmlspecialchars($p['client_name']) ?> (<?= htmlspecialchars($p['status']) ?>)</option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+          </div>
+
+          <div style="margin-top:16px;display:flex;gap:12px;align-items:center;">
+            <button type="submit" class="btn">&#9889; Generate Official Automated Proposal &amp; Submit to <?= htmlspecialchars($branding['approver_name']) ?> for Approval</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         TAB 4: APPROVAL CENTER & SMTP DISPATCH GATE (STEP 2)
+         ===================================================================== -->
+    <section class="mkt-view <?= $activeTab === 'view-approval-center' ? 'active' : '' ?>" id="view-approval-center">
+      <div class="m-card">
+        <div class="m-card-head">
+          <h3>Owner Approval Center (Kenneth Castillo) &amp; Client Email Dispatch</h3>
+          <span class="st-pill <?= $isAdmin ? 'st-engaged' : 'st-approval' ?>">
+            <?= $isAdmin ? 'Logged in as Admin (' . htmlspecialchars($me['name']) . ') — Final Approval Unlocked' : 'Logged in as Marketing (' . htmlspecialchars($me['name']) . ') — Awaiting Kenneth Approval' ?>
+          </span>
+        </div>
+        <p style="font-size:13px;color:#475569;margin-top:0;">
+          <b>Owner Policy:</b> Proposals prepared by <b>Angel, Sheila, Beyonce, and Kayla</b> are routed here for <b>Kenneth Castillo's</b> approval. Once approved, the <b>✉️ Email Client</b> button unlocks and the official KMC Proposal serves as the final engagement contract.
+        </p>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button type="button" class="nature-pill-btn active" id="btnApprPending" onclick="filterApprovalTable('For Approval', this)">⏳ Pending Approval (<?= count(array_filter($store['proposals'], fn($p) => $p['status'] === 'For Approval')) ?>)</button>
+            <button type="button" class="nature-pill-btn" id="btnApprAll" onclick="filterApprovalTable('ALL', this)">All Proposals (<?= count($store['proposals']) ?>)</button>
+            <button type="button" class="nature-pill-btn" id="btnApprApproved" onclick="filterApprovalTable('Approved', this)">✔ Approved / Unlocked (<?= count(array_filter($store['proposals'], fn($p) => in_array($p['status'], ['Approved', 'Sent', 'For Follow-up']))) ?>)</button>
+          </div>
+        </div>
+
+        <table class="mkt-table searchable-table" id="approvalTable">
+          <thead>
+            <tr>
+              <th>Ref. No.</th>
+              <th>Client &amp; Email</th>
+              <th>Nature &amp; Specialist</th>
+              <th>Scope of Work</th>
+              <th style="text-align:right;">Auto PF</th>
+              <th style="text-align:right;">Final PF</th>
+              <th style="text-align:center;">Status</th>
+              <th>Kenneth (Owner) Approval</th>
+              <th>Automated Proposal &amp; Email</th>
+            </tr>
+          </thead>
+          <tbody>
+            <?php foreach ($store['proposals'] as $p):
+              $canEmail = in_array($p['status'], ['Approved', 'Sent', 'For Follow-up'], true);
+            ?>
+              <tr data-status="<?= htmlspecialchars($p['status']) ?>">
+                <td><b><?= htmlspecialchars($p['ref_no']) ?></b><br><small style="color:#64748b;"><?= htmlspecialchars($p['created_at']) ?></small></td>
+                <td><b><?= htmlspecialchars($p['client_name']) ?></b><br><small style="color:#2563eb;"><?= htmlspecialchars($p['client_email']) ?></small></td>
+                <td>
+                  <b style="color:#1e3a8a;"><?= htmlspecialchars($p['nature']) ?></b><br>
+                  <small style="color:#475569;">👤 <?= htmlspecialchars($p['prepared_by']) ?> (<?= htmlspecialchars($p['contract_type'] ?? 'Proposal') ?>)</small>
+                </td>
+                <td>
+                  <b><?= htmlspecialchars($p['scope_summary']) ?></b>
+                  <?php if (!empty($p['is_negotiated'])): ?>
+                    <br><span style="color:#b45309;font-size:11px;font-weight:700;">&#9888; Negotiated Rate</span>
+                  <?php endif; ?>
+                  <br><small style="color:#64748b;"><?= htmlspecialchars($p['admin_remarks']) ?></small>
+                </td>
+                <td style="text-align:right;color:#64748b;">&#8369;<?= number_format((float)$p['standard_pf']) ?></td>
+                <td style="text-align:right;font-weight:800;color:#0f172a;">&#8369;<?= number_format((float)$p['final_pf']) ?></td>
+                <td style="text-align:center;"><?= kmc_mkt_status_badge($p['status']) ?></td>
+                <td>
+                  <?php if ($isAdmin): ?>
+                    <form method="post" style="display:flex;flex-direction:column;gap:5px;">
+                      <input type="hidden" name="mkt_action" value="admin_decision">
+                      <input type="hidden" name="return_tab" value="view-approval-center">
+                      <input type="hidden" name="ref_no" value="<?= htmlspecialchars($p['ref_no']) ?>">
+                      <input type="text" name="admin_remarks" value="<?= htmlspecialchars($p['admin_remarks'] ?? '') ?>" placeholder="Approval / revision remarks..." style="font-size:11.5px;padding:4px 7px;border:1px solid #cbd5e1;border-radius:5px;width:100%;">
+                      <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                        <button type="submit" name="decision" value="Approved" class="btn btn-green btn-sm">&#10004; Approve</button>
+                        <button type="submit" name="decision" value="Draft / For Revision" class="btn btn-amber btn-sm">&#8634; Revise</button>
+                        <button type="submit" name="decision" value="Declined" class="btn btn-red btn-sm">&#10006; Reject</button>
+                      </div>
+                    </form>
+                  <?php else: ?>
+                    <span style="font-size:11.5px;color:#64748b;font-weight:600;">🔒 <?= htmlspecialchars($branding['approver_name']) ?> Only</span>
+                  <?php endif; ?>
+                </td>
+                <td>
+                  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                    <a href="proposal_pdf.php?ref=<?= urlencode($p['ref_no']) ?>" target="_blank" class="btn btn-outline btn-sm">📄 View Automated Proposal</a>
+                    <?php if ($canEmail): ?>
+                      <form method="post" style="margin:0;">
+                        <input type="hidden" name="mkt_action" value="send_proposal_email">
+                        <input type="hidden" name="return_tab" value="view-approval-center">
+                        <input type="hidden" name="ref_no" value="<?= htmlspecialchars($p['ref_no']) ?>">
+                        <button type="submit" class="btn btn-sm">✉️ Email Client</button>
+                      </form>
+                    <?php else: ?>
+                      <button type="button" class="btn btn-outline btn-sm" disabled style="opacity:0.5;cursor:not-allowed;">🔒 Email Locked</button>
+                    <?php endif; ?>
+                  </div>
+                </td>
+              </tr>
+            <?php endforeach; ?>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         TAB 5: PROPOSAL MONITORING (FILTER BY 3 NATURES: AUDIT, TAX DEPT, MONTHLY)
+         ===================================================================== -->
+    <section class="mkt-view <?= $activeTab === 'view-proposal-monitoring' ? 'active' : '' ?>" id="view-proposal-monitoring">
+      <div class="m-card">
+        <div class="m-card-head">
+          <h3>Proposal Monitoring Registry (3 Official Natures: Audit, Tax Department [LOA &amp; SEC], Monthly)</h3>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="nature-pill-btn active" onclick="filterMonitoringTable('ALL', this)">All Proposals (<?= count($store['proposals']) ?>)</button>
+            <button type="button" class="nature-pill-btn" onclick="filterMonitoringTable('Audit', this)">1. Audit (Angel)</button>
+            <button type="button" class="nature-pill-btn" onclick="filterMonitoringTable('Tax Department', this)">2. Tax Dept / LOA &amp; SEC (Kayla &amp; Beyonce)</button>
+            <button type="button" class="nature-pill-btn" onclick="filterMonitoringTable('Monthly', this)">3. Monthly (Sheila)</button>
+            <?php
+              // MKT-G8: Dynamically extract available proposal years
+              $availYears = [];
+              foreach ($store['proposals'] as $pyRow) {
+                  $yr = strlen((string)($pyRow['created_at'] ?? '')) >= 4 ? substr((string)$pyRow['created_at'], 0, 4) : '';
+                  if ($yr !== '' && ctype_digit($yr)) {
+                      $availYears[$yr] = ($availYears[$yr] ?? 0) + 1;
+                  }
+              }
+              $currYr = date('Y');
+              if (!isset($availYears[$currYr])) {
+                  $availYears[$currYr] = 0;
+              }
+              krsort($availYears);
+            ?>
+            <select id="monitoringYearFilter" onchange="filterMonitoringYear(this.value)" style="padding:5px 10px;border:1.5px solid #cbd5e1;border-radius:999px;font-size:11.5px;font-weight:700;color:#1e293b;background:#fff;">
+              <option value="ALL">All Years (<?= count($store['proposals']) ?>)</option>
+              <?php foreach ($availYears as $yrKey => $yrCnt): $yrStr = (string)$yrKey; ?>
+                <option value="<?= htmlspecialchars($yrStr) ?>"><?= htmlspecialchars($yrStr) ?> Only (<?= (int)$yrCnt ?>)</option>
+              <?php endforeach; ?>
+            </select>
+          </div>
+        </div>
+        <table class="mkt-table searchable-table" id="monitoringTable">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Ref. No.</th>
+              <th>Client Name</th>
+              <th>Nature (1/2/3)</th>
+              <th>Contract Type &amp; Specialist</th>
+              <th>Scope of Work</th>
+              <th style="text-align:right;">Final PF</th>
+              <th style="text-align:center;">Status</th>
+              <th>Contract PDF</th>
+            </tr>
+          </thead>
+          <tbody>
+            <?php foreach ($store['proposals'] as $pIdx => $p):
+              $pDate = trim((string)($p['created_at'] ?? ''));
+              $pYm   = strlen($pDate) >= 7 ? substr($pDate, 0, 7) : '';
+              $pYr   = strlen($pDate) >= 4 ? substr($pDate, 0, 4) : '';
+            ?>
+              <tr data-nature="<?= htmlspecialchars($p['nature']) ?>" data-status="<?= htmlspecialchars($p['status']) ?>" data-ym="<?= htmlspecialchars($pYm) ?>" data-year="<?= htmlspecialchars($pYr) ?>">
+                <td style="white-space:nowrap;color:#475569;font-weight:600;"><?= $pDate ? htmlspecialchars(date('M d, Y', strtotime($pDate))) : '&mdash;' ?></td>
+                <td><b><?= htmlspecialchars($p['ref_no']) ?></b></td>
+                <td><b><?= htmlspecialchars($p['client_name']) ?></b></td>
+                <td><b style="color:#1e3a8a;"><?= htmlspecialchars($p['nature']) ?></b></td>
+                <td><?= htmlspecialchars($p['contract_type'] ?? 'Proposal') ?><br><small style="color:#15803d;font-weight:700;">👤 <?= htmlspecialchars($p['prepared_by']) ?></small></td>
+                <td><?= htmlspecialchars($p['scope_summary']) ?></td>
+                <td style="text-align:right;font-weight:800;">&#8369;<?= number_format((float)$p['final_pf'], 2) ?></td>
+                <td style="text-align:center;"><?= kmc_mkt_status_badge($p['status']) ?></td>
+                <td style="white-space:nowrap;">
+                  <div style="display:inline-flex;gap:5px;align-items:center;">
+                    <a href="proposal_pdf.php?ref=<?= urlencode($p['ref_no']) ?>" target="_blank" class="btn btn-outline btn-sm">📄 View / Print</a>
+                    <form method="post" style="display:inline;margin:0;" onsubmit="return confirm('Permanently delete proposal <?= htmlspecialchars(addslashes($p['ref_no']), ENT_QUOTES) ?> (<?= htmlspecialchars(addslashes($p['client_name']), ENT_QUOTES) ?>)?');">
+                      <input type="hidden" name="mkt_action" value="delete_proposal">
+                      <input type="hidden" name="return_tab" value="view-proposal-monitoring">
+                      <input type="hidden" name="proposal_idx" value="<?= (int)$pIdx ?>">
+                      <input type="hidden" name="ref_no" value="<?= htmlspecialchars($p['ref_no']) ?>">
+                      <button type="submit" class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fecaca;background:#fef2f2;" title="Delete Proposal">🗑 Delete</button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+            <?php endforeach; ?>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         TAB 6: FOLLOW-UP TRACKER
+         ===================================================================== -->
+    <section class="mkt-view <?= $activeTab === 'view-followup-tracker' ? 'active' : '' ?>" id="view-followup-tracker">
+      <div class="m-card" style="margin-bottom:18px;">
+        <div class="m-card-head">
+          <h3>Record Client Follow-up Response or Mark Client Engaged</h3>
+        </div>
+        <form method="post">
+          <input type="hidden" name="mkt_action" value="update_followup">
+          <input type="hidden" name="return_tab" value="view-followup-tracker">
+          <div class="form-grid">
+            <div class="f-group">
+              <label>Proposal Reference</label>
+              <select name="ref_no" required>
+                <?php foreach ($store['proposals'] as $p): ?>
+                  <option value="<?= htmlspecialchars($p['ref_no']) ?>"><?= htmlspecialchars($p['ref_no']) ?> — <?= htmlspecialchars($p['client_name']) ?> (<?= htmlspecialchars($p['status']) ?>)</option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div class="f-group">
+              <label>Assigned Marketing Specialist</label>
+              <select name="assigned_to">
+                <option value="Angel">Angel (Audit Contract)</option>
+                <option value="Sheila">Sheila (Monthly Retainers Contract)</option>
+                <option value="Beyonce">Beyonce (SEC Proposal)</option>
+                <option value="Kayla">Kayla (Tax Department Proposal)</option>
+              </select>
+            </div>
+            <div class="f-group">
+              <label>Next Follow-up Date</label>
+              <input type="date" name="due_date" value="<?= date('Y-m-d', strtotime('+2 days')) ?>">
+            </div>
+            <div class="f-group">
+              <label>Client Outcome / Status</label>
+              <select name="new_status">
+                <option value="For Follow-up">For Follow-up (Pending Client Decision)</option>
+                <option value="Pending Docs">Pending Docs (Waiting for COR / GIS)</option>
+                <option value="Engaged">Engaged (Client Signed Proposal — Ready for Turnover)</option>
+                <option value="Declined">Declined / Closed</option>
+              </select>
+            </div>
+            <div class="f-group" style="grid-column: span 2;">
+              <label>Client Response / Follow-up Remarks *</label>
+              <input type="text" name="client_response" required placeholder="e.g. Client confirmed acceptance; sending signed proposal and COR today.">
+            </div>
+          </div>
+          <button type="submit" class="btn">💾 Save Follow-up &amp; Update Proposal Status</button>
+        </form>
+      </div>
+
+      <div class="m-card">
+        <div class="m-card-head">
+          <h3>Active Follow-up &amp; Action Items Queue</h3>
+        </div>
+        <table class="mkt-table searchable-table">
+          <thead>
+            <tr>
+              <th>Follow-up Date</th>
+              <th>Ref. No.</th>
+              <th>Client Name</th>
+              <th>Action Item / Remarks</th>
+              <th>Client Response Log</th>
+              <th>Assigned Specialist</th>
+              <th style="text-align:center;">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <?php foreach ($store['followups'] as $f): ?>
+              <tr>
+                <td>📅 <span class="date-chip"><?= htmlspecialchars($f['date_badge']) ?></span></td>
+                <td><b><?= htmlspecialchars($f['ref_no']) ?></b></td>
+                <td><b><?= htmlspecialchars($f['client_name']) ?></b></td>
+                <td><?= htmlspecialchars($f['remarks'] ?? 'Follow-up pending') ?></td>
+                <td style="color:#475569;"><?= htmlspecialchars($f['client_response'] ?? 'Pending response') ?></td>
+                <td><b><?= htmlspecialchars($f['assigned_to'] ?? 'Staff') ?></b></td>
+                <td style="text-align:center;"><?= kmc_mkt_status_badge($f['status']) ?></td>
+              </tr>
+            <?php endforeach; ?>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         TAB 7: CLIENT DOCUMENTS VAULT (COR & SUPPORTING FILES)
+         ===================================================================== -->
+    <section class="mkt-view <?= $activeTab === 'view-client-documents' ? 'active' : '' ?>" id="view-client-documents">
+      <div class="m-card">
+        <div class="m-card-head">
+          <h3>Client COR (BIR Form 2303), SEC Articles &amp; Approved Engagement Proposals</h3>
+          <button class="btn btn-sm" onclick="switchMktTab('view-inquiries')">+ Upload New Client COR</button>
+        </div>
+        <table class="mkt-table searchable-table">
+          <thead>
+            <tr>
+              <th>Client Name</th>
+              <th>TIN &amp; RDO</th>
+              <th>BIR COR (Form 2303)</th>
+              <th>Supporting Documents (SEC / Mayor's Permit / IDs)</th>
+              <th>Assigned Specialist</th>
+              <th>Ready for Operations Turnover</th>
+            </tr>
+          </thead>
+          <tbody>
+            <?php foreach ($store['clients'] as $c):
+              $corFn = trim((string)($c['cor_file'] ?? ''));
+              $docFn = trim((string)($c['other_docs'] ?? ''));
+              $corOnDisk = ($corFn !== '' && $corFn !== 'COR.pdf' && is_file(KMC_MKT_UPLOAD_DIR . '/' . basename($corFn)));
+              $docOnDisk = ($docFn !== '' && $docFn !== 'N/A' && is_file(KMC_MKT_UPLOAD_DIR . '/' . basename($docFn)));
+            ?>
+              <tr>
+                <td><b><?= htmlspecialchars($c['company_name'] ?? '') ?></b></td>
+                <td><?= htmlspecialchars($c['tin'] ?? 'N/A') ?> &bull; <?= htmlspecialchars($c['rdo'] ?? 'RDO') ?></td>
+                <td>
+                  <?php if ($corOnDisk): ?>
+                    <a href="download_doc.php?file=<?= urlencode(basename($corFn)) ?>" target="_blank" style="color:#15803d;font-weight:700;text-decoration:underline;">📄 <?= htmlspecialchars($corFn) ?></a>
+                  <?php elseif ($corFn !== ''): ?>
+                    <span style="color:#b45309;font-weight:700;" title="File not yet uploaded to server storage">⏳ <?= htmlspecialchars($corFn) ?> (Pending Upload)</span>
+                  <?php else: ?>
+                    <span style="color:#b45309;font-weight:700;">⏳ Pending COR Upload</span>
+                  <?php endif; ?>
+                </td>
+                <td>
+                  <?php if ($docOnDisk): ?>
+                    <a href="download_doc.php?file=<?= urlencode(basename($docFn)) ?>" target="_blank" style="color:#1e3a8a;font-weight:600;text-decoration:underline;">📎 <?= htmlspecialchars($docFn) ?></a>
+                  <?php elseif ($docFn !== '' && $docFn !== 'N/A'): ?>
+                    <span style="color:#64748b;font-weight:600;">📎 <?= htmlspecialchars($docFn) ?> (Pending Upload)</span>
+                  <?php else: ?>
+                    <span style="color:#94a3b8;">— None Uploaded —</span>
+                  <?php endif; ?>
+                </td>
+                <td><b><?= htmlspecialchars($c['assigned_specialist'] ?? $c['encoded_by'] ?? $c['specialist_assigned'] ?? 'Specialist') ?></b></td>
+                <td>
+                  <?php if ($corOnDisk): ?>
+                    <span class="st-pill st-approved">&#10004; Verified on File</span>
+                  <?php else: ?>
+                    <span class="st-pill st-approval">⏳ Pending Upload</span>
+                  <?php endif; ?>
+                </td>
+              </tr>
+            <?php endforeach; ?>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         TAB 8: OPERATIONS TURNOVER & ECOSYSTEM SYNC (STEP 3)
+         ===================================================================== -->
+    <section class="mkt-view <?= $activeTab === 'view-operations-turnover' ? 'active' : '' ?>" id="view-operations-turnover">
+      <div class="m-card" style="margin-bottom:18px;">
+        <div class="m-card-head">
+          <h3>Endorse Engaged Client Package to Operations, Billing, Collection &amp; Bookkeeping</h3>
+        </div>
+        <p style="font-size:13px;color:#475569;margin-top:0;">
+          Once a client is engaged, endorsing below automatically transfers the <b>Approved Proposal</b>, <b>BIR COR (2303)</b>, <b>Supporting Documents</b>, <b>Agreed PF</b>, and <b>Scope of Work</b> into the live <b>Billing SOA System</b>, <b>Client Onboarding &amp; Operations</b>, <b>Scheduling System</b>, and <b>QuickBooks Bookkeeping Engine</b>.
+        </p>
+        <form method="post" enctype="multipart/form-data">
+          <input type="hidden" name="mkt_action" value="endorse_turnover">
+          <input type="hidden" name="return_tab" value="view-operations-turnover">
+          <?php
+            // MKT-G3: Only Approved/Sent/For Follow-up/Engaged proposals NOT already turned over
+            $turnedOverRefs = [];
+            foreach ($store['turnovers'] as $tRow) {
+                $turnedOverRefs[(string)($tRow['ref_no'] ?? '')] = true;
+            }
+            $eligibleTurnovers = array_values(array_filter($store['proposals'], function($pRow) use ($turnedOverRefs) {
+                $st = (string)($pRow['status'] ?? '');
+                $ref = (string)($pRow['ref_no'] ?? '');
+                return in_array($st, ['Approved', 'Sent', 'For Follow-up', 'Engaged'], true) && empty($turnedOverRefs[$ref]);
+            }));
+          ?>
+          <div class="form-grid">
+            <div class="f-group">
+              <label>Select Approved / Engaged Proposal to Endorse * (<?= count($eligibleTurnovers) ?> Eligible)</label>
+              <select name="ref_no" required>
+                <?php if (empty($eligibleTurnovers)): ?>
+                  <option value="">— No Approved Proposals Pending Turnover —</option>
+                <?php else: ?>
+                  <?php foreach ($eligibleTurnovers as $p): ?>
+                    <option value="<?= htmlspecialchars($p['ref_no']) ?>" <?= $p['status'] === 'Engaged' ? 'selected' : '' ?>>
+                      <?= htmlspecialchars($p['ref_no']) ?> — <?= htmlspecialchars($p['client_name']) ?> (<?= htmlspecialchars($p['nature']) ?> • PF: ₱<?= number_format((float)$p['final_pf']) ?> • <?= htmlspecialchars($p['status']) ?>)
+                    </option>
+                  <?php endforeach; ?>
+                <?php endif; ?>
+              </select>
+            </div>
+            <div class="f-group">
+              <label>Endorse to Operations Department / Team *</label>
+              <select name="endorsed_to_team">
+                <option>Team Angel (Bookkeeping &amp; Tax Compliance)</option>
+                <option>Team Joie / SEC Team (Registrations &amp; Amendments)</option>
+                <option>Team Monja / BIR LOA Team (Lawrence &amp; Moniks)</option>
+                <option>Team Erika (Accounting &amp; Billing)</option>
+                <option>Team MAC (Monica Castillo — Audit &amp; AFS)</option>
+              </select>
+            </div>
+            <div class="f-group">
+              <label>Signed Client Conforme Attachment (Optional PDF / Image)</label>
+              <input type="file" name="conforme_file" accept=".pdf,.png,.jpg,.jpeg">
+            </div>
+          </div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <button type="submit" class="btn btn-green" <?= empty($eligibleTurnovers) ? 'disabled style="opacity:0.55;cursor:not-allowed;"' : '' ?>>🚀 Endorse Package &amp; Sync to Billing, Operations &amp; QuickBooks</button>
+            <a href="../Billing_SOA_and_Collection/index.php" class="btn btn-outline">Open Billing &amp; SOA System &rarr;</a>
+            <a href="../Client_Onboarding_and_Operations/index.php" class="btn btn-outline">Open Onboarding &amp; Operations &rarr;</a>
+          </div>
+        </form>
+      </div>
+
+      <div class="m-card">
+        <div class="m-card-head">
+          <h3>Operations Turnover Log &amp; Receipt Acknowledgment</h3>
+        </div>
+        <table class="mkt-table searchable-table">
+          <thead>
+            <tr>
+              <th>Turnover ID</th>
+              <th>Proposal Ref</th>
+              <th>Client Name</th>
+              <th>Agreed PF &amp; Scope of Work</th>
+              <th>Endorsed Documents (COR &amp; Proposal)</th>
+              <th>Endorsed To</th>
+              <th>Operations Acknowledgment</th>
+            </tr>
+          </thead>
+          <tbody>
+            <?php foreach ($store['turnovers'] as $t): ?>
+              <tr>
+                <td><b><?= htmlspecialchars($t['turnover_id']) ?></b><br><small style="color:#64748b;"><?= htmlspecialchars($t['endorsed_at']) ?></small></td>
+                <td><b><?= htmlspecialchars($t['ref_no']) ?></b></td>
+                <td><b><?= htmlspecialchars($t['client_name']) ?></b></td>
+                <td>
+                  <b style="color:#15803d;">&#8369;<?= number_format((float)$t['agreed_pf'], 2) ?></b><br>
+                  <small style="color:#475569;"><?= htmlspecialchars($t['scope_of_work']) ?></small>
+                </td>
+                <td>
+                  <span style="font-size:11.5px;font-weight:700;color:#0f172a;">📄 <?= htmlspecialchars($t['cor_attached']) ?></span><br>
+                  <small style="color:#64748b;">📎 <?= htmlspecialchars($t['supporting_docs']) ?></small>
+                </td>
+                <td><b><?= htmlspecialchars($t['endorsed_to_team']) ?></b><br><small style="color:#64748b;">By: <?= htmlspecialchars($t['endorsed_by']) ?></small></td>
+                <td>
+                  <?php if ($t['ops_status'] === 'Acknowledged by Operations'): ?>
+                    <span class="st-pill st-engaged">&#10004; Acknowledged</span><br>
+                    <small style="color:#475569;"><?= htmlspecialchars($t['acknowledged_by']) ?> (<?= htmlspecialchars($t['acknowledged_at']) ?>)</small>
+                  <?php else: ?>
+                    <form method="post" style="margin:0;">
+                      <input type="hidden" name="mkt_action" value="acknowledge_turnover">
+                      <input type="hidden" name="return_tab" value="view-operations-turnover">
+                      <input type="hidden" name="turnover_id" value="<?= htmlspecialchars($t['turnover_id']) ?>">
+                      <button type="submit" class="btn btn-sm">&#10004; Acknowledge Receipt</button>
+                    </form>
+                  <?php endif; ?>
+                </td>
+              </tr>
+            <?php endforeach; ?>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         TAB 9: MARKETING REPORTS & SPECIALIST PERFORMANCE
+         ===================================================================== -->
+    <section class="mkt-view <?= $activeTab === 'view-marketing-reports' ? 'active' : '' ?>" id="view-marketing-reports">
+      <div class="m-card" style="margin-bottom:18px;">
+        <div class="m-card-head">
+          <h3>Live Marketing Specialist Performance (Angel, Sheila, Beyonce &amp; Kayla)</h3>
+          <button type="button" class="btn btn-outline btn-sm" onclick="window.print()">&#128424; Print / Export Report</button>
+        </div>
+        <?php
+          $totProps = 0; $totVal = 0.0; $totEng = 0;
+          foreach ($metrics['team_performance'] as $tpRow) {
+              $totProps += (int)$tpRow['proposals'];
+              $totVal   += (float)$tpRow['value'];
+              $totEng   += (int)$tpRow['engaged'];
+          }
+          $totConv = $totProps > 0 ? round(($totEng / $totProps) * 100, 1) : 0.0;
+        ?>
+        <table class="mkt-table">
+          <thead>
+            <tr>
+              <th>Marketing Specialist</th>
+              <th>Employee Code</th>
+              <th>Assigned Contract / Proposal Focus</th>
+              <th>Official Nature</th>
+              <th style="text-align:right;">Proposals Prepared</th>
+              <th style="text-align:right;">Total Quotation Value</th>
+              <th style="text-align:right;">Engaged</th>
+              <th style="text-align:right;">Conversion %</th>
+            </tr>
+          </thead>
+          <tbody>
+            <?php foreach ($metrics['team_performance'] as $tp):
+              $spConv = ((int)$tp['proposals'] > 0) ? round(((int)$tp['engaged'] / (int)$tp['proposals']) * 100, 1) : 0.0;
+            ?>
+              <tr>
+                <td><b><?= htmlspecialchars($tp['name']) ?></b></td>
+                <td><code><?= htmlspecialchars($tp['code']) ?></code></td>
+                <td><b><?= htmlspecialchars($tp['role']) ?></b></td>
+                <td><?= htmlspecialchars($tp['nature']) ?></td>
+                <td style="text-align:right;font-weight:800;"><?= (int)$tp['proposals'] ?></td>
+                <td style="text-align:right;font-weight:800;color:#1e3a8a;">&#8369;<?= number_format((float)$tp['value'], 2) ?></td>
+                <td style="text-align:right;font-weight:800;color:#15803d;"><?= (int)$tp['engaged'] ?></td>
+                <td style="text-align:right;font-weight:800;color:#0f766e;"><?= number_format($spConv, 1) ?>%</td>
+              </tr>
+            <?php endforeach; ?>
+          </tbody>
+          <tfoot>
+            <tr style="background:#f1f5f9;font-weight:900;border-top:2px solid #0f172a;">
+              <td colspan="4" style="text-align:right;color:#0f172a;">TOTAL MARKETING PIPELINE:</td>
+              <td style="text-align:right;color:#0f172a;"><?= $totProps ?></td>
+              <td style="text-align:right;color:#1e3a8a;">&#8369;<?= number_format($totVal, 2) ?></td>
+              <td style="text-align:right;color:#15803d;"><?= $totEng ?></td>
+              <td style="text-align:right;color:#0f766e;"><?= number_format($totConv, 1) ?>%</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      <?php
+        // MKT-G9: Lead Source Conversion Breakdown
+        $clientSourceMap = [];
+        $sourceStats = [];
+        foreach ($store['clients'] as $cl) {
+            $src = trim((string)($cl['source'] ?? $cl['inquiry_source'] ?? 'Direct / Unspecified'));
+            if ($src === '') $src = 'Direct / Unspecified';
+            $clientSourceMap[(string)($cl['id'] ?? '')] = $src;
+            $clientSourceMap[strtolower(trim((string)($cl['company_name'] ?? '')))] = $src;
+            if (!isset($sourceStats[$src])) {
+                $sourceStats[$src] = ['inquiries' => 0, 'proposals' => 0, 'engaged' => 0, 'value' => 0.0];
+            }
+            $sourceStats[$src]['inquiries']++;
+        }
+        foreach ($store['proposals'] as $pr) {
+            $src = $clientSourceMap[(string)($pr['client_id'] ?? '')]
+                ?? $clientSourceMap[strtolower(trim((string)($pr['client_name'] ?? '')))]
+                ?? 'Direct / Unspecified';
+            if (!isset($sourceStats[$src])) {
+                $sourceStats[$src] = ['inquiries' => 0, 'proposals' => 0, 'engaged' => 0, 'value' => 0.0];
+            }
+            $sourceStats[$src]['proposals']++;
+            $sourceStats[$src]['value'] += (float)($pr['final_pf'] ?? 0);
+            if (($pr['status'] ?? '') === 'Engaged') {
+                $sourceStats[$src]['engaged']++;
+            }
+        }
+      ?>
+      <div class="m-card">
+        <div class="m-card-head">
+          <h3>Lead Source Conversion Breakdown (Walk-in, Existing, Referral, Facebook &amp; Direct)</h3>
+        </div>
+        <table class="mkt-table">
+          <thead>
+            <tr>
+              <th>Inquiry / Lead Source</th>
+              <th style="text-align:right;">Client Inquiries</th>
+              <th style="text-align:right;">Proposals Issued</th>
+              <th style="text-align:right;">Engaged Clients</th>
+              <th style="text-align:right;">Conversion %</th>
+              <th style="text-align:right;">Total Pipeline Value</th>
+            </tr>
+          </thead>
+          <tbody>
+            <?php foreach ($sourceStats as $srcName => $ss):
+              $srcConv = $ss['proposals'] > 0 ? round(($ss['engaged'] / $ss['proposals']) * 100, 1) : 0.0;
+            ?>
+              <tr>
+                <td><b><?= htmlspecialchars((string)$srcName) ?></b></td>
+                <td style="text-align:right;font-weight:700;"><?= (int)$ss['inquiries'] ?></td>
+                <td style="text-align:right;font-weight:700;"><?= (int)$ss['proposals'] ?></td>
+                <td style="text-align:right;font-weight:800;color:#15803d;"><?= (int)$ss['engaged'] ?></td>
+                <td style="text-align:right;font-weight:800;color:#0f766e;"><?= number_format($srcConv, 1) ?>%</td>
+                <td style="text-align:right;font-weight:800;color:#1e3a8a;">&#8369;<?= number_format((float)$ss['value'], 2) ?></td>
+              </tr>
+            <?php endforeach; ?>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         TAB 10: MASTER PF & SERVICES DATABASE
+         ===================================================================== -->
+    <section class="mkt-view <?= $activeTab === 'view-master-pf' ? 'active' : '' ?>" id="view-master-pf">
+      <?php if ($isAdmin): ?>
+        <div class="m-card" id="mkt-branding-settings" style="margin-bottom:18px;border-left:4px solid #0f766e;">
+          <div class="m-card-head">
+            <h3>&#9881; Company &amp; Proposal Contract Branding Settings (Level 1 Admin Only)</h3>
+            <span class="st-pill st-engaged">Dynamic PDF &amp; Email Branding</span>
+          </div>
+          <p style="font-size:12.5px;color:#475569;margin-top:0;">
+            Update the official firm name, address, bank details, payment terms, and approving signatory shown on all generated Engagement Proposal PDFs and outgoing client emails.
+          </p>
+          <form method="post">
+            <input type="hidden" name="mkt_action" value="save_mkt_branding">
+            <input type="hidden" name="return_tab" value="view-master-pf">
+            <div class="form-grid">
+              <div class="f-group">
+                <label>Official Firm / Company Name *</label>
+                <input type="text" name="b_company_name" required value="<?= htmlspecialchars($branding['company_name']) ?>">
+              </div>
+              <div class="f-group">
+                <label>Header Brand Title *</label>
+                <input type="text" name="b_brand_title" required value="<?= htmlspecialchars($branding['brand_title']) ?>">
+              </div>
+              <div class="f-group">
+                <label>Header Brand Subtitle *</label>
+                <input type="text" name="b_brand_subtitle" required value="<?= htmlspecialchars($branding['brand_subtitle']) ?>">
+              </div>
+              <div class="f-group">
+                <label>Final Approver Name *</label>
+                <input type="text" name="b_approver_name" required value="<?= htmlspecialchars($branding['approver_name']) ?>">
+              </div>
+              <div class="f-group">
+                <label>Final Approver Title *</label>
+                <input type="text" name="b_approver_title" required value="<?= htmlspecialchars($branding['approver_title']) ?>">
+              </div>
+              <div class="f-group">
+                <label>Official Contact Email *</label>
+                <input type="email" name="b_email" required value="<?= htmlspecialchars($branding['email']) ?>">
+              </div>
+              <div class="f-group" style="grid-column: span 2;">
+                <label>Registered Office Address</label>
+                <textarea name="b_address" rows="2"><?= htmlspecialchars($branding['address']) ?></textarea>
+              </div>
+              <div class="f-group" style="grid-column: span 2;">
+                <label>Bank Details for Client Settlement</label>
+                <textarea name="b_bank_details" rows="2"><?= htmlspecialchars($branding['bank_details']) ?></textarea>
+              </div>
+              <div class="f-group" style="grid-column: span 2;">
+                <label>Standard Terms &amp; Conditions (One bullet per line, optional Label: Text format)</label>
+                <textarea name="b_payment_terms" rows="4"><?= htmlspecialchars($branding['payment_terms']) ?></textarea>
+              </div>
+            </div>
+            <div style="margin-top:10px;">
+              <button type="submit" class="btn btn-green">&#128190; Save Company &amp; Proposal Branding</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="m-card" style="margin-bottom:18px;">
+          <div class="m-card-head">
+            <h3>Admin Master PF &amp; Scope of Work Editor (<?= htmlspecialchars($branding['approver_name']) ?> / Level 1 Admin)</h3>
+            <span class="st-pill st-engaged">Admin Mode Unlocked</span>
+          </div>
+          <form method="post">
+            <input type="hidden" name="mkt_action" value="save_master_pf">
+            <input type="hidden" name="return_tab" value="view-master-pf">
+            <div class="form-grid">
+              <div class="f-group">
+                <label>Service Code *</label>
+                <input type="text" name="pf_code" required placeholder="e.g. PF-TAX-002">
+              </div>
+              <div class="f-group">
+                <label>Official Nature (1/2/3) *</label>
+                <select name="pf_category">
+                  <option value="Audit">1. Audit</option>
+                  <option value="Tax Department (includes LOA and SEC)" selected>2. Tax Department (includes LOA and SEC)</option>
+                  <option value="Monthly">3. Monthly</option>
+                </select>
+              </div>
+              <div class="f-group">
+                <label>Contract / Proposal Sub-Type</label>
+                <select name="pf_sub_type">
+                  <option value="Audit Contract">Audit Contract (Angel)</option>
+                  <option value="Tax Department Proposal" selected>Tax Department Proposal (Kayla)</option>
+                  <option value="SEC Proposal">SEC Proposal (Beyonce)</option>
+                  <option value="Monthly Retainers Contract">Monthly Retainers Contract (Sheila)</option>
+                </select>
+              </div>
+              <div class="f-group">
+                <label>Default Specialist</label>
+                <select name="pf_specialist">
+                  <option value="Angel">Angel</option>
+                  <option value="Sheila">Sheila</option>
+                  <option value="Beyonce">Beyonce</option>
+                  <option value="Kayla" selected>Kayla</option>
+                </select>
+              </div>
+              <div class="f-group">
+                <label>Standard Professional Fee (PHP) *</label>
+                <input type="number" step="0.01" name="pf_rate" required placeholder="25000.00">
+              </div>
+              <div class="f-group">
+                <label>Billing Frequency</label>
+                <input type="text" name="pf_freq" value="Monthly Retainer Contract">
+              </div>
+              <div class="f-group" style="grid-column: span 2;">
+                <label>Service Title *</label>
+                <input type="text" name="pf_name" required placeholder="Service Title">
+              </div>
+              <div class="f-group" style="grid-column: span 2;">
+                <label>Official Scope of Work Description *</label>
+                <input type="text" name="pf_scope" required placeholder="Detailed deliverables that will appear on the automated KMC Proposal">
+              </div>
+            </div>
+            <button type="submit" class="btn">💾 Save / Update Master Price List</button>
+          </form>
+        </div>
+      <?php else: ?>
+        <div class="flash-banner" style="background:#eff6ff;color:#1e3a8a;border-color:#93c5fd;">
+          &#128274; <b>Master PF Policy:</b> Marketing employees (Angel, Sheila, Beyonce, Kayla) can select services below when generating proposals, but only <b>Kenneth Castillo (Admin)</b> can modify standard Master PF rates.
+        </div>
+      <?php endif; ?>
+
+      <div class="m-card">
+        <div class="m-card-head">
+          <h3>Approved Master Price List (Grouped by 1. Audit, 2. Tax Department [LOA &amp; SEC], 3. Monthly)</h3>
+        </div>
+        <table class="mkt-table searchable-table">
+          <thead>
+            <tr>
+              <th>Code</th>
+              <th>Official Nature</th>
+              <th>Contract Type &amp; Specialist</th>
+              <th>Service Name &amp; Scope of Work</th>
+              <th style="text-align:right;">Standard PF</th>
+            </tr>
+          </thead>
+          <tbody>
+            <?php foreach ($store['master_pf'] as $pf): ?>
+              <tr>
+                <td><b><?= htmlspecialchars($pf['code']) ?></b></td>
+                <td><b style="color:#1e3a8a;"><?= htmlspecialchars($pf['category']) ?></b></td>
+                <td><?= htmlspecialchars($pf['sub_type'] ?? '') ?><br><small style="color:#15803d;font-weight:700;">👤 <?= htmlspecialchars($pf['default_specialist'] ?? '') ?></small></td>
+                <td><b><?= htmlspecialchars($pf['service_name']) ?></b><br><small style="color:#475569;"><?= htmlspecialchars($pf['scope_of_work']) ?></small></td>
+                <td style="text-align:right;font-weight:800;color:#1e3a8a;">&#8369;<?= number_format((float)$pf['standard_pf'], 2) ?></td>
+              </tr>
+            <?php endforeach; ?>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         TAB 11: USER MANAGEMENT (ANGEL, SHEILA, BEYONCE, KAYLA & KENNETH)
+         ===================================================================== -->
+    <section class="mkt-view <?= $activeTab === 'view-user-management' ? 'active' : '' ?>" id="view-user-management">
+      <div class="m-card">
+        <div class="m-card-head">
+          <h3>HRIS-Connected Marketing &amp; Admin Personnel (Live Database Sync)</h3>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <a href="../Human Resources Information System/index.php" class="btn btn-sm" style="background:#0284c7;">+ Add / Manage Staff in HRIS</a>
+          </div>
+        </div>
+        <p style="font-size:12.5px;color:#475569;margin-top:0;margin-bottom:12px;">
+          Synced directly from <b>KMC HRIS (`employees` &amp; `users`)</b>. Any Admin or Marketing-department employee added in HRIS automatically gets Single Sign-On access here.
+        </p>
+        <table class="mkt-table">
+          <thead>
+            <tr>
+              <th>Employee ID</th>
+              <th>Employee (HRIS)</th>
+              <th>Login Email</th>
+              <th>Department &amp; Position</th>
+              <th>Status</th>
+              <th>Marketing System Authority</th>
+            </tr>
+          </thead>
+          <tbody>
+            <?php if (!empty($hrisStaffList)): ?>
+              <?php foreach ($hrisStaffList as $hs): ?>
+                <tr>
+                  <td><code><?= htmlspecialchars($hs['code']) ?></code></td>
+                  <td>
+                    <div style="display:flex;align-items:center;gap:9px;">
+                      <div style="width:30px;height:30px;border-radius:50%;background:#dbeafe;color:#1d4ed8;font-weight:800;font-size:11px;display:grid;place-items:center;overflow:hidden;flex-shrink:0;">
+                        <?php if ($hs['photo_url'] !== ''): ?>
+                          <img src="<?= htmlspecialchars($hs['photo_url']) ?>" alt="" style="width:100%;height:100%;object-fit:cover;">
+                        <?php else: ?>
+                          <?= htmlspecialchars(kmc_initials($hs['full_name'])) ?>
+                        <?php endif; ?>
+                      </div>
+                      <b><?= htmlspecialchars($hs['full_name']) ?></b>
+                    </div>
+                  </td>
+                  <td><code><?= htmlspecialchars($hs['email']) ?></code></td>
+                  <td>
+                    <b><?= htmlspecialchars($hs['department']) ?></b><br>
+                    <small style="color:#64748b;"><?= htmlspecialchars($hs['position']) ?></small>
+                  </td>
+                  <td><span class="st-pill st-approved"><?= htmlspecialchars($hs['status']) ?></span></td>
+                  <td>
+                    <?php if ($hs['is_admin']): ?>
+                      <span class="st-pill st-engaged">Owner / Admin &amp; Final Approval</span>
+                    <?php elseif ($hs['is_marketing']): ?>
+                      <span class="st-pill st-sent">Marketing Specialist (Proposals &amp; Turnover)</span>
+                    <?php else: ?>
+                      <span style="color:#64748b;font-size:12px;">HRIS Only (Non-Marketing)</span>
+                    <?php endif; ?>
+                  </td>
+                </tr>
+              <?php endforeach; ?>
+            <?php else: ?>
+              <tr>
+                <td colspan="6" style="text-align:center;color:#64748b;padding:20px;">No HRIS personnel found. Add employees in HRIS to sync them here.</td>
+              </tr>
+            <?php endif; ?>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<script>
+function switchMktTab(tabId) {
+  document.querySelectorAll('.mkt-view').forEach(el => el.classList.remove('active'));
+  document.querySelectorAll('.mkt-nav-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
+  });
+  const target = document.getElementById(tabId);
+  if (target) target.classList.add('active');
+}
+
+/* ===== MARKETING PROPOSAL NOTIFICATIONS (ADMIN <-> EMPLOYEE) ===== */
+function toggleMktNotifPanel(e) {
+  if (e) e.stopPropagation();
+  const panel = document.getElementById('mktNotifPanel');
+  const bell = document.getElementById('mktNotifBellBtn');
+  if (!panel) return;
+  const willOpen = !panel.classList.contains('open');
+  if (willOpen && bell && window.innerWidth <= 640) {
+    const r = bell.getBoundingClientRect();
+    panel.style.top = Math.max(64, Math.round(r.bottom + 8)) + 'px';
+  } else if (willOpen) {
+    panel.style.top = '';
+  }
+  panel.classList.toggle('open');
+}
+function closeMktNotifPanel() {
+  const panel = document.getElementById('mktNotifPanel');
+  if (panel) panel.classList.remove('open');
+}
+document.addEventListener('click', function(e) {
+  const wrap = document.getElementById('mktNotifWrap');
+  if (wrap && !wrap.contains(e.target)) closeMktNotifPanel();
+});
+
+function updateMktNotifBadges(count) {
+  const n = Math.max(0, parseInt(count, 10) || 0);
+  const badge = document.getElementById('mktNotifBadge');
+  const hCount = document.getElementById('mktNotifHeadCount');
+  if (badge) {
+    badge.textContent = String(n);
+    badge.classList.toggle('zero', n === 0);
+  }
+  if (hCount) {
+    hCount.textContent = String(n);
+  }
+}
+
+function toggleMktNotifCheckAll(chk) {
+  document.querySelectorAll('.mkt-notif-chk').forEach(c => { c.checked = !!chk.checked; });
+}
+
+function markSelectedMktNotifsRead(e) {
+  if (e) e.stopPropagation();
+  const checked = Array.from(document.querySelectorAll('.mkt-notif-chk:checked'));
+  if (!checked.length) return;
+  const reqs = checked.map(c => {
+    const nid = c.value;
+    const row = c.closest('.mkt-notif-item');
+    if (row) row.classList.remove('unread');
+    c.checked = false;
+    const fd = new FormData();
+    fd.append('mkt_action', 'mark_notif_read');
+    fd.append('notif_id', nid);
+    return fetch('index.php', { method: 'POST', body: fd, credentials: 'same-origin' })
+      .then(r => r.json())
+      .then(d => { if (d && d.ok) updateMktNotifBadges(d.unread_count); })
+      .catch(() => {});
+  });
+  const ca = document.getElementById('mktNotifCheckAll');
+  if (ca) ca.checked = false;
+  Promise.all(reqs).then(() => pollMktNotifs());
+}
+
+function openMktNotifItem(nid, tabId, refNo) {
+  closeMktNotifPanel();
+  const el = document.querySelector('.mkt-notif-item[data-nid="' + CSS.escape(nid) + '"]');
+  if (el) el.classList.remove('unread');
+
+  const fd = new FormData();
+  fd.append('mkt_action', 'mark_notif_read');
+  fd.append('notif_id', nid);
+  fetch('index.php', { method: 'POST', body: fd, credentials: 'same-origin' })
+    .then(r => r.json())
+    .then(d => { if (d && d.ok) updateMktNotifBadges(d.unread_count); })
+    .catch(() => {});
+
+  if (tabId) switchMktTab(tabId);
+  if (refNo) {
+    const search = document.getElementById('mktSearchInput');
+    if (search) {
+      search.value = refNo;
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+}
+
+function markAllMktNotifsRead(e) {
+  if (e) e.stopPropagation();
+  document.querySelectorAll('.mkt-notif-item.unread').forEach(el => el.classList.remove('unread'));
+  document.querySelectorAll('.mkt-notif-chk').forEach(c => { c.checked = false; });
+  const ca = document.getElementById('mktNotifCheckAll');
+  if (ca) ca.checked = false;
+  updateMktNotifBadges(0);
+  const fd = new FormData();
+  fd.append('mkt_action', 'mark_all_notifs_read');
+  fetch('index.php', { method: 'POST', body: fd, credentials: 'same-origin' }).catch(() => {});
+}
+
+function escMktHtml(s) {
+  return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function renderMktNotifList(items) {
+  const list = document.getElementById('mktNotifList');
+  if (!list) return;
+  if (!Array.isArray(items) || items.length === 0) {
+    list.innerHTML = '<div class="mkt-notif-empty" style="padding:20px;text-align:center;font-size:12.5px;color:#64748b;">No notifications yet.</div>';
+    return;
+  }
+  const checkedIds = new Set(Array.from(document.querySelectorAll('.mkt-notif-chk:checked')).map(c => c.value));
+  list.innerHTML = items.map(ni => {
+    const isUnread = !ni.is_read;
+    const unreadCls = isUnread ? 'unread' : '';
+    const refHtml = ni.ref_no ? `<span class="mkt-notif-ref">${escMktHtml(ni.ref_no)}</span>` : '';
+    const unreadTag = isUnread ? '<b style="color:#1d4ed8;">· Unread</b>' : '';
+    const nidEsc = escMktHtml(ni.id);
+    const chkAttr = checkedIds.has(String(ni.id)) ? ' checked' : '';
+    return `<div class="mkt-notif-item ${unreadCls}" data-nid="${nidEsc}" onclick="openMktNotifItem('${nidEsc}','${escMktHtml(ni.tab || 'view-proposal-monitoring')}','${escMktHtml(ni.ref_no || '')}')">
+      <input type="checkbox" class="mkt-notif-chk" value="${nidEsc}"${chkAttr} style="margin-top:3px;cursor:pointer;" onclick="event.stopPropagation();">
+      <div class="mkt-notif-body" style="flex:1;min-width:0;">
+        <div class="mkt-notif-title" style="font-size:12px;font-weight:${isUnread ? '800' : '600'};color:#0f172a;">${escMktHtml(ni.title || 'Notification')}</div>
+        <div class="mkt-notif-msg" style="font-size:11.5px;color:#475569;margin-top:2px;line-height:1.4;">${escMktHtml(ni.message || '')}</div>
+        <div class="mkt-notif-meta" style="font-size:10.5px;color:#94a3b8;margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${refHtml}<span>${escMktHtml(ni.created_at || '')}</span>${unreadTag}</div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function pollMktNotifs() {
+  fetch('index.php?mkt_poll_notifs=1', { credentials: 'same-origin', cache: 'no-store' })
+    .then(r => r.json())
+    .then(d => {
+      if (d && d.ok) {
+        updateMktNotifBadges(d.unread_count);
+        renderMktNotifList(d.items);
+      }
+    })
+    .catch(() => {});
+}
+setInterval(pollMktNotifs, 20000);
+
+document.querySelectorAll('.mkt-nav-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const tabId = btn.getAttribute('data-tab');
+    if (tabId) switchMktTab(tabId);
+  });
+});
+
+function recalcProposalPF() {
+  let sum = 0;
+  let count = 0;
+  document.querySelectorAll('.pf-service-chk:checked').forEach(chk => {
+    sum += parseFloat(chk.getAttribute('data-rate') || '0');
+    count++;
+  });
+  const disp = document.getElementById('stdPfDisplay');
+  if (disp) {
+    disp.value = '₱' + sum.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  }
+  const selCnt = document.getElementById('scopeSelectedCount');
+  if (selCnt) {
+    selCnt.textContent = count;
+  }
+}
+recalcProposalPF();
+
+let currentScopeCategory = 'ALL';
+
+function filterScopeCards(category) {
+  currentScopeCategory = category;
+  document.querySelectorAll('.nature-pill-btn').forEach(b => {
+    if (b.id && b.id.startsWith('btnFilter')) {
+      b.classList.remove('active');
+      if (b.id === 'btnFilterDisabled') {
+        b.style.background = '';
+        b.style.color = '#b45309';
+      }
+    }
+  });
+  if (category === 'ALL') document.getElementById('btnFilterAll')?.classList.add('active');
+  else if (category === 'Audit') document.getElementById('btnFilterAudit')?.classList.add('active');
+  else if (category === 'Monthly') document.getElementById('btnFilterMonthly')?.classList.add('active');
+  else if (category === 'DISABLED') {
+    const disBtn = document.getElementById('btnFilterDisabled');
+    if (disBtn) {
+      disBtn.classList.add('active');
+      disBtn.style.background = '#b45309';
+      disBtn.style.color = '#fff';
+    }
+  } else {
+    document.getElementById('btnFilterTax')?.classList.add('active');
+  }
+  applyScopeFilter();
+}
+
+function filterScopeCardsSearch(val) {
+  applyScopeFilter();
+}
+
+function applyScopeFilter() {
+  const searchVal = (document.getElementById('scopeCardSearch')?.value || '').toLowerCase().trim();
+  let visible = 0;
+  document.querySelectorAll('#scopeCardsContainer .service-chk-card').forEach(card => {
+    const cat = card.getAttribute('data-category') || '';
+    const code = (card.getAttribute('data-code') || '').toLowerCase();
+    const isDis = card.getAttribute('data-disabled') === '1';
+    const text = card.textContent.toLowerCase();
+    const matchesSearch = !searchVal || code.includes(searchVal) || text.includes(searchVal);
+
+    let matchesCat = false;
+    if (currentScopeCategory === 'DISABLED') {
+      matchesCat = isDis;
+    } else if (currentScopeCategory === 'ALL') {
+      matchesCat = !isDis;
+    } else {
+      matchesCat = (!isDis && cat === currentScopeCategory);
+    }
+
+    if (matchesCat && matchesSearch) {
+      card.style.display = 'flex';
+      visible++;
+    } else {
+      card.style.display = 'none';
+    }
+  });
+  const cntEl = document.getElementById('scopeVisibleCount');
+  if (cntEl) cntEl.textContent = visible;
+}
+
+function onNatureChange(natureVal) {
+  const cTypeSel = document.getElementById('genContractType');
+  const prepSel = document.getElementById('genPreparedBy');
+  if (natureVal === 'Audit') {
+    cTypeSel.value = 'Audit Contract';
+    prepSel.value = 'Angel';
+  } else if (natureVal === 'Monthly') {
+    cTypeSel.value = 'Monthly Retainers Contract';
+    prepSel.value = 'Sheila';
+  } else {
+    cTypeSel.value = 'Tax Department Proposal';
+    prepSel.value = 'Kayla';
+  }
+  filterScopeCards(natureVal);
+  // Auto-check first matching active service in that Nature if none checked
+  let anyChecked = document.querySelectorAll('#scopeCardsContainer .pf-service-chk:checked').length > 0;
+  if (!anyChecked) {
+    let checkedOne = false;
+    document.querySelectorAll('#scopeCardsContainer .service-chk-card').forEach(card => {
+      const chk = card.querySelector('.pf-service-chk');
+      const isDis = card.getAttribute('data-disabled') === '1';
+      if (!isDis && !chk.disabled && card.getAttribute('data-category') === natureVal && !checkedOne) {
+        chk.checked = true;
+        checkedOne = true;
+      }
+    });
+  }
+  recalcProposalPF();
+}
+
+function onContractTypeChange(contractType) {
+  const natSel = document.getElementById('genNature');
+  const prepSel = document.getElementById('genPreparedBy');
+  if (contractType === 'Audit Contract') {
+    natSel.value = 'Audit';
+    prepSel.value = 'Angel';
+  } else if (contractType === 'Monthly Retainers Contract') {
+    natSel.value = 'Monthly';
+    prepSel.value = 'Sheila';
+  } else if (contractType === 'SEC Proposal') {
+    natSel.value = 'Tax Department (includes LOA and SEC)';
+    prepSel.value = 'Beyonce';
+  } else {
+    natSel.value = 'Tax Department (includes LOA and SEC)';
+    prepSel.value = 'Kayla';
+  }
+  filterScopeCards(natSel.value);
+  let checkedOne = false;
+  document.querySelectorAll('#scopeCardsContainer .service-chk-card').forEach(card => {
+    const chk = card.querySelector('.pf-service-chk');
+    const isDis = card.getAttribute('data-disabled') === '1';
+    if (!isDis && !chk.disabled && card.getAttribute('data-subtype') === contractType && !checkedOne) {
+      chk.checked = true;
+      checkedOne = true;
+    } else {
+      chk.checked = false;
+    }
+  });
+  recalcProposalPF();
+}
+
+function launchProposalForClient(clientId, natureVal, contractType, specialist) {
+  switchMktTab('view-create-proposal');
+  const cliSel = document.getElementById('genClientId');
+  if (cliSel) cliSel.value = clientId;
+  onContractTypeChange(contractType);
+  const prepSel = document.getElementById('genPreparedBy');
+  if (prepSel && specialist) prepSel.value = specialist;
+}
+
+function filterMonitoringTable(natureSubstr, btnEl) {
+  if (btnEl) {
+    btnEl.parentElement.querySelectorAll('.nature-pill-btn').forEach(b => b.classList.remove('active'));
+    btnEl.classList.add('active');
+  }
+  document.querySelectorAll('#monitoringTable tbody tr').forEach(row => {
+    const nat = row.getAttribute('data-nature') || '';
+    row.style.display = (natureSubstr === 'ALL' || nat.includes(natureSubstr)) ? '' : 'none';
+  });
+}
+
+function filterProposalsByStatus(statusStr) {
+  switchMktTab('view-proposal-monitoring');
+  document.querySelectorAll('#monitoringTable tbody tr').forEach(row => {
+    const st = row.getAttribute('data-status') || '';
+    row.style.display = st.includes(statusStr) ? '' : 'none';
+  });
+}
+
+function filterApprovalTable(statusFilter, btnEl) {
+  if (btnEl && btnEl.parentElement) {
+    btnEl.parentElement.querySelectorAll('.nature-pill-btn').forEach(b => b.classList.remove('active'));
+    btnEl.classList.add('active');
+  }
+  document.querySelectorAll('#approvalTable tbody tr').forEach(row => {
+    const st = row.getAttribute('data-status') || '';
+    if (statusFilter === 'ALL') {
+      row.style.display = '';
+    } else if (statusFilter === 'For Approval') {
+      row.style.display = (st === 'For Approval') ? '' : 'none';
+    } else if (statusFilter === 'Approved') {
+      row.style.display = (st === 'Approved' || st === 'Sent' || st === 'For Follow-up') ? '' : 'none';
+    }
+  });
+}
+
+// Initial filter for Approval Center to show the 5 pending proposals
+if (document.getElementById('approvalTable')) {
+  filterApprovalTable('For Approval', document.getElementById('btnApprPending'));
+}
+
+// Live Search Filter across active tables
+const searchInput = document.getElementById('mktSearchInput');
+if (searchInput) {
+  searchInput.addEventListener('input', function() {
+    const q = this.value.toLowerCase().trim();
+    document.querySelectorAll('.searchable-table tbody tr').forEach(row => {
+      row.style.display = row.innerText.toLowerCase().includes(q) ? '' : 'none';
+    });
+  });
+}
+
+// Add / Edit / Disable Proposal Scope Modals
+function openAddScopeModal() {
+  const modal = document.getElementById('scopeCrudModal');
+  if (!modal) return;
+  document.getElementById('scopeCrudTitle').textContent = '+ Add New Proposal Service / Scope';
+  document.getElementById('scopeCrudSubmitBtn').textContent = 'Save New Service';
+  document.getElementById('sc_orig_code').value = '';
+  document.getElementById('sc_pf_code').value = '';
+  document.getElementById('sc_pf_name').value = '';
+  document.getElementById('sc_pf_category').value = document.getElementById('genNature')?.value || 'Tax Department (includes LOA and SEC)';
+  document.getElementById('sc_pf_sub_type').value = document.getElementById('genContractType')?.value || 'Tax Department Proposal';
+  document.getElementById('sc_pf_specialist').value = document.getElementById('genPreparedBy')?.value || 'Kayla';
+  document.getElementById('sc_pf_rate').value = '10000';
+  document.getElementById('sc_pf_freq').value = 'One-Time / Per Engagement';
+  document.getElementById('sc_pf_scope').value = '';
+  modal.style.display = 'flex';
+}
+
+function openEditScopeModal(btn) {
+  const modal = document.getElementById('scopeCrudModal');
+  if (!modal || !btn) return;
+  document.getElementById('scopeCrudTitle').textContent = 'Edit Proposal Service / Scope';
+  document.getElementById('scopeCrudSubmitBtn').textContent = 'Update Service';
+  document.getElementById('sc_orig_code').value = btn.getAttribute('data-code') || '';
+  document.getElementById('sc_pf_code').value = btn.getAttribute('data-code') || '';
+  document.getElementById('sc_pf_name').value = btn.getAttribute('data-name') || '';
+  document.getElementById('sc_pf_category').value = btn.getAttribute('data-category') || 'Tax Department (includes LOA and SEC)';
+  document.getElementById('sc_pf_sub_type').value = btn.getAttribute('data-subtype') || 'Tax Department Proposal';
+  document.getElementById('sc_pf_specialist').value = btn.getAttribute('data-specialist') || 'Kayla';
+  document.getElementById('sc_pf_rate').value = btn.getAttribute('data-rate') || '0';
+  document.getElementById('sc_pf_freq').value = btn.getAttribute('data-freq') || 'One-Time / Per Engagement';
+  document.getElementById('sc_pf_scope').value = btn.getAttribute('data-scope') || '';
+  modal.style.display = 'flex';
+}
+
+function closeScopeCrudModal() {
+  const modal = document.getElementById('scopeCrudModal');
+  if (modal) modal.style.display = 'none';
+}
+
+function openDisableScopeModal(btn) {
+  const modal = document.getElementById('scopeDisableConfirmModal');
+  if (!modal || !btn) return;
+  const code = btn.getAttribute('data-code') || '';
+  const name = btn.getAttribute('data-name') || code;
+  const mode = btn.getAttribute('data-mode') || 'disable';
+  const isDis = (mode === 'disable');
+
+  document.getElementById('sd_pf_code').value = code;
+  document.getElementById('sd_disable_mode').value = mode;
+  document.getElementById('sd_title').textContent = isDis ? 'Confirm Disable Service' : 'Confirm Re-Enable Service';
+  document.getElementById('sd_message').innerHTML = isDis
+    ? `Are you sure you want to disable <b>${name}</b> (<code>${code}</code>)?<br><br><span style="color:#64748b;font-size:12.5px;">Disabled services will be hidden from active proposal selection and cannot be checked, but can be re-enabled anytime via <b>Show Disabled</b>.</span>`
+    : `Are you sure you want to re-enable <b>${name}</b> (<code>${code}</code>) so it is available again in the Automated Proposal Generator?`;
+
+  const confirmBtn = document.getElementById('sd_confirm_btn');
+  confirmBtn.textContent = isDis ? 'Yes, Disable Service' : 'Yes, Re-Enable Service';
+  confirmBtn.style.background = isDis ? '#dc2626' : '#16a34a';
+  modal.style.display = 'flex';
+}
+
+function openMktSidebar() {
+  document.getElementById('mktSidebar')?.classList.add('open');
+  document.getElementById('mktSidebarBackdrop')?.classList.add('open');
+}
+function closeMktSidebar() {
+  document.getElementById('mktSidebar')?.classList.remove('open');
+  document.getElementById('mktSidebarBackdrop')?.classList.remove('open');
+}
+document.querySelectorAll('.mkt-nav-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (window.innerWidth <= 1024) closeMktSidebar();
+  });
+});
+
+function closeDisableScopeModal() {
+  const modal = document.getElementById('scopeDisableConfirmModal');
+  if (modal) modal.style.display = 'none';
+}
+
+// =========================================================================
+// LIVE INTERACTIVE CHARTS (Chart.js): Nature Donut + Monthly Proposal Trend
+// =========================================================================
+const mktNatureData = <?= json_encode(array_values($metrics['nature_breakdown'] ?? [])) ?>;
+const mktMonthlyData = <?= json_encode(array_values($metrics['monthly_trend'] ?? [])) ?>;
+const mktAllProposals = <?= json_encode(array_values(array_map(function($p) {
+    return [
+        'ref_no'      => (string)($p['ref_no'] ?? ''),
+        'created_at'  => (string)($p['created_at'] ?? ''),
+        'status'      => (string)($p['status'] ?? ''),
+        'nature'      => (string)($p['nature'] ?? ''),
+        'prepared_by' => (string)($p['prepared_by'] ?? ''),
+        'final_pf'    => (float)($p['final_pf'] ?? 0),
+    ];
+}, $store['proposals'] ?? []))) ?>;
+const mktCurrentYear = <?= json_encode((string)($metrics['trend_year'] ?? date('Y'))) ?>;
+const mktCurrentMonth = <?= json_encode(date('M')) ?>;
+let mktBarChart = null;
+let mktTrendMode = 'count';
+
+function classifyDealBucket(statusRaw) {
+  const s = String(statusRaw || '').toLowerCase();
+  if (s.includes('engaged') || s.includes('turned over') || s.includes('onboarding') || s.includes('won')) {
+    return 'engaged';
+  }
+  if (s.includes('declined') || s.includes('closed') || s.includes('lost') || s.includes('cancelled') || s.includes('rejected')) {
+    return 'closed';
+  }
+  return 'pending';
+}
+
+function initTrendFilterDropdowns() {
+  const yrSel = document.getElementById('trendFilterYear');
+  const natSel = document.getElementById('trendFilterNature');
+  const spSel = document.getElementById('trendFilterSpecialist');
+  if (!yrSel || !natSel || !spSel) return;
+
+  const years = new Set([mktCurrentYear]);
+  const natures = new Set();
+  const specs = new Set();
+  mktAllProposals.forEach(p => {
+    if (p.created_at && p.created_at.length >= 4) years.add(p.created_at.slice(0, 4));
+    if (p.nature) natures.add(p.nature);
+    if (p.prepared_by) specs.add(p.prepared_by);
+  });
+
+  [...years].sort().reverse().forEach(y => {
+    const opt = document.createElement('option');
+    opt.value = y;
+    opt.textContent = y;
+    if (y === mktCurrentYear) opt.selected = true;
+    yrSel.appendChild(opt);
+  });
+  [...natures].sort().forEach(n => {
+    const opt = document.createElement('option');
+    opt.value = n;
+    opt.textContent = n;
+    natSel.appendChild(opt);
+  });
+  [...specs].sort().forEach(s => {
+    const opt = document.createElement('option');
+    opt.value = s;
+    opt.textContent = s;
+    spSel.appendChild(opt);
+  });
+}
+
+function jumpFilterByNature(natureKey) {
+  switchMktTab('view-proposal-monitoring');
+  document.querySelectorAll('#monitoringTable tbody tr').forEach(row => {
+    const nat = row.getAttribute('data-nature') || '';
+    row.style.display = (!natureKey || natureKey === 'ALL' || nat.includes(natureKey)) ? '' : 'none';
+  });
+}
+
+function jumpFilterByMonth(ymStr) {
+  switchMktTab('view-proposal-monitoring');
+  document.querySelectorAll('#monitoringTable tbody tr').forEach(row => {
+    const ym = row.getAttribute('data-ym') || '';
+    row.style.display = (!ymStr || ym === ymStr) ? '' : 'none';
+  });
+}
+
+function filterMonitoringYear(yr) {
+  document.querySelectorAll('#monitoringTable tbody tr').forEach(row => {
+    const rYr = row.getAttribute('data-year') || '';
+    row.style.display = (yr === 'ALL' || rYr === yr) ? '' : 'none';
+  });
+}
+
+function setTrendMetric(mode) {
+  mktTrendMode = mode;
+  document.getElementById('btnTrendCount')?.classList.toggle('active', mode === 'count');
+  document.getElementById('btnTrendValue')?.classList.toggle('active', mode === 'value');
+  renderMonthlyTrendChart();
+}
+
+function renderNatureDonutChart() {
+  const ctx = document.getElementById('natureDonutChart');
+  if (!ctx || typeof Chart === 'undefined') return;
+  const labels = mktNatureData.map(d => d.name);
+  const counts = mktNatureData.map(d => Number(d.count || 0));
+  const colors = mktNatureData.map(d => d.color || '#3b82f6');
+  const total = counts.reduce((a, b) => a + b, 0);
+
+  new Chart(ctx, {
+    type: 'doughnut',
+    data: {
+      labels: total > 0 ? labels : ['No Proposals Yet'],
+      datasets: [{
+        data: total > 0 ? counts : [1],
+        backgroundColor: total > 0 ? colors : ['#e2e8f0'],
+        borderWidth: 2,
+        borderColor: '#ffffff',
+        hoverOffset: 6
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: true,
+      cutout: '66%',
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          enabled: total > 0,
+          callbacks: {
+            label: function(context) {
+              const item = mktNatureData[context.dataIndex];
+              if (!item) return '';
+              const pfStr = '₱' + Number(item.sum_pf || 0).toLocaleString('en-US');
+              return `${item.name}: ${item.count} (${item.pct}%) — ${pfStr}`;
+            }
+          }
+        }
+      },
+      onClick: function(evt, elements) {
+        if (total > 0 && elements.length > 0) {
+          const idx = elements[0].index;
+          const item = mktNatureData[idx];
+          if (item && item.key) jumpFilterByNature(item.key);
+        }
+      }
+    }
+  });
+}
+
+function renderMonthlyTrendChart() {
+  const ctx = document.getElementById('monthlyTrendChart');
+  if (!ctx || typeof Chart === 'undefined') return;
+  if (mktBarChart) mktBarChart.destroy();
+
+  const selYear = document.getElementById('trendFilterYear')?.value || mktCurrentYear;
+  const selNat  = document.getElementById('trendFilterNature')?.value || 'ALL';
+  const selSpec = document.getElementById('trendFilterSpecialist')?.value || 'ALL';
+  const showEng = document.getElementById('chkTrendEngaged')?.checked ?? true;
+  const showPen = document.getElementById('chkTrendPending')?.checked ?? true;
+  const showClo = document.getElementById('chkTrendClosed')?.checked ?? true;
+  const showLine = document.getElementById('chkTrendLine')?.checked ?? true;
+
+  const monthNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const buckets = monthNames.map((lbl, idx) => ({
+    label: lbl,
+    ym: (selYear !== 'ALL' ? selYear : mktCurrentYear) + '-' + String(idx + 1).padStart(2, '0'),
+    engaged: { count: 0, value: 0 },
+    pending: { count: 0, value: 0 },
+    closed:  { count: 0, value: 0 }
+  }));
+
+  let totEngC = 0, totEngV = 0, totPenC = 0, totPenV = 0, totCloC = 0, totCloV = 0;
+
+  mktAllProposals.forEach(p => {
+    const dt = String(p.created_at || '');
+    const yr = dt.length >= 4 ? dt.slice(0, 4) : '';
+    const mo = dt.length >= 7 ? parseInt(dt.slice(5, 7), 10) : 0;
+    if (selYear !== 'ALL' && yr !== selYear) return;
+    if (selNat !== 'ALL' && p.nature !== selNat) return;
+    if (selSpec !== 'ALL' && p.prepared_by !== selSpec) return;
+
+    const bKey = classifyDealBucket(p.status);
+    const pf = Number(p.final_pf || 0);
+    if (bKey === 'engaged') { totEngC++; totEngV += pf; }
+    else if (bKey === 'closed') { totCloC++; totCloV += pf; }
+    else { totPenC++; totPenV += pf; }
+
+    if (mo >= 1 && mo <= 12) {
+      buckets[mo - 1][bKey].count += 1;
+      buckets[mo - 1][bKey].value += pf;
+    }
+  });
+
+  const fmtVal = (c, v) => mktTrendMode === 'value' ? ('₱' + Math.round(v).toLocaleString('en-US')) : (c + ' deal' + (c === 1 ? '' : 's'));
+  const elEng = document.getElementById('sumEngagedVal');
+  const elPen = document.getElementById('sumPendingVal');
+  const elClo = document.getElementById('sumClosedVal');
+  const elConv = document.getElementById('sumConvRate');
+  if (elEng) elEng.textContent = fmtVal(totEngC, totEngV);
+  if (elPen) elPen.textContent = fmtVal(totPenC, totPenV);
+  if (elClo) elClo.textContent = fmtVal(totCloC, totCloV);
+  const totAll = totEngC + totPenC + totCloC;
+  if (elConv) elConv.textContent = (totAll > 0 ? Math.round((totEngC / totAll) * 100) : 0) + '%';
+
+  const datasets = [];
+  if (showEng) {
+    datasets.push({
+      label: 'Engaged',
+      data: buckets.map(b => mktTrendMode === 'value' ? b.engaged.value : b.engaged.count),
+      backgroundColor: '#10b981',
+      borderRadius: 4,
+      maxBarThickness: 18
+    });
+  }
+  if (showPen) {
+    datasets.push({
+      label: 'Pending',
+      data: buckets.map(b => mktTrendMode === 'value' ? b.pending.value : b.pending.count),
+      backgroundColor: '#3b82f6',
+      borderRadius: 4,
+      maxBarThickness: 18
+    });
+  }
+  if (showClo) {
+    datasets.push({
+      type: 'bar',
+      label: 'Closed',
+      data: buckets.map(b => mktTrendMode === 'value' ? b.closed.value : b.closed.count),
+      backgroundColor: '#ef4444',
+      borderRadius: 4,
+      maxBarThickness: 18,
+      order: 2
+    });
+  }
+  if (showLine) {
+    datasets.push({
+      type: 'line',
+      label: 'Trendline (Total)',
+      data: buckets.map(b => {
+        let sum = 0;
+        if (showEng) sum += (mktTrendMode === 'value' ? b.engaged.value : b.engaged.count);
+        if (showPen) sum += (mktTrendMode === 'value' ? b.pending.value : b.pending.count);
+        if (showClo) sum += (mktTrendMode === 'value' ? b.closed.value : b.closed.count);
+        return sum;
+      }),
+      borderColor: '#0f172a',
+      backgroundColor: 'rgba(15, 23, 42, 0.08)',
+      borderWidth: 2.2,
+      borderDash: [5, 4],
+      pointRadius: 3.5,
+      pointBackgroundColor: '#0f172a',
+      tension: 0.35,
+      fill: false,
+      order: 1
+    });
+  }
+
+  mktBarChart = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: monthNames,
+      datasets: datasets
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: {
+        y: {
+          beginAtZero: true,
+          ticks: {
+            precision: 0,
+            font: { size: 10 },
+            callback: function(v) {
+              return mktTrendMode === 'value' ? '₱' + Number(v).toLocaleString('en-US') : v;
+            }
+          },
+          grid: { color: '#f1f5f9' }
+        },
+        x: {
+          ticks: { font: { size: 10, weight: 'bold' } },
+          grid: { display: false }
+        }
+      },
+      plugins: {
+        legend: { display: true, position: 'bottom', labels: { boxWidth: 10, font: { size: 10.5 } } },
+        tooltip: {
+          callbacks: {
+            label: function(context) {
+              const m = buckets[context.dataIndex];
+              if (!m) return '';
+              if (context.dataset.type === 'line') {
+                const v = Number(context.raw || 0);
+                return mktTrendMode === 'value'
+                  ? `Trendline Total: ₱${Math.round(v).toLocaleString('en-US')}`
+                  : `Trendline Total: ${v} deal(s)`;
+              }
+              const key = context.dataset.label.toLowerCase();
+              const cell = m[key] || { count: 0, value: 0 };
+              const pfStr = '₱' + Number(cell.value || 0).toLocaleString('en-US');
+              return `${context.dataset.label}: ${cell.count} deal(s) — ${pfStr}`;
+            }
+          }
+        }
+      },
+      onClick: function(evt, elements) {
+        if (elements.length > 0 && selYear !== 'ALL') {
+          const m = buckets[elements[0].index];
+          if (m && m.ym) jumpFilterByMonth(m.ym);
+        }
+      }
+    }
+  });
+}
+
+// Dashboard Global Filters, Named Saved Presets & Section Visibility Options
+const MKT_DASH_PREFS_KEY = 'kmc_mkt_dash_prefs_v2_' + <?= json_encode((string)($me['email'] ?? 'default')) ?>;
+const MKT_DASH_PRESETS_KEY = 'kmc_mkt_dash_presets_v1_' + <?= json_encode((string)($me['email'] ?? 'default')) ?>;
+
+function initGlobalDashFilterDropdowns() {
+  const gYr = document.getElementById('dashGlobalYear');
+  const gNat = document.getElementById('dashGlobalNature');
+  const gSpec = document.getElementById('dashGlobalSpecialist');
+  if (!gYr || !gNat || !gSpec) return;
+
+  const years = new Set([mktCurrentYear]);
+  const natures = new Set();
+  const specs = new Set();
+  mktAllProposals.forEach(p => {
+    if (p.created_at && p.created_at.length >= 4) years.add(p.created_at.slice(0, 4));
+    if (p.nature) natures.add(p.nature);
+    if (p.prepared_by) specs.add(p.prepared_by);
+  });
+
+  [...years].sort().reverse().forEach(y => {
+    const o = document.createElement('option'); o.value = y; o.textContent = y; gYr.appendChild(o);
+  });
+  [...natures].sort().forEach(n => {
+    const o = document.createElement('option'); o.value = n; o.textContent = n; gNat.appendChild(o);
+  });
+  [...specs].sort().forEach(s => {
+    const o = document.createElement('option'); o.value = s; o.textContent = s; gSpec.appendChild(o);
+  });
+}
+
+function applyGlobalDashboardFilters() {
+  const gYr = document.getElementById('dashGlobalYear')?.value || 'ALL';
+  const gMo = document.getElementById('dashGlobalMonth')?.value || 'ALL';
+  const gNat = document.getElementById('dashGlobalNature')?.value || 'ALL';
+  const gSpec = document.getElementById('dashGlobalSpecialist')?.value || 'ALL';
+
+  // Sync Trend Analytics dropdowns with global filters
+  const tYr = document.getElementById('trendFilterYear');
+  const tNat = document.getElementById('trendFilterNature');
+  const tSpec = document.getElementById('trendFilterSpecialist');
+  if (tYr) tYr.value = gYr;
+  if (tNat) tNat.value = gNat;
+  if (tSpec) tSpec.value = gSpec;
+
+  let total = 0, forApp = 0, sent = 0, engaged = 0, totalVal = 0;
+  let pDraft = 0, pApp = 0, pSent = 0, pFollow = 0, pEng = 0, pDec = 0;
+
+  mktAllProposals.forEach(p => {
+    const dt = String(p.created_at || '');
+    const yr = dt.length >= 4 ? dt.slice(0, 4) : '';
+    const mo = dt.length >= 7 ? dt.slice(5, 7) : '';
+    if (gYr !== 'ALL' && yr !== gYr) return;
+    if (gMo !== 'ALL' && mo !== gMo) return;
+    if (gNat !== 'ALL' && p.nature !== gNat) return;
+    if (gSpec !== 'ALL' && p.prepared_by !== gSpec) return;
+
+    total++;
+    totalVal += Number(p.final_pf || 0);
+    const s = String(p.status || '').toLowerCase();
+    if (s.includes('engaged') || s.includes('turned over') || s.includes('onboarding') || s.includes('won')) {
+      engaged++; pEng++;
+    } else if (s.includes('declined') || s.includes('closed') || s.includes('lost') || s.includes('cancelled')) {
+      pDec++;
+    } else if (s.includes('follow')) {
+      pFollow++; sent++;
+    } else if (s.includes('sent') || s.includes('approved')) {
+      pSent++; sent++;
+    } else if (s.includes('pending') || s.includes('approval') || s.includes('for approval')) {
+      forApp++; pApp++;
+    } else {
+      pDraft++;
+    }
+  });
+
+  const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  setTxt('kpiValTotal', total.toLocaleString('en-US'));
+  setTxt('kpiValApproval', forApp.toLocaleString('en-US'));
+  setTxt('kpiValSent', sent.toLocaleString('en-US'));
+  setTxt('kpiValEngaged', engaged.toLocaleString('en-US'));
+  setTxt('kpiSubConv', (total > 0 ? ((engaged / total) * 100).toFixed(1) : '0.0') + '% conversion rate');
+  setTxt('kpiValQuotation', '₱' + Math.round(totalVal).toLocaleString('en-US'));
+  setTxt('pipeNumDraft', String(pDraft));
+  setTxt('pipeNumApproval', String(pApp));
+  setTxt('pipeNumSent', String(pSent));
+  setTxt('pipeNumFollowup', String(pFollow));
+  setTxt('pipeNumEngaged', String(pEng));
+  setTxt('pipeNumDeclined', String(pDec));
+
+  renderMonthlyTrendChart();
+}
+
+function captureCurrentDashState() {
+  const state = {
+    sections: {},
+    gYear: document.getElementById('dashGlobalYear')?.value || 'ALL',
+    gMonth: document.getElementById('dashGlobalMonth')?.value || 'ALL',
+    gNature: document.getElementById('dashGlobalNature')?.value || 'ALL',
+    gSpec: document.getElementById('dashGlobalSpecialist')?.value || 'ALL',
+    year: document.getElementById('trendFilterYear')?.value || mktCurrentYear,
+    nature: document.getElementById('trendFilterNature')?.value || 'ALL',
+    specialist: document.getElementById('trendFilterSpecialist')?.value || 'ALL',
+    engaged: document.getElementById('chkTrendEngaged')?.checked ?? true,
+    pending: document.getElementById('chkTrendPending')?.checked ?? true,
+    closed: document.getElementById('chkTrendClosed')?.checked ?? true,
+    trendline: document.getElementById('chkTrendLine')?.checked ?? true,
+    metric: mktTrendMode
+  };
+  document.querySelectorAll('.dash-sec-toggle').forEach(cb => { state.sections[cb.dataset.sec] = cb.checked; });
+  return state;
+}
+
+function applyDashStateObject(prefs) {
+  if (!prefs) return;
+  if (prefs.sections) {
+    document.querySelectorAll('.dash-sec-toggle').forEach(cb => {
+      if (cb.dataset.sec in prefs.sections) cb.checked = !!prefs.sections[cb.dataset.sec];
+    });
+  }
+  const setVal = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined) el.value = val; };
+  const setChk = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined) el.checked = !!val; };
+  setVal('dashGlobalYear', prefs.gYear ?? 'ALL');
+  setVal('dashGlobalMonth', prefs.gMonth ?? 'ALL');
+  setVal('dashGlobalNature', prefs.gNature ?? 'ALL');
+  setVal('dashGlobalSpecialist', prefs.gSpec ?? 'ALL');
+  setVal('trendFilterYear', prefs.year);
+  setVal('trendFilterNature', prefs.nature);
+  setVal('trendFilterSpecialist', prefs.specialist);
+  setChk('chkTrendEngaged', prefs.engaged);
+  setChk('chkTrendPending', prefs.pending);
+  setChk('chkTrendClosed', prefs.closed);
+  setChk('chkTrendLine', prefs.trendline);
+  if (prefs.metric === 'value' || prefs.metric === 'count') {
+    mktTrendMode = prefs.metric;
+    document.getElementById('btnTrendCount')?.classList.toggle('active', mktTrendMode === 'count');
+    document.getElementById('btnTrendValue')?.classList.toggle('active', mktTrendMode === 'value');
+  }
+  applyDashboardPrefs();
+  applyGlobalDashboardFilters();
+}
+
+function showSavedBadge(text) {
+  const badge = document.getElementById('dashPrefsSavedBadge');
+  if (badge) {
+    badge.textContent = text || '✓ Saved';
+    badge.style.display = 'inline-block';
+    setTimeout(() => { badge.style.display = 'none'; }, 2400);
+  }
+}
+
+function refreshDashPresetDropdown(selectedName = '') {
+  const sel = document.getElementById('dashPresetSelect');
+  if (!sel) return;
+  sel.innerHTML = '<option value="">Saved Filter Views...</option>';
+  try {
+    const map = JSON.parse(localStorage.getItem(MKT_DASH_PRESETS_KEY) || '{}');
+    Object.keys(map).sort().forEach(name => {
+      const o = document.createElement('option');
+      o.value = name;
+      o.textContent = '★ ' + name;
+      if (name === selectedName) o.selected = true;
+      sel.appendChild(o);
+    });
+  } catch (e) {}
+}
+
+function saveNamedDashPreset() {
+  const name = prompt('Enter a name for this saved Dashboard filter view (e.g., "2026 Engaged Only"):');
+  if (!name || !name.trim()) return;
+  const clean = name.trim();
+  try {
+    const map = JSON.parse(localStorage.getItem(MKT_DASH_PRESETS_KEY) || '{}');
+    map[clean] = captureCurrentDashState();
+    localStorage.setItem(MKT_DASH_PRESETS_KEY, JSON.stringify(map));
+    refreshDashPresetDropdown(clean);
+    showSavedBadge('✓ Preset "' + clean + '" Saved');
+  } catch (e) {}
+}
+
+function loadNamedDashPreset(name) {
+  if (!name) return;
+  try {
+    const map = JSON.parse(localStorage.getItem(MKT_DASH_PRESETS_KEY) || '{}');
+    if (map[name]) {
+      applyDashStateObject(map[name]);
+      showSavedBadge('✓ Loaded "' + name + '"');
+    }
+  } catch (e) {}
+}
+
+function deleteNamedDashPreset() {
+  const sel = document.getElementById('dashPresetSelect');
+  const name = sel?.value || '';
+  if (!name) { alert('Select a saved preset from the dropdown first.'); return; }
+  if (!confirm('Delete saved filter view "' + name + '"?')) return;
+  try {
+    const map = JSON.parse(localStorage.getItem(MKT_DASH_PRESETS_KEY) || '{}');
+    delete map[name];
+    localStorage.setItem(MKT_DASH_PRESETS_KEY, JSON.stringify(map));
+    refreshDashPresetDropdown('');
+    showSavedBadge('Preset Deleted');
+  } catch (e) {}
+}
+
+function applyDashboardPrefs() {
+  const secState = {};
+  document.querySelectorAll('.dash-sec-toggle').forEach(cb => {
+    secState[cb.dataset.sec] = cb.checked;
+  });
+  const elKpi = document.getElementById('dashSecKpi');
+  const elNat = document.getElementById('dashSecNature');
+  const elTrend = document.getElementById('dashSecTrend');
+  const elPipe = elTrend?.previousElementSibling;
+  const elBot = document.getElementById('dashSecBottom');
+  const elMid = document.getElementById('dashSecMid');
+
+  if (elKpi) elKpi.style.display = secState.kpi ? '' : 'none';
+  if (elNat) elNat.style.display = secState.nature ? '' : 'none';
+  if (elPipe) elPipe.style.display = secState.pipeline ? '' : 'none';
+  if (elTrend) elTrend.style.display = secState.trend ? '' : 'none';
+  if (elBot) elBot.style.display = secState.bottom ? '' : 'none';
+  if (elMid) {
+    const anyMid = secState.nature || secState.pipeline || secState.trend;
+    elMid.style.display = anyMid ? '' : 'none';
+    elMid.style.gridTemplateColumns = (!secState.nature && (secState.pipeline || secState.trend)) ? '1fr' : '';
+  }
+}
+
+function saveDashboardPrefs() {
+  try { localStorage.setItem(MKT_DASH_PREFS_KEY, JSON.stringify(captureCurrentDashState())); } catch (e) {}
+  showSavedBadge('✓ Default Saved');
+}
+
+function loadDashboardPrefs() {
+  try {
+    const raw = localStorage.getItem(MKT_DASH_PREFS_KEY);
+    if (!raw) return;
+    applyDashStateObject(JSON.parse(raw));
+  } catch (e) {}
+}
+
+function resetDashboardPrefs() {
+  try { localStorage.removeItem(MKT_DASH_PREFS_KEY); } catch (e) {}
+  document.querySelectorAll('.dash-sec-toggle').forEach(cb => { cb.checked = true; });
+  const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
+  const setChk = (id, val) => { const el = document.getElementById(id); if (el) el.checked = val; };
+  setVal('dashGlobalYear', 'ALL');
+  setVal('dashGlobalMonth', 'ALL');
+  setVal('dashGlobalNature', 'ALL');
+  setVal('dashGlobalSpecialist', 'ALL');
+  setVal('dashPresetSelect', '');
+  setVal('trendFilterYear', mktCurrentYear);
+  setVal('trendFilterNature', 'ALL');
+  setVal('trendFilterSpecialist', 'ALL');
+  setChk('chkTrendEngaged', true);
+  setChk('chkTrendPending', true);
+  setChk('chkTrendClosed', true);
+  setChk('chkTrendLine', true);
+  mktTrendMode = 'count';
+  document.getElementById('btnTrendCount')?.classList.add('active');
+  document.getElementById('btnTrendValue')?.classList.remove('active');
+  applyDashboardPrefs();
+  applyGlobalDashboardFilters();
+}
+
+initGlobalDashFilterDropdowns();
+initTrendFilterDropdowns();
+refreshDashPresetDropdown();
+loadDashboardPrefs();
+applyDashboardPrefs();
+renderNatureDonutChart();
+renderMonthlyTrendChart();
+</script>
+
+<!-- Modal: Add / Edit Proposal Service / Scope -->
+<div id="scopeCrudModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.58);z-index:9999;align-items:center;justify-content:center;padding:16px;">
+  <div style="background:#fff;border-radius:14px;max-width:600px;width:100%;box-shadow:0 20px 50px rgba(15,23,42,0.28);overflow:hidden;">
+    <div style="background:#0d1e3a;color:#fff;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;">
+      <h3 id="scopeCrudTitle" style="margin:0;font-size:16px;font-weight:800;">+ Add New Proposal Service / Scope</h3>
+      <button type="button" onclick="closeScopeCrudModal()" style="background:none;border:none;color:#cbd5e1;font-size:22px;cursor:pointer;line-height:1;">&times;</button>
+    </div>
+    <form method="post" style="padding:18px 20px;">
+      <input type="hidden" name="mkt_action" value="save_proposal_scope">
+      <input type="hidden" name="return_tab" value="view-create-proposal">
+      <input type="hidden" name="orig_code" id="sc_orig_code" value="">
+
+      <div class="form-grid" style="grid-template-columns:1fr 1fr;gap:12px;">
+        <div class="f-group">
+          <label>Service Code <small style="color:#64748b;">(auto if blank)</small></label>
+          <input type="text" name="pf_code" id="sc_pf_code" placeholder="e.g. PF-TAX-099">
+        </div>
+        <div class="f-group">
+          <label>Standard Professional Fee (&#8369;) *</label>
+          <input type="number" step="0.01" min="0" name="pf_rate" id="sc_pf_rate" required value="10000">
+        </div>
+        <div class="f-group" style="grid-column:1 / -1;">
+          <label>Service / Scope Title *</label>
+          <input type="text" name="pf_name" id="sc_pf_name" required placeholder="e.g. BIR LOA Settlement &amp; Reconciliation">
+        </div>
+        <div class="f-group">
+          <label>Nature of Proposal *</label>
+          <select name="pf_category" id="sc_pf_category" required>
+            <option value="Audit">Audit</option>
+            <option value="Tax Department (includes LOA and SEC)">Tax Department (includes LOA and SEC)</option>
+            <option value="Monthly">Monthly</option>
+          </select>
+        </div>
+        <div class="f-group">
+          <label>Contract / Proposal Type *</label>
+          <select name="pf_sub_type" id="sc_pf_sub_type" required>
+            <option value="Audit Contract">Audit Contract</option>
+            <option value="Tax Department Proposal">Tax Department Proposal</option>
+            <option value="SEC Proposal">SEC Proposal</option>
+            <option value="Monthly Retainers Contract">Monthly Retainers Contract</option>
+          </select>
+        </div>
+        <div class="f-group">
+          <label>Default Specialist</label>
+          <select name="pf_specialist" id="sc_pf_specialist">
+            <option value="Angel">Angel</option>
+            <option value="Sheila">Sheila</option>
+            <option value="Beyonce">Beyonce</option>
+            <option value="Kayla">Kayla</option>
+          </select>
+        </div>
+        <div class="f-group">
+          <label>Billing Frequency</label>
+          <input type="text" name="pf_freq" id="sc_pf_freq" placeholder="e.g. Monthly Retainer / One-Time" value="One-Time / Per Engagement">
+        </div>
+        <div class="f-group" style="grid-column:1 / -1;">
+          <label>Scope of Work Description</label>
+          <textarea name="pf_scope" id="sc_pf_scope" rows="3" placeholder="Detailed scope of work included in this proposal service..."></textarea>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px;padding-top:12px;border-top:1px solid #e2e8f0;">
+        <button type="button" onclick="closeScopeCrudModal()" style="padding:8px 16px;border-radius:7px;border:1px solid #cbd5e1;background:#f8fafc;color:#334155;font-weight:700;cursor:pointer;">Cancel</button>
+        <button type="submit" class="btn" id="scopeCrudSubmitBtn" style="padding:8px 18px;">Save Service</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal: Confirmation to Disable / Re-Enable Proposal Service -->
+<div id="scopeDisableConfirmModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.58);z-index:9999;align-items:center;justify-content:center;padding:16px;">
+  <div style="background:#fff;border-radius:14px;max-width:440px;width:100%;box-shadow:0 20px 50px rgba(15,23,42,0.28);overflow:hidden;">
+    <div style="background:#7f1d1d;color:#fff;padding:15px 20px;display:flex;justify-content:space-between;align-items:center;">
+      <h3 id="sd_title" style="margin:0;font-size:15.5px;font-weight:800;">Confirm Disable Service</h3>
+      <button type="button" onclick="closeDisableScopeModal()" style="background:none;border:none;color:#fecaca;font-size:22px;cursor:pointer;line-height:1;">&times;</button>
+    </div>
+    <form method="post" style="padding:18px 20px;">
+      <input type="hidden" name="mkt_action" value="toggle_disable_proposal_scope">
+      <input type="hidden" name="return_tab" value="view-create-proposal">
+      <input type="hidden" name="pf_code" id="sd_pf_code" value="">
+      <input type="hidden" name="disable_mode" id="sd_disable_mode" value="disable">
+
+      <div id="sd_message" style="font-size:13.5px;color:#0f172a;line-height:1.55;margin-bottom:18px;"></div>
+
+      <div style="display:flex;justify-content:flex-end;gap:10px;padding-top:12px;border-top:1px solid #e2e8f0;">
+        <button type="button" onclick="closeDisableScopeModal()" style="padding:8px 16px;border-radius:7px;border:1px solid #cbd5e1;background:#f8fafc;color:#334155;font-weight:700;cursor:pointer;">Cancel</button>
+        <button type="submit" id="sd_confirm_btn" style="padding:8px 18px;border-radius:7px;border:none;background:#dc2626;color:#fff;font-weight:800;cursor:pointer;">Yes, Disable Service</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+// MKT-G4: Pre-fill Proposal Generator form when selecting an existing proposal to edit
+const KMC_PROPOSALS_MAP = <?= json_encode(array_values(array_map(function($p) {
+    return [
+        'ref_no'        => (string)($p['ref_no'] ?? ''),
+        'client_id'     => (string)($p['client_id'] ?? ''),
+        'client_name'   => (string)($p['client_name'] ?? ''),
+        'nature'        => (string)($p['nature'] ?? ''),
+        'contract_type' => (string)($p['contract_type'] ?? ''),
+        'prepared_by'   => (string)($p['prepared_by'] ?? ''),
+        'service_codes' => is_array($p['service_codes'] ?? null) ? array_values($p['service_codes']) : [],
+        'standard_pf'   => (float)($p['standard_pf'] ?? 0),
+        'final_pf'      => (float)($p['final_pf'] ?? 0),
+        'is_negotiated' => !empty($p['is_negotiated']),
+    ];
+}, $store['proposals'] ?? [])), JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?: '[]' ?>;
+
+window.prefillProposalForEdit = function(refNo) {
+  const rec = KMC_PROPOSALS_MAP.find(p => p.ref_no === refNo);
+  const negEl = document.getElementById('genNegotiatedPf');
+  const chks = document.querySelectorAll('.pf-service-chk');
+  if (!rec) {
+    chks.forEach(c => { c.checked = false; });
+    if (negEl) negEl.value = '';
+    if (typeof recalcProposalPF === 'function') recalcProposalPF();
+    return;
+  }
+  const cidEl = document.getElementById('genClientId');
+  if (cidEl) {
+    if (rec.client_id) {
+      cidEl.value = rec.client_id;
+    }
+    if (!cidEl.value && rec.client_name) {
+      for (const opt of cidEl.options) {
+        if (opt.text.toLowerCase().includes(rec.client_name.toLowerCase())) {
+          cidEl.value = opt.value;
+          break;
+        }
+      }
+    }
+  }
+  const natEl = document.getElementById('genNature') || document.querySelector('select[name="nature"]');
+  if (natEl && rec.nature) natEl.value = rec.nature;
+  const ctEl = document.getElementById('genContractType') || document.querySelector('select[name="contract_type"]');
+  if (ctEl && rec.contract_type) ctEl.value = rec.contract_type;
+  const spEl = document.getElementById('genSpecialist') || document.querySelector('select[name="prepared_by"]');
+  if (spEl && rec.prepared_by) spEl.value = rec.prepared_by;
+
+  const codeSet = new Set(rec.service_codes || []);
+  chks.forEach(c => {
+    if (!c.disabled) c.checked = codeSet.has(c.value);
+  });
+  if (negEl) {
+    negEl.value = (rec.is_negotiated || rec.final_pf !== rec.standard_pf) ? rec.final_pf : '';
+  }
+  if (typeof recalcProposalPF === 'function') recalcProposalPF();
+};
+</script>
+</body>
+</html>

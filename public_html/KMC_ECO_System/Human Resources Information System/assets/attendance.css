@@ -1,0 +1,36 @@
+.location-permission-card{padding:22px;margin-bottom:18px;display:grid;grid-template-columns:1fr auto;gap:18px;align-items:center}.location-state{display:flex;align-items:flex-start;gap:13px}.location-state-icon{width:44px;height:44px;border-radius:12px;background:#e8f2ff;color:#2563eb;display:grid;place-items:center;font-size:22px}.location-state h3{margin:0 0 4px;font-size:16px}.location-state p{margin:0;color:var(--text-muted);font-size:12.5px;line-height:1.5}.location-required{display:inline-flex;margin-top:8px;padding:4px 9px;border-radius:999px;background:#fff7ed;color:#b45309;font-size:11px;font-weight:800}.client-visit-controls{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}.visit-remarks-field{display:flex;flex-direction:column;gap:5px;min-width:250px}.visit-remarks-field span{font-size:11px;font-weight:800;color:var(--text-muted);text-transform:uppercase}.visit-remarks-field input{padding:10px 12px;border:1px solid var(--border);border-radius:7px}.location-readout{font-size:12px;color:var(--text-muted);margin-top:7px}.visit-time-cell{vertical-align:top;padding:12px 14px}.visit-time-text{font-size:13.5px;font-weight:700;color:var(--text-dark,#0f172a);margin-bottom:3px;line-height:1.2}.visit-municipality{font-size:13px;font-weight:600;color:#334155;margin-bottom:4px;line-height:1.3}.visit-location-links{margin-top:2px}.visit-time-cell a,.visit-location-links a{color:#2563eb;text-decoration:none;font-size:12px;font-weight:600}.visit-location-links a:hover{text-decoration:underline;color:#1d4ed8}.visit-pending{display:inline-block;padding:3px 8px;border-radius:6px;background:#fef3c7;color:#b45309;font-weight:700;font-size:12px}.geo-warning{display:none;margin-top:10px;padding:10px 12px;border-radius:8px;background:#fef2f2;color:#b91c1c;font-size:12px;font-weight:700}.geo-warning.show{display:block}
+@media(max-width:760px){.location-permission-card{grid-template-columns:1fr}.client-visit-controls{width:100%}.visit-remarks-field{width:100%;min-width:0}.client-visit-controls .btn-primary,.client-visit-controls .btn-secondary{flex:1}.client-visit-table{min-width:780px}}
+
+
+/* Attendance Top Tabs & Request for OT */
+.attendance-top-header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:16px;margin-bottom:20px}
+.attendance-title-block h1{font-size:24px;font-weight:800;color:var(--text-dark,#0f172a);margin:0 0 4px}
+.attendance-title-block p{font-size:13.5px;color:var(--text-muted,#64748b);margin:0}
+.attendance-tabs-nav{display:inline-flex;gap:6px;background:#f1f5f9;padding:5px;border-radius:12px;border:1px solid #e2e8f0}
+.attendance-tab-btn{display:inline-flex;align-items:center;gap:7px;padding:8px 16px;border-radius:9px;border:none;background:transparent;color:#64748b;font-size:13px;font-weight:700;cursor:pointer;transition:all 0.2s ease}
+.attendance-tab-btn:hover{color:#0f172a}
+.attendance-tab-btn.active{background:#ffffff;color:#2563eb;box-shadow:0 1px 4px rgba(0,0,0,0.08);font-weight:800}
+.attendance-tab-pane{display:none}
+.attendance-tab-pane.active{display:block}
+.ot-layout-grid{display:grid;grid-template-columns:380px 1fr;gap:20px;margin-top:18px}
+@media(max-width:1024px){.ot-layout-grid{grid-template-columns:1fr}}
+.ot-form-card{background:#ffffff;border-radius:14px;border:1px solid #e2e8f0;padding:22px;box-shadow:0 1px 3px rgba(0,0,0,0.04)}
+.ot-form-card h3{font-size:17px;font-weight:800;color:#0f172a;margin:0 0 6px}
+.ot-form-card p{font-size:12.5px;color:#64748b;margin:0 0 18px;line-height:1.4}
+.ot-form-group{margin-bottom:14px}
+.ot-form-group label{display:block;font-size:11.5px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.3px;margin-bottom:6px}
+.ot-form-group input,.ot-form-group textarea,.ot-form-group select{width:100%;padding:9px 12px;border-radius:8px;border:1px solid #cbd5e1;font-size:13.5px;color:#0f172a;background:#fff;transition:border-color 0.15s;box-sizing:border-box}
+.ot-form-group input:focus,.ot-form-group textarea:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,0.12)}
+.ot-time-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ot-hours-input-wrap{position:relative;display:flex;align-items:center}
+.ot-hours-unit{position:absolute;right:12px;font-size:12.5px;font-weight:700;color:#64748b;pointer-events:none}
+.ot-quick-pills{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.ot-quick-pill{padding:3px 9px;border-radius:999px;border:1px solid #e2e8f0;background:#f8fafc;color:#475569;font-size:11.5px;font-weight:700;cursor:pointer;transition:all 0.15s}
+.ot-quick-pill:hover{background:#eff6ff;border-color:#93c5fd;color:#2563eb}
+.ot-status-badge{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:700}
+.ot-status-approved{background:#ecfdf5;color:#059669}
+.ot-status-pending{background:#fffbeb;color:#d97706}
+.ot-status-rejected{background:#fef2f2;color:#dc2626}
+.ot-alert{display:none;padding:10px 14px;border-radius:8px;font-size:13px;font-weight:600;margin-bottom:14px}
+.ot-alert.success{display:block;background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0}
+.ot-alert.error{display:block;background:#fef2f2;color:#991b1b;border:1px solid #fecaca}

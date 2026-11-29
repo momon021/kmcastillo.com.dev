@@ -1,0 +1,185 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+3    package="com.kmcastillo.inventory"
+4    android:versionCode="2"
+5    android:versionName="2.0.0" >
+6
+7    <uses-sdk
+8        android:minSdkVersion="28"
+9        android:targetSdkVersion="35" />
+10
+11    <!-- Network & Connectivity -->
+12    <uses-permission android:name="android.permission.INTERNET" />
+12-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:6:5-67
+12-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:6:22-64
+13    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+13-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:7:5-79
+13-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:7:22-76
+14
+15    <!-- Camera & Gallery for Stock In / Stock Out Photo Attachments -->
+16    <uses-permission android:name="android.permission.CAMERA" />
+16-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:10:5-65
+16-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:10:22-62
+17    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+17-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:11:5-76
+17-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:11:22-73
+18    <uses-permission
+18-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:12:5-107
+19        android:name="android.permission.READ_EXTERNAL_STORAGE"
+19-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:12:22-77
+20        android:maxSdkVersion="32" />
+20-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:12:78-104
+21
+22    <uses-feature
+22-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:13:5-85
+23        android:name="android.hardware.camera"
+23-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:13:19-57
+24        android:required="false" />
+24-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:13:58-82
+25    <uses-feature
+25-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:14:5-95
+26        android:name="android.hardware.camera.autofocus"
+26-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:14:19-67
+27        android:required="false" />
+27-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:14:68-92
+28
+29    <!-- Mobile & Tablet Push / System Tray Notifications -->
+30    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+30-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:17:5-77
+30-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:17:22-74
+31    <uses-permission android:name="android.permission.VIBRATE" />
+31-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:18:5-66
+31-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:18:22-63
+32    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+32-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:19:5-81
+32-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:19:22-78
+33
+34    <!-- Biometric Login (Fingerprint & Face Unlock on Mobile / Tablet) -->
+35    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+35-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:22:5-72
+35-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:22:22-69
+36    <uses-permission android:name="android.permission.USE_FINGERPRINT" />
+36-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:23:5-74
+36-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:23:22-71
+37
+38    <permission
+38-->[androidx.core:core:1.9.0] C:\Users\climg\.gradle\caches\8.13\transforms\00eeb73d329f60914ee7cf1a9183d8d3\transformed\core-1.9.0\AndroidManifest.xml:22:5-24:47
+39        android:name="com.kmcastillo.inventory.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+39-->[androidx.core:core:1.9.0] C:\Users\climg\.gradle\caches\8.13\transforms\00eeb73d329f60914ee7cf1a9183d8d3\transformed\core-1.9.0\AndroidManifest.xml:23:9-81
+40        android:protectionLevel="signature" />
+40-->[androidx.core:core:1.9.0] C:\Users\climg\.gradle\caches\8.13\transforms\00eeb73d329f60914ee7cf1a9183d8d3\transformed\core-1.9.0\AndroidManifest.xml:24:9-44
+41
+42    <uses-permission android:name="com.kmcastillo.inventory.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
+42-->[androidx.core:core:1.9.0] C:\Users\climg\.gradle\caches\8.13\transforms\00eeb73d329f60914ee7cf1a9183d8d3\transformed\core-1.9.0\AndroidManifest.xml:26:5-97
+42-->[androidx.core:core:1.9.0] C:\Users\climg\.gradle\caches\8.13\transforms\00eeb73d329f60914ee7cf1a9183d8d3\transformed\core-1.9.0\AndroidManifest.xml:26:22-94
+43
+44    <application
+44-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:25:5-70:19
+45        android:allowBackup="true"
+45-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:26:9-35
+46        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
+46-->[androidx.core:core:1.9.0] C:\Users\climg\.gradle\caches\8.13\transforms\00eeb73d329f60914ee7cf1a9183d8d3\transformed\core-1.9.0\AndroidManifest.xml:28:18-86
+47        android:debuggable="true"
+48        android:extractNativeLibs="false"
+49        android:icon="@mipmap/ic_launcher"
+49-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:27:9-43
+50        android:label="KM Castillo Inventory"
+50-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:29:9-46
+51        android:roundIcon="@mipmap/ic_launcher_round"
+51-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:28:9-54
+52        android:supportsRtl="true"
+52-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:30:9-35
+53        android:theme="@style/Theme.AppCompat.NoActionBar"
+53-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:32:9-59
+54        android:usesCleartextTraffic="true" >
+54-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:31:9-44
+55        <activity
+55-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:34:9-43:20
+56            android:name="com.kmcastillo.inventory.MainActivity"
+56-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:35:13-41
+57            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+57-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:37:13-87
+58            android:exported="true"
+58-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:36:13-36
+59            android:windowSoftInputMode="adjustResize" >
+59-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:38:13-55
+60            <intent-filter>
+60-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:39:13-42:29
+61                <action android:name="android.intent.action.MAIN" />
+61-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:40:17-69
+61-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:40:25-66
+62
+63                <category android:name="android.intent.category.LAUNCHER" />
+63-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:41:17-77
+63-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:41:27-74
+64            </intent-filter>
+65        </activity>
+66
+67        <!-- Background Alert Service (Runs even when app is closed / not open) -->
+68        <service
+68-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:46:9-49:39
+69            android:name="com.kmcastillo.inventory.BackgroundAlertJobService"
+69-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:47:13-54
+70            android:exported="true"
+70-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:49:13-36
+71            android:permission="android.permission.BIND_JOB_SERVICE" />
+71-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:48:13-69
+72
+73        <receiver
+73-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:51:9-58:20
+74            android:name="com.kmcastillo.inventory.BootReceiver"
+74-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:52:13-41
+75            android:exported="true" >
+75-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:53:13-36
+76            <intent-filter>
+76-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:54:13-57:29
+77                <action android:name="android.intent.action.BOOT_COMPLETED" />
+77-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:55:17-79
+77-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:55:25-76
+78                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+78-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:56:17-84
+78-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:56:25-81
+79            </intent-filter>
+80        </receiver>
+81
+82        <!-- FileProvider for Camera Photo Capture on Stock In / Stock Out -->
+83        <provider
+84            android:name="androidx.core.content.FileProvider"
+84-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:62:13-62
+85            android:authorities="com.kmcastillo.inventory.fileprovider"
+85-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:63:13-64
+86            android:exported="false"
+86-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:64:13-37
+87            android:grantUriPermissions="true" >
+87-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:65:13-47
+88            <meta-data
+88-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:66:13-68:54
+89                android:name="android.support.FILE_PROVIDER_PATHS"
+89-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:67:17-67
+90                android:resource="@xml/file_paths" />
+90-->C:\xampp\htdocs\KM Website\Inventory System\Tire_Inventory\android_apk\app\src\main\AndroidManifest.xml:68:17-51
+91        </provider>
+92        <provider
+92-->[androidx.emoji2:emoji2:1.2.0] C:\Users\climg\.gradle\caches\8.13\transforms\4d2453fdc4c3c668e840984901fbd925\transformed\emoji2-1.2.0\AndroidManifest.xml:24:9-32:20
+93            android:name="androidx.startup.InitializationProvider"
+93-->[androidx.emoji2:emoji2:1.2.0] C:\Users\climg\.gradle\caches\8.13\transforms\4d2453fdc4c3c668e840984901fbd925\transformed\emoji2-1.2.0\AndroidManifest.xml:25:13-67
+94            android:authorities="com.kmcastillo.inventory.androidx-startup"
+94-->[androidx.emoji2:emoji2:1.2.0] C:\Users\climg\.gradle\caches\8.13\transforms\4d2453fdc4c3c668e840984901fbd925\transformed\emoji2-1.2.0\AndroidManifest.xml:26:13-68
+95            android:exported="false" >
+95-->[androidx.emoji2:emoji2:1.2.0] C:\Users\climg\.gradle\caches\8.13\transforms\4d2453fdc4c3c668e840984901fbd925\transformed\emoji2-1.2.0\AndroidManifest.xml:27:13-37
+96            <meta-data
+96-->[androidx.emoji2:emoji2:1.2.0] C:\Users\climg\.gradle\caches\8.13\transforms\4d2453fdc4c3c668e840984901fbd925\transformed\emoji2-1.2.0\AndroidManifest.xml:29:13-31:52
+97                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+97-->[androidx.emoji2:emoji2:1.2.0] C:\Users\climg\.gradle\caches\8.13\transforms\4d2453fdc4c3c668e840984901fbd925\transformed\emoji2-1.2.0\AndroidManifest.xml:30:17-75
+98                android:value="androidx.startup" />
+98-->[androidx.emoji2:emoji2:1.2.0] C:\Users\climg\.gradle\caches\8.13\transforms\4d2453fdc4c3c668e840984901fbd925\transformed\emoji2-1.2.0\AndroidManifest.xml:31:17-49
+99            <meta-data
+99-->[androidx.lifecycle:lifecycle-process:2.4.1] C:\Users\climg\.gradle\caches\8.13\transforms\bf9829fca42290e1bbf97ad48fa7b15f\transformed\lifecycle-process-2.4.1\AndroidManifest.xml:31:13-33:52
+100                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+100-->[androidx.lifecycle:lifecycle-process:2.4.1] C:\Users\climg\.gradle\caches\8.13\transforms\bf9829fca42290e1bbf97ad48fa7b15f\transformed\lifecycle-process-2.4.1\AndroidManifest.xml:32:17-78
+101                android:value="androidx.startup" />
+101-->[androidx.lifecycle:lifecycle-process:2.4.1] C:\Users\climg\.gradle\caches\8.13\transforms\bf9829fca42290e1bbf97ad48fa7b15f\transformed\lifecycle-process-2.4.1\AndroidManifest.xml:33:17-49
+102        </provider>
+103    </application>
+104
+105</manifest>

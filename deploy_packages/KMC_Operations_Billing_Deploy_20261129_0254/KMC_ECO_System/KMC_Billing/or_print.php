@@ -1,0 +1,96 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/../KMC_Operations/ops_engine.php';
+
+$me  = ops_require_user();
+$pdo = ops_db();
+
+$payId = (int)($_GET['id'] ?? 0);
+if ($payId <= 0) {
+    http_response_code(400);
+    exit('Invalid Payment Receipt ID.');
+}
+
+$st = $pdo->prepare("
+    SELECT bp.*, c.name AS client_name, c.client_code, c.tin, c.address,
+           b.description, b.total_fee, b.amount_paid, b.service_line
+    FROM billing_payments bp
+    JOIN ops_clients c ON c.id = bp.client_id
+    JOIN ops_billing_ledger b ON b.id = bp.billing_id
+    WHERE bp.id = ?
+    LIMIT 1
+");
+$st->execute([$payId]);
+$rec = $st->fetch(PDO::FETCH_ASSOC);
+if (!$rec) {
+    http_response_code(404);
+    exit('Payment receipt not found.');
+}
+$remBal = max(0, (float)$rec['total_fee'] - (float)$rec['amount_paid']);
+?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Receipt <?=ops_e($rec['or_reference'])?> — K.M. Castillo Tax &amp; Accounting Services</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; background: #f1f5f9; font-family: 'Segoe UI', -apple-system, sans-serif; color: #0f172a; }
+    .bar { max-width: 720px; margin: 0 auto 14px; display: flex; justify-content: space-between; }
+    .btn { padding: 8px 14px; border-radius: 8px; border: 1px solid #cbd5e1; background: #fff; color: #0f172a; font-size: 13px; font-weight: 700; cursor: pointer; text-decoration: none; }
+    .btn-pri { background: #15803d; border-color: #15803d; color: #fff; }
+    .card { max-width: 720px; margin: 0 auto; background: #fff; border: 1px solid #cbd5e1; border-radius: 12px; padding: 30px 34px; box-shadow: 0 10px 30px rgba(15,23,42,0.08); }
+    .head { display: flex; justify-content: space-between; border-bottom: 2px solid #0b132b; padding-bottom: 14px; margin-bottom: 18px; }
+    .head h1 { margin: 0; font-size: 17px; color: #0b132b; }
+    .head p { margin: 3px 0 0; font-size: 12px; color: #475569; }
+    .tag { text-align: right; }
+    .tag h2 { margin: 0; font-size: 18px; color: #15803d; letter-spacing: 0.04em; }
+    .row { display: flex; justify-content: space-between; padding: 9px 0; border-bottom: 1px solid #f1f5f9; font-size: 13.5px; }
+    .amt-box { margin: 18px 0; padding: 14px 18px; background: #f0fdf4; border: 1px solid #86efac; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; }
+    .amt-box b { font-size: 22px; color: #15803d; }
+    @media print { body { background: #fff; padding: 0; } .bar { display: none; } .card { border: none; box-shadow: none; } }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <a class="btn" href="index.php#view-collections">← Back to KMC Billing</a>
+    <button type="button" class="btn btn-pri" onclick="window.print()">🖨️ Print Receipt</button>
+  </div>
+  <div class="card">
+    <div class="head">
+      <div>
+        <h1>K.M. CASTILLO TAX AND ACCOUNTING SERVICES</h1>
+        <p>Billing &amp; Collection · Official Payment Acknowledgement</p>
+      </div>
+      <div class="tag">
+        <h2>PAYMENT RECEIPT</h2>
+        <div style="font-size:12.5px;margin-top:3px;"><b>OR / Ref:</b> <?=ops_e($rec['or_reference'])?></div>
+        <div style="font-size:12px;color:#475569;"><b>Date:</b> <?=ops_e(date('M j, Y', strtotime((string)$rec['payment_date'])))?></div>
+      </div>
+    </div>
+
+    <div class="row"><span>Received From</span><b><?=ops_e($rec['client_name'])?> (<?=ops_e($rec['client_code'])?>)</b></div>
+    <?php if (!empty($rec['tin'])): ?><div class="row"><span>TIN</span><span><?=ops_e($rec['tin'])?></span></div><?php endif; ?>
+    <div class="row"><span>SOA Reference</span><b><?=ops_e($rec['soa_no'])?></b></div>
+    <div class="row"><span>Service Line &amp; Description</span><span><?=ops_e($rec['service_line'])?> — <?=ops_e($rec['description'])?></span></div>
+    <div class="row"><span>Payment Type &amp; Mode</span><b><?=ops_e($rec['payment_type'])?> · <?=ops_e($rec['payment_mode'])?></b></div>
+    <?php if (!empty($rec['remarks'])): ?><div class="row"><span>Remarks</span><span><?=ops_e($rec['remarks'])?></span></div><?php endif; ?>
+
+    <div class="amt-box">
+      <span style="font-weight:700;color:#166534;">Amount Received</span>
+      <b>₱<?=number_format((float)$rec['amount'], 2)?></b>
+    </div>
+
+    <div class="row"><span>Total Engagement Fee</span><span>₱<?=number_format((float)$rec['total_fee'], 2)?></span></div>
+    <div class="row"><span>Total Cumulative Paid</span><span style="color:#15803d;font-weight:700;">₱<?=number_format((float)$rec['amount_paid'], 2)?></span></div>
+    <div class="row"><span>Remaining Balance</span><b style="color:<?=$remBal>0?'#b91c1c':'#15803d'?>;">₱<?=number_format($remBal, 2)?></b></div>
+
+    <div style="margin-top:34px;display:flex;justify-content:space-between;font-size:12px;color:#475569;">
+      <div>Received By: <b><?=ops_e($rec['received_by_name'])?></b></div>
+      <div>Verified in KMC Billing &amp; Operations</div>
+    </div>
+  </div>
+</body>
+</html>

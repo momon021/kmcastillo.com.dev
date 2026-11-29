@@ -1,0 +1,870 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/ops_engine.php';
+
+$me  = ops_require_user();
+$pdo = ops_db();
+
+$action = (string)($_REQUEST['action'] ?? '');
+
+// CSV Report Export (GET)
+if ($action === 'export_report_csv') {
+    $type = (string)($_GET['type'] ?? 'engagements');
+    header('Content-Type: text/csv; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="KMC_Operations_' . preg_replace('/[^a-z0-9_]/i', '', $type) . '_' . date('Y-m-d') . '.csv"');
+    $out = fopen('php://output', 'w');
+    if ($type === 'billing') {
+        fputcsv($out, ['SOA No', 'Client', 'Service Line', 'Description', 'Total Fee', '50% DP Required', 'Amount Paid', 'Balance', 'Payment Status', 'OR Reference', 'Due Date']);
+        $rows = $pdo->query("
+            SELECT b.*, c.name AS client_name
+            FROM ops_billing_ledger b
+            LEFT JOIN ops_clients c ON c.id = b.client_id
+            ORDER BY b.created_at DESC
+        ")->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as $r) {
+            $bal = max(0, (float)$r['total_fee'] - (float)$r['amount_paid']);
+            fputcsv($out, [$r['soa_no'], $r['client_name'], $r['service_line'], $r['description'], $r['total_fee'], $r['dp_required'], $r['amount_paid'], number_format($bal, 2, '.', ''), $r['payment_status'], $r['or_reference'], $r['due_date']]);
+        }
+    } elseif ($type === 'audit_log') {
+        fputcsv($out, ['Timestamp', 'HRIS User', 'Department', 'Action', 'Client', 'Summary']);
+        $rows = $pdo->query("
+            SELECT a.*, c.name AS client_name
+            FROM ops_audit_log a
+            LEFT JOIN ops_clients c ON c.id = a.client_id
+            ORDER BY a.id DESC LIMIT 500
+        ")->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as $r) {
+            fputcsv($out, [$r['created_at'], $r['user_name'], $r['user_dept'], $r['action'], $r['client_name'] ?? '—', $r['summary']]);
+        }
+    } else {
+        fputcsv($out, ['Ref No', 'Client', 'Engagement Title', 'Service Line', 'Type', 'Stage', 'Priority', 'Fee', 'DP Paid', 'DP Waived', 'Billing Status', 'Assignee', 'QA Reviewer', 'Due Date']);
+        $rows = $pdo->query("
+            SELECT e.*, c.name AS client_name,
+                   COALESCE(ea.full_name, ua.email, 'Unassigned') AS assignee_name,
+                   COALESCE(eq.full_name, uq.email, 'Unassigned') AS qa_name
+            FROM ops_engagements e
+            LEFT JOIN ops_clients c ON c.id = e.client_id
+            LEFT JOIN users ua ON ua.id = e.assigned_user_id
+            LEFT JOIN employees ea ON ea.user_id = ua.id
+            LEFT JOIN users uq ON uq.id = e.qa_reviewer_user_id
+            LEFT JOIN employees eq ON eq.user_id = uq.id
+            ORDER BY e.updated_at DESC
+        ")->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as $r) {
+            $stLabel = OPS_STAGES[(int)$r['stage_no']]['label'] ?? ('Stage ' . $r['stage_no']);
+            fputcsv($out, [$r['ref_no'], $r['client_name'], $r['title'], $r['service_line'], $r['engagement_type'], $stLabel, $r['priority_tag'], $r['contract_fee'], $r['dp_paid_amount'], $r['dp_waived'] ? 'Yes' : 'No', $r['billing_status'], $r['assignee_name'], $r['qa_name'], $r['due_date']]);
+        }
+    }
+    fclose($out);
+    exit;
+}
+
+header('Content-Type: application/json; charset=UTF-8');
+
+function ops_json_ok(array $data = []): void {
+    echo json_encode(array_merge(['ok' => true], $data));
+    exit;
+}
+
+function ops_json_err(string $msg, int $code = 400): void {
+    http_response_code($code);
+    echo json_encode(['ok' => false, 'error' => $msg]);
+    exit;
+}
+
+try {
+    // Read-only GET endpoints
+    if ($action === 'get_client_360') {
+        $cid = (int)($_GET['client_id'] ?? 0);
+        if ($cid <= 0) ops_json_err('Invalid client ID.');
+        $st = $pdo->prepare('SELECT * FROM ops_clients WHERE id = ? LIMIT 1');
+        $st->execute([$cid]);
+        $client = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$client) ops_json_err('Client not found.', 404);
+
+        $stE = $pdo->prepare("
+            SELECT e.*, COALESCE(ea.full_name, ua.email, 'Unassigned') AS assignee_name
+            FROM ops_engagements e
+            LEFT JOIN users ua ON ua.id = e.assigned_user_id
+            LEFT JOIN employees ea ON ea.user_id = ua.id
+            WHERE e.client_id = ?
+            ORDER BY e.updated_at DESC
+        ");
+        $stE->execute([$cid]);
+        $engagements = $stE->fetchAll(PDO::FETCH_ASSOC);
+
+        $stB = $pdo->prepare('SELECT * FROM ops_billing_ledger WHERE client_id = ? ORDER BY created_at DESC');
+        $stB->execute([$cid]);
+        $billing = $stB->fetchAll(PDO::FETCH_ASSOC);
+
+        $docs = ops_get_consolidated_documents($pdo, $cid, (string)$client['name']);
+
+        $stA = $pdo->prepare('SELECT * FROM ops_audit_log WHERE client_id = ? ORDER BY id DESC LIMIT 60');
+        $stA->execute([$cid]);
+        $history = $stA->fetchAll(PDO::FETCH_ASSOC);
+
+        ops_json_ok([
+            'client'      => $client,
+            'engagements' => $engagements,
+            'billing'     => $billing,
+            'documents'   => $docs,
+            'history'     => $history,
+        ]);
+    }
+
+    if ($action === 'poll_notifications') {
+        $stN = $pdo->prepare('SELECT id, title, message, target_tab, is_read, created_at FROM ops_notifications WHERE user_id = ? ORDER BY id DESC LIMIT 30');
+        $stN->execute([(int)$me['id']]);
+        $items = $stN->fetchAll(PDO::FETCH_ASSOC);
+        $unread = 0;
+        foreach ($items as &$it) {
+            $it['id'] = (int)$it['id'];
+            $it['is_read'] = (int)$it['is_read'];
+            $it['time_label'] = date('M j, g:i A', strtotime((string)$it['created_at']));
+            if (!$it['is_read']) $unread++;
+        }
+        unset($it);
+
+        $pendingApp = 0;
+        if ($me['can_approve'] || $me['is_exec']) {
+            $pendingApp = (int)$pdo->query("SELECT COUNT(*) FROM ops_approvals WHERE status = 'Pending'")->fetchColumn();
+        }
+        $overdueBilling = (int)$pdo->query("SELECT COUNT(*) FROM ops_billing_ledger WHERE (total_fee - amount_paid) > 0 AND due_date IS NOT NULL AND due_date < CURDATE()")->fetchColumn();
+
+        ops_json_ok([
+            'unread_count'    => $unread,
+            'pending_approvals' => $pendingApp,
+            'overdue_billing' => $overdueBilling,
+            'items'           => $items,
+        ]);
+    }
+
+    if ($action === 'get_engagement_comments') {
+        $eid = (int)($_GET['engagement_id'] ?? 0);
+        if ($eid <= 0) ops_json_err('Invalid engagement ID.');
+        $stE = $pdo->prepare('SELECT e.id, e.ref_no, e.title, e.service_line, e.scope_notes, e.created_at, c.name AS client_name FROM ops_engagements e JOIN ops_clients c ON c.id = e.client_id WHERE e.id = ? LIMIT 1');
+        $stE->execute([$eid]);
+        $eng = $stE->fetch(PDO::FETCH_ASSOC);
+        if (!$eng) ops_json_err('Engagement not found.', 404);
+
+        $stC = $pdo->prepare('SELECT * FROM ops_engagement_comments WHERE engagement_id = ? ORDER BY id DESC LIMIT 100');
+        $stC->execute([$eid]);
+        ops_json_ok([
+            'engagement' => $eng,
+            'comments'   => $stC->fetchAll(PDO::FETCH_ASSOC),
+        ]);
+    }
+
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        ops_json_err('Method not allowed', 405);
+    }
+
+    ops_verify_csrf();
+
+    if ($action === 'add_engagement_comment') {
+        $eid = (int)($_POST['engagement_id'] ?? 0);
+        $comment = trim((string)($_POST['comment'] ?? ''));
+        if ($eid <= 0 || $comment === '') ops_json_err('Please enter a note or comment.');
+
+        $stE = $pdo->prepare('SELECT id, client_id, ref_no, title, service_line, assigned_user_id, qa_reviewer_user_id FROM ops_engagements WHERE id = ? LIMIT 1');
+        $stE->execute([$eid]);
+        $eng = $stE->fetch(PDO::FETCH_ASSOC);
+        if (!$eng) ops_json_err('Engagement not found.', 404);
+
+        $roleLabel = trim((string)($me['position'] ?: $me['ops_role'] ?: 'Team Member'));
+        $pdo->prepare('INSERT INTO ops_engagement_comments (engagement_id, client_id, user_id, user_name, user_role, comment) VALUES (?, ?, ?, ?, ?, ?)')
+            ->execute([$eid, (int)$eng['client_id'], (int)$me['id'], (string)$me['full_name'], $roleLabel, $comment]);
+
+        $deptTab = $eng['service_line'] === 'Audit' ? 'view-audit' : ($eng['service_line'] === 'Tax Department' ? 'view-tax' : 'view-monthly');
+        $notifyIds = array_values(array_filter(array_unique([(int)$eng['assigned_user_id'], (int)$eng['qa_reviewer_user_id']]), fn($uid) => $uid > 0 && $uid !== (int)$me['id']));
+        if (!empty($notifyIds)) {
+            ops_notify($pdo, $notifyIds, "New Note on {$eng['ref_no']}", "{$me['full_name']}: {$comment}", $deptTab);
+        }
+        ops_log($pdo, $me, 'Added Note', "Commented on {$eng['ref_no']} ({$eng['title']}): {$comment}", (int)$eng['client_id'], $eid);
+        ops_json_ok([
+            'message' => 'Note added with your HRIS name.',
+            'comment' => [
+                'user_name'  => (string)$me['full_name'],
+                'user_role'  => $roleLabel,
+                'comment'    => $comment,
+                'created_at' => date('Y-m-d H:i:s'),
+            ],
+        ]);
+    }
+
+    if ($action === 'sync_portals') {
+        $stats = ops_sync_external_portals($pdo, $me);
+        ops_log($pdo, $me, 'Portal Sync', "Synced Marketing & Billing portals (Clients: +{$stats['clients_synced']}, Engagements: +{$stats['engagements_synced']}, Auto-Billing: +{$stats['billing_created']}).");
+        ops_json_ok([
+            'stats'   => $stats,
+            'message' => "Synced portals: +{$stats['clients_synced']} clients, +{$stats['engagements_synced']} engagements, +{$stats['billing_created']} Billing SOAs.",
+        ]);
+    }
+
+    if ($action === 'renew_monthly_cycle') {
+        $ym = trim((string)($_POST['period_ym'] ?? date('Y-m')));
+        $engId = (int)($_POST['engagement_id'] ?? 0) ?: null;
+        $res = ops_renew_monthly_tasks($pdo, $me, $ym, $engId);
+        if ($res['renewed'] === 0 && $res['skipped'] > 0) {
+            ops_json_ok(['stats' => $res, 'message' => "All recurring engagements were already renewed for {$res['period']} (no duplicates created)."]);
+        }
+        ops_json_ok([
+            'stats'   => $res,
+            'message' => "Renewed {$res['renewed']} engagement(s) for {$res['period']} (+{$res['tasks_created']} monthly tasks created).",
+        ]);
+    }
+
+    // 1. CLIENT PORTFOLIO CRUD
+    if ($action === 'save_client') {
+        $id = (int)($_POST['id'] ?? 0);
+        $name = trim((string)($_POST['name'] ?? ''));
+        if ($name === '') ops_json_err('Client / Company name is required.');
+
+        $code = trim((string)($_POST['client_code'] ?? ''));
+        if ($code === '') {
+            $code = 'KMC-CL-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 5));
+        }
+        $tin = trim((string)($_POST['tin'] ?? ''));
+        $rdo = trim((string)($_POST['rdo_code'] ?? ''));
+        $bType = trim((string)($_POST['business_type'] ?? 'Corporation'));
+        $secNo = trim((string)($_POST['sec_dti_no'] ?? ''));
+        $cPerson = trim((string)($_POST['contact_person'] ?? ''));
+        $cEmail = trim((string)($_POST['contact_email'] ?? ''));
+        $cPhone = trim((string)($_POST['contact_phone'] ?? ''));
+        $addr = trim((string)($_POST['address'] ?? ''));
+        $drive = trim((string)($_POST['google_drive_url'] ?? ''));
+        $gc = trim((string)($_POST['client_gc_link'] ?? ''));
+        $terms = trim((string)($_POST['billing_terms'] ?? 'Monthly Retainer'));
+        $retainer = max(0, round((float)($_POST['retainer_amount'] ?? 0), 2));
+        $tlId = (int)($_POST['assigned_tl_user_id'] ?? 0) ?: null;
+        $status = trim((string)($_POST['status'] ?? 'Active'));
+        $notes = trim((string)($_POST['notes'] ?? ''));
+
+        if ($id > 0) {
+            $upd = $pdo->prepare("
+                UPDATE ops_clients
+                SET client_code=?, name=?, tin=?, rdo_code=?, business_type=?, sec_dti_no=?,
+                    contact_person=?, contact_email=?, contact_phone=?, address=?,
+                    google_drive_url=?, client_gc_link=?, billing_terms=?, retainer_amount=?,
+                    assigned_tl_user_id=?, status=?, notes=?
+                WHERE id=?
+            ");
+            $upd->execute([$code, $name, $tin, $rdo, $bType, $secNo, $cPerson, $cEmail, $cPhone, $addr, $drive, $gc, $terms, $retainer, $tlId, $status, $notes, $id]);
+            ops_log($pdo, $me, 'Update Client', "Updated client portfolio profile for {$name} ({$code}).", $id);
+            ops_json_ok(['id' => $id, 'message' => "Client '{$name}' updated successfully."]);
+        } else {
+            $ins = $pdo->prepare("
+                INSERT INTO ops_clients
+                (client_code, name, tin, rdo_code, business_type, sec_dti_no, contact_person, contact_email, contact_phone, address, google_drive_url, client_gc_link, billing_terms, retainer_amount, assigned_tl_user_id, status, notes, created_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ");
+            $ins->execute([$code, $name, $tin, $rdo, $bType, $secNo, $cPerson, $cEmail, $cPhone, $addr, $drive, $gc, $terms, $retainer, $tlId, $status, $notes, (int)$me['id']]);
+            $newId = (int)$pdo->lastInsertId();
+            ops_log($pdo, $me, 'Create Client', "Added new client '{$name}' ({$code}) to Client Portfolio.", $newId);
+            ops_json_ok(['id' => $newId, 'message' => "Client '{$name}' created successfully."]);
+        }
+    }
+
+    if ($action === 'delete_client') {
+        if (!$me['is_exec']) ops_json_err('Only Owner / Manager can delete a client record.', 403);
+        $id = (int)($_POST['id'] ?? 0);
+        if ($id <= 0) ops_json_err('Invalid client ID.');
+        $st = $pdo->prepare('SELECT name FROM ops_clients WHERE id = ?');
+        $st->execute([$id]);
+        $cName = (string)($st->fetchColumn() ?: ('#' . $id));
+        $pdo->prepare('DELETE FROM ops_clients WHERE id = ?')->execute([$id]);
+        ops_log($pdo, $me, 'Delete Client', "Removed client '{$cName}' from portfolio.", null);
+        ops_json_ok(['message' => "Client '{$cName}' removed."]);
+    }
+
+    // 2. ENGAGEMENTS & 12-STEP WORKFLOW
+    if ($action === 'save_engagement') {
+        $id = (int)($_POST['id'] ?? 0);
+        $clientId = (int)($_POST['client_id'] ?? 0);
+        $title = trim((string)($_POST['title'] ?? ''));
+        $serviceLine = in_array($_POST['service_line'] ?? '', OPS_SERVICE_LINES, true) ? (string)$_POST['service_line'] : 'Monthly';
+        $engType = trim((string)($_POST['engagement_type'] ?? 'Monthly Retainer'));
+        $isRecurring = !empty($_POST['is_recurring']) ? 1 : (($serviceLine === 'Monthly' && $engType === 'Monthly Retainer') ? 1 : 0);
+        $stageNo = max(1, min(12, (int)($_POST['stage_no'] ?? 1)));
+        $priority = in_array($_POST['priority_tag'] ?? '', OPS_PRIORITY_TAGS, true) ? (string)$_POST['priority_tag'] : 'NORMAL';
+        $fee = max(0, round((float)($_POST['contract_fee'] ?? 0), 2));
+        $dpPct = $engType === 'Special Project' ? 50.00 : 0.00;
+        $assignedId = (int)($_POST['assigned_user_id'] ?? 0) ?: null;
+        $qaId = (int)($_POST['qa_reviewer_user_id'] ?? 0) ?: null;
+        $dueDate = trim((string)($_POST['due_date'] ?? '')) ?: null;
+        $period = trim((string)($_POST['period_label'] ?? date('F Y')));
+        $scope = trim((string)($_POST['scope_notes'] ?? ''));
+
+        if ($clientId <= 0 || $title === '') {
+            ops_json_err('Client and Engagement Title are required.');
+        }
+
+        if ($id > 0) {
+            $upd = $pdo->prepare("
+                UPDATE ops_engagements
+                SET client_id=?, title=?, service_line=?, engagement_type=?, is_recurring=?, stage_no=?, priority_tag=?,
+                    contract_fee=?, dp_required_pct=?, assigned_user_id=?, qa_reviewer_user_id=?,
+                    due_date=?, period_label=?, scope_notes=?
+                WHERE id=?
+            ");
+            $upd->execute([$clientId, $title, $serviceLine, $engType, $isRecurring, $stageNo, $priority, $fee, $dpPct, $assignedId, $qaId, $dueDate, $period, $scope, $id]);
+            ops_log($pdo, $me, 'Update Engagement', "Updated engagement '{$title}' ({$serviceLine}, Stage {$stageNo}, Tag: {$priority}).", $clientId, $id);
+            if ($assignedId && $assignedId !== (int)$me['id']) {
+                ops_notify($pdo, [$assignedId], 'Engagement Updated: ' . $title, "{$me['full_name']} updated '{$title}' ({$serviceLine} · {$priority}).", 'view-dept-' . strtolower(explode(' ', $serviceLine)[0]));
+            }
+            ops_json_ok(['id' => $id, 'message' => 'Engagement updated successfully.']);
+        } else {
+            // Engaged engagements automatically proceed to Billing & SOA
+            if ($stageNo === 5) {
+                $stageNo = 6;
+            }
+            $refNo = 'KMC-OPS-' . date('Y') . '-' . str_pad((string)random_int(100, 9999), 4, '0', STR_PAD_LEFT);
+            $ins = $pdo->prepare("
+                INSERT INTO ops_engagements
+                (ref_no, client_id, title, service_line, engagement_type, is_recurring, stage_no, priority_tag, contract_fee, dp_required_pct, assigned_user_id, qa_reviewer_user_id, due_date, period_label, scope_notes, created_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ");
+            $ins->execute([$refNo, $clientId, $title, $serviceLine, $engType, $isRecurring, $stageNo, $priority, $fee, $dpPct, $assignedId, $qaId, $dueDate, $period, $scope, (int)$me['id']]);
+            $newId = (int)$pdo->lastInsertId();
+
+            if ($stageNo >= 6) {
+                $stE = $pdo->prepare('SELECT * FROM ops_engagements WHERE id = ?');
+                $stE->execute([$newId]);
+                $newEng = $stE->fetch(PDO::FETCH_ASSOC);
+                if ($newEng) ops_ensure_billing_record($pdo, $newEng, (int)$me['id']);
+            }
+            if ($stageNo >= 8) {
+                ops_create_service_tasks($pdo, $newId, $clientId, $serviceLine, $assignedId, $qaId, $dueDate, (int)$me['id']);
+            }
+
+            ops_log($pdo, $me, 'Create Engagement', "Created engagement {$refNo}: '{$title}' ({$serviceLine}, {$engType}, PHP " . number_format($fee, 2) . ").", $clientId, $newId);
+            if ($assignedId) {
+                ops_notify($pdo, [$assignedId], 'New Engagement Assigned: ' . $refNo, "{$me['full_name']} assigned '{$title}' ({$serviceLine}) to you.", 'view-dashboard');
+            }
+            ops_json_ok(['id' => $newId, 'ref_no' => $refNo, 'message' => "Engagement {$refNo} created" . ($stageNo === 6 ? ' and routed to Billing & SOA.' : '.')]);
+        }
+    }
+
+    if ($action === 'advance_stage') {
+        $id = (int)($_POST['id'] ?? 0);
+        $targetStage = max(1, min(12, (int)($_POST['stage_no'] ?? 0)));
+        if ($id <= 0) ops_json_err('Invalid engagement ID.');
+
+        $st = $pdo->prepare('SELECT * FROM ops_engagements WHERE id = ? LIMIT 1');
+        $st->execute([$id]);
+        $eng = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$eng) ops_json_err('Engagement not found.', 404);
+
+        // Automatic handoff: moving from Marketing to Engaged (5) proceeds directly to Billing & SOA (6)
+        $autoBilled = false;
+        if ($targetStage === 5) {
+            $targetStage = 6;
+            $autoBilled = true;
+        }
+
+        // KEY CONTROL #2: Special Projects require 50% DP Paid before Client Onboarding unless Owner/Manager waived it
+        if ($targetStage >= 8 && $eng['engagement_type'] === 'Special Project') {
+            $dpReq = round((float)$eng['contract_fee'] * ((float)$eng['dp_required_pct'] / 100), 2);
+            $dpPaid = (float)$eng['dp_paid_amount'];
+            if ($dpReq > 0 && $dpPaid < $dpReq && empty($eng['dp_waived'])) {
+                ops_json_err(
+                    sprintf('Down Payment Control: Special Project requires 50%% Down Payment (PHP %s; Paid: PHP %s) before Client Onboarding. Confirm payment in Billing & Collection or request a Down Payment Waiver in Approval Center.', number_format($dpReq, 2), number_format($dpPaid, 2)),
+                    422
+                );
+            }
+        }
+
+        $pdo->prepare('UPDATE ops_engagements SET stage_no = ? WHERE id = ?')->execute([$targetStage, $id]);
+
+        // Auto-create Billing & SOA record when entering Billing & SOA
+        if ($targetStage === 6) {
+            $eng['stage_no'] = 6;
+            ops_ensure_billing_record($pdo, $eng, (int)$me['id']);
+            ops_notify($pdo, ops_get_approver_ids($pdo), 'Engaged Client Ready for Billing: ' . $eng['ref_no'], "{$me['full_name']} endorsed '{$eng['title']}' ({$eng['service_line']}) to Billing & SOA.", 'view-billing');
+        }
+
+        // Auto-create department deliverables when entering Client Onboarding
+        if ($targetStage === 8) {
+            ops_create_service_tasks($pdo, $id, (int)$eng['client_id'], (string)$eng['service_line'], $eng['assigned_user_id'] ? (int)$eng['assigned_user_id'] : null, $eng['qa_reviewer_user_id'] ? (int)$eng['qa_reviewer_user_id'] : null, $eng['due_date'] ?: null, (int)$me['id']);
+        }
+
+        // Auto-create Quality Review Approval when entering Quality Review
+        if ($targetStage === 10) {
+            $pdo->prepare("
+                INSERT INTO ops_approvals (engagement_id, client_id, approval_type, department, title, details, amount, status, requested_by, requested_by_name)
+                VALUES (?, ?, 'Quality Review Sign-Off', ?, ?, ?, ?, 'Pending', ?, ?)
+            ")->execute([
+                $id, $eng['client_id'], $eng['service_line'],
+                'Quality Review Sign-Off — ' . $eng['title'],
+                'Submitted for Team Leader accuracy, compliance & supporting document verification prior to Client Delivery & Regulatory Filing.',
+                $eng['contract_fee'], (int)$me['id'], (string)$me['full_name'],
+            ]);
+            $notifyIds = ops_get_approver_ids($pdo);
+            if (!empty($eng['qa_reviewer_user_id'])) $notifyIds[] = (int)$eng['qa_reviewer_user_id'];
+            ops_notify($pdo, $notifyIds, 'Quality Review Requested: ' . $eng['ref_no'], "{$me['full_name']} submitted '{$eng['title']}' for Quality Review.", 'view-approvals');
+        }
+
+        $oldLbl = OPS_STAGES[(int)$eng['stage_no']]['label'] ?? 'Previous Stage';
+        $newLbl = OPS_STAGES[$targetStage]['label'] ?? 'Updated Stage';
+        ops_log($pdo, $me, 'Workflow Update', "Moved {$eng['ref_no']} from '{$oldLbl}' to '{$newLbl}'.", (int)$eng['client_id'], $id);
+        ops_json_ok([
+            'stage_no'    => $targetStage,
+            'stage_label' => $newLbl,
+            'message'     => $autoBilled
+                ? "Marked Engaged and automatically forwarded to Billing & SOA!"
+                : "Advanced to {$newLbl}.",
+        ]);
+    }
+
+    if ($action === 'update_engagement_tag') {
+        $id = (int)($_POST['id'] ?? 0);
+        $tag = in_array($_POST['priority_tag'] ?? '', OPS_PRIORITY_TAGS, true) ? (string)$_POST['priority_tag'] : 'NORMAL';
+        if ($id <= 0) ops_json_err('Invalid engagement ID.');
+        $st = $pdo->prepare('SELECT client_id, ref_no, title FROM ops_engagements WHERE id = ?');
+        $st->execute([$id]);
+        $e = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$e) ops_json_err('Engagement not found.', 404);
+        $pdo->prepare('UPDATE ops_engagements SET priority_tag = ? WHERE id = ?')->execute([$tag, $id]);
+        ops_log($pdo, $me, 'Tag Priority', "Tagged {$e['ref_no']} ({$e['title']}) as {$tag}.", (int)$e['client_id'], $id);
+        ops_json_ok(['message' => "Tagged as {$tag}."]);
+    }
+
+    // 3. BILLING, SOA, COLLECTION & AUTOMATIC SERVICE DELIVERY ROUTING
+    if ($action === 'issue_soa') {
+        $billId = (int)($_POST['billing_id'] ?? 0);
+        $terms  = trim((string)($_POST['payment_terms'] ?? '50% DP / 50% Upon Delivery'));
+        $due    = trim((string)($_POST['due_date'] ?? '')) ?: date('Y-m-d', strtotime('+7 days'));
+        $fee    = round((float)($_POST['total_fee'] ?? 0), 2);
+        if ($billId <= 0) ops_json_err('Invalid Billing ID.');
+
+        $st = $pdo->prepare('SELECT * FROM ops_billing_ledger WHERE id = ? LIMIT 1');
+        $st->execute([$billId]);
+        $b = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$b) ops_json_err('Billing record not found.', 404);
+
+        $newFee = $fee > 0 ? $fee : (float)$b['total_fee'];
+        $newDp  = round($newFee * 0.5, 2);
+        $newStatus = ((float)$b['amount_paid'] <= 0 && empty($b['owner_approved_by'])) ? 'SOA Issued' : (string)$b['payment_status'];
+
+        $pdo->prepare('UPDATE ops_billing_ledger SET total_fee = ?, dp_required = ?, payment_terms = ?, due_date = ?, payment_status = ? WHERE id = ?')
+            ->execute([$newFee, $newDp, $terms, $due, $newStatus, $billId]);
+        $pdo->prepare('UPDATE ops_engagements SET contract_fee = ?, billing_status = ? WHERE id = ?')
+            ->execute([$newFee, $newStatus, (int)$b['engagement_id']]);
+
+        ops_log($pdo, $me, 'SOA Issued', "Issued/Updated {$b['soa_no']} (Fee: PHP " . number_format($newFee, 2) . ", Terms: {$terms}, Due: {$due}).", (int)$b['client_id'], (int)$b['engagement_id']);
+        ops_json_ok(['message' => "{$b['soa_no']} updated & ready to print/send to client."]);
+    }
+
+    if ($action === 'request_owner_clearance') {
+        $billId = (int)($_POST['billing_id'] ?? 0);
+        $note   = trim((string)($_POST['special_case_note'] ?? ''));
+        if ($billId <= 0 || $note === '') ops_json_err('Please provide a clear reason / client payment commitment note for Owner approval.');
+
+        $st = $pdo->prepare('SELECT b.*, c.name AS client_name, e.ref_no, e.title FROM ops_billing_ledger b JOIN ops_clients c ON c.id = b.client_id JOIN ops_engagements e ON e.id = b.engagement_id WHERE b.id = ? LIMIT 1');
+        $st->execute([$billId]);
+        $b = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$b) ops_json_err('Billing record not found.', 404);
+
+        $pdo->prepare('UPDATE ops_billing_ledger SET special_case_note = ?, payment_status = ? WHERE id = ?')
+            ->execute([$note, 'For Owner Approval', $billId]);
+        $pdo->prepare('UPDATE ops_engagements SET billing_status = ? WHERE id = ?')
+            ->execute(['For Owner Approval', (int)$b['engagement_id']]);
+
+        $pdo->prepare("
+            INSERT INTO ops_approvals (engagement_id, client_id, approval_type, department, title, details, amount, status, requested_by, requested_by_name)
+            VALUES (?, ?, 'Special Case — Proceed Without Payment', 'Billing', ?, ?, ?, 'Pending', ?, ?)
+        ")->execute([
+            (int)$b['engagement_id'],
+            (int)$b['client_id'],
+            "Owner Clearance (Kenneth / Monica) — {$b['client_name']} ({$b['soa_no']})",
+            "Service: {$b['title']} ({$b['service_line']}). Special Case Note: {$note}",
+            (float)$b['total_fee'],
+            (int)$me['id'],
+            (string)$me['full_name'],
+        ]);
+
+        // Notify Owners (Kenneth & Monica)
+        $ownerRows = $pdo->query("SELECT id FROM users WHERE is_active = 1 AND (LOWER(email) LIKE '%kenneth%' OR LOWER(email) LIKE '%monica%' OR LOWER(email) LIKE '%mncandres%' OR role = 'admin')")->fetchAll(PDO::FETCH_COLUMN);
+        ops_notify($pdo, array_map('intval', $ownerRows ?: []), "Owner Approval Needed: {$b['client_name']}", "{$me['full_name']} requested Special Case clearance on {$b['soa_no']} to proceed without payment. Note: {$note}", 'view-approvals');
+        ops_log($pdo, $me, 'Special Case Requested', "Requested Kenneth/Monica owner clearance on {$b['soa_no']} to proceed without payment. Note: {$note}", (int)$b['client_id'], (int)$b['engagement_id']);
+        ops_json_ok(['message' => 'Special Case clearance sent to Owners (Kenneth / Monica) in Approval Center!']);
+    }
+
+    if ($action === 'record_payment') {
+        $billId = (int)($_POST['billing_id'] ?? 0);
+        $amt = round((float)($_POST['amount_paid'] ?? 0), 2);
+        $orRef = trim((string)($_POST['or_reference'] ?? ''));
+        $payMode = trim((string)($_POST['payment_mode'] ?? 'Bank Transfer'));
+        if ($billId <= 0 || $amt <= 0) ops_json_err('Valid Billing ID and payment amount are required.');
+
+        $st = $pdo->prepare('SELECT b.*, e.engagement_type, e.dp_waived FROM ops_billing_ledger b JOIN ops_engagements e ON e.id = b.engagement_id WHERE b.id = ? LIMIT 1');
+        $st->execute([$billId]);
+        $b = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$b) ops_json_err('Billing record not found.', 404);
+
+        $newPaid = round((float)$b['amount_paid'] + $amt, 2);
+        $total = (float)$b['total_fee'];
+        $dpReq = (float)$b['dp_required'] > 0 ? (float)$b['dp_required'] : round($total * 0.5, 2);
+        $pStatus = 'Partial';
+        if ($newPaid >= $total && $total > 0) $pStatus = 'Fully Paid';
+        elseif ($dpReq > 0 && $newPaid >= $dpReq) $pStatus = '50% DP Paid';
+
+        $pdo->prepare("UPDATE ops_billing_ledger SET amount_paid = ?, payment_status = ?, or_reference = ?, payment_mode = ?, paid_at = NOW() WHERE id = ?")
+            ->execute([$newPaid, $pStatus, $orRef !== '' ? $orRef : (string)$b['or_reference'], $payMode, $billId]);
+        $pdo->prepare("UPDATE ops_engagements SET dp_paid_amount = ?, billing_status = ?, stage_no = GREATEST(stage_no, 7) WHERE id = ?")
+            ->execute([$newPaid, $pStatus, (int)$b['engagement_id']]);
+
+        ops_log($pdo, $me, 'Payment Confirmed', "Recorded {$payMode} payment PHP " . number_format($amt, 2) . " (OR: {$orRef}) on {$b['soa_no']}. Status: {$pStatus}.", (int)$b['client_id'], (int)$b['engagement_id']);
+
+        // AUTOMATIC SERVICE DELIVERY DISPATCH + CLIENT-TAILORED TASK CREATION once 50% DP or 100% Paid!
+        $clearedForOps = ($pStatus === 'Fully Paid')
+            || ($pStatus === '50% DP Paid')
+            || !empty($b['dp_waived']);
+
+        if ($clearedForOps && empty($b['routed_to_ops'])) {
+            $svc = (string)($b['service_line'] ?: 'Monthly');
+            $tCount = ops_dispatch_to_service_delivery($pdo, (int)$b['engagement_id'], $svc, $me);
+            ops_json_ok([
+                'message' => "Payment confirmed ({$pStatus})! Automatically cleared & dispatched to {$svc}" . ($tCount > 0 ? " with {$tCount} tailored deliverables created." : '.'),
+            ]);
+        }
+
+        ops_json_ok(['message' => "Payment of PHP " . number_format($amt, 2) . " confirmed ({$pStatus})."]);
+    }
+
+    if ($action === 'route_after_billing') {
+        $billId = (int)($_POST['billing_id'] ?? 0);
+        $serviceLine = in_array($_POST['service_line'] ?? '', OPS_SERVICE_LINES, true) ? (string)$_POST['service_line'] : 'Monthly';
+        $assigneeId = (int)($_POST['assigned_user_id'] ?? 0) ?: null;
+        $qaId = (int)($_POST['qa_reviewer_user_id'] ?? 0) ?: null;
+        if ($billId <= 0) ops_json_err('Invalid Billing ID.');
+
+        $st = $pdo->prepare('SELECT b.*, e.engagement_type, e.contract_fee, e.dp_required_pct, e.dp_waived, e.ref_no, e.title FROM ops_billing_ledger b JOIN ops_engagements e ON e.id = b.engagement_id WHERE b.id = ? LIMIT 1');
+        $st->execute([$billId]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$row) ops_json_err('Billing record not found.', 404);
+
+        // Enforce 50% DP Control before routing Special Project to Client Onboarding
+        $dpReq = (float)$row['dp_required'];
+        if ($row['engagement_type'] === 'Special Project' && $dpReq > 0 && (float)$row['amount_paid'] < $dpReq && empty($row['dp_waived'])) {
+            ops_json_err('Down Payment Control: Cannot dispatch Special Project before 50% Down Payment is confirmed (or Owner/Manager approves a Down Payment Waiver).', 422);
+        }
+
+        $tCount = ops_dispatch_to_service_delivery($pdo, (int)$row['engagement_id'], $serviceLine, $me, $assigneeId, $qaId);
+        ops_json_ok(['message' => "Dispatched to {$serviceLine} under Client Onboarding" . ($tCount > 0 ? " with {$tCount} deliverables created!" : '!')]);
+    }
+
+    // 4. TASKS / DELIVERABLES
+    if ($action === 'save_task') {
+        $engId = (int)($_POST['engagement_id'] ?? 0);
+        $title = trim((string)($_POST['title'] ?? ''));
+        $dept = trim((string)($_POST['department'] ?? 'Monthly'));
+        $tag = in_array($_POST['priority_tag'] ?? '', OPS_PRIORITY_TAGS, true) ? (string)$_POST['priority_tag'] : 'NORMAL';
+        $assignee = (int)($_POST['assigned_user_id'] ?? 0) ?: null;
+        $due = trim((string)($_POST['due_date'] ?? '')) ?: null;
+        if ($engId <= 0 || $title === '') ops_json_err('Engagement and Task Title are required.');
+
+        $st = $pdo->prepare('SELECT client_id, ref_no FROM ops_engagements WHERE id = ?');
+        $st->execute([$engId]);
+        $e = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$e) ops_json_err('Engagement not found.', 404);
+
+        $pdo->prepare('INSERT INTO ops_tasks (engagement_id, client_id, title, department, priority_tag, status, assigned_user_id, due_date, created_by) VALUES (?, ?, ?, ?, ?, "Pending", ?, ?, ?)')
+            ->execute([$engId, (int)$e['client_id'], $title, $dept, $tag, $assignee, $due, (int)$me['id']]);
+        ops_log($pdo, $me, 'Add Task', "Added task '{$title}' ({$tag}) to {$e['ref_no']}.", (int)$e['client_id'], $engId);
+        if ($assignee && $assignee !== (int)$me['id']) {
+            ops_notify($pdo, [$assignee], 'New Task Assigned (' . $tag . ')', "{$me['full_name']} assigned '{$title}' on {$e['ref_no']}.", 'view-dashboard');
+        }
+        ops_json_ok(['message' => 'Task added to engagement checklist.']);
+    }
+
+    if ($action === 'toggle_task') {
+        $tid = (int)($_POST['task_id'] ?? 0);
+        if ($tid <= 0) ops_json_err('Invalid task ID.');
+        $st = $pdo->prepare('SELECT * FROM ops_tasks WHERE id = ?');
+        $st->execute([$tid]);
+        $t = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$t) ops_json_err('Task not found.', 404);
+        $newStatus = $t['status'] === 'Completed' ? 'In Progress' : 'Completed';
+        $pdo->prepare('UPDATE ops_tasks SET status = ?, completed_by = ?, completed_at = ? WHERE id = ?')
+            ->execute([$newStatus, $newStatus === 'Completed' ? (int)$me['id'] : null, $newStatus === 'Completed' ? date('Y-m-d H:i:s') : null, $tid]);
+        ops_log($pdo, $me, 'Task ' . $newStatus, "Marked task '{$t['title']}' as {$newStatus}.", (int)$t['client_id'], (int)$t['engagement_id']);
+        ops_json_ok(['status' => $newStatus, 'message' => "Task marked as {$newStatus}."]);
+    }
+
+    if ($action === 'handoff_task') {
+        $tid = (int)($_POST['task_id'] ?? 0);
+        $status = in_array($_POST['status'] ?? '', ['Pending', 'In Progress', 'For Review', 'Completed'], true) ? (string)$_POST['status'] : 'In Progress';
+        $nextUserId = (int)($_POST['assigned_user_id'] ?? 0) ?: null;
+        $priority = in_array($_POST['priority_tag'] ?? '', OPS_PRIORITY_TAGS, true) ? (string)$_POST['priority_tag'] : null;
+        $remarks = trim((string)($_POST['remarks'] ?? ''));
+
+        if ($tid <= 0) ops_json_err('Invalid task ID.');
+        $st = $pdo->prepare('SELECT t.*, e.ref_no, e.title AS eng_title, e.service_line, e.qa_reviewer_user_id FROM ops_tasks t JOIN ops_engagements e ON e.id = t.engagement_id WHERE t.id = ? LIMIT 1');
+        $st->execute([$tid]);
+        $t = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$t) ops_json_err('Task not found.', 404);
+
+        $finalAssignee = $nextUserId ?: ($t['assigned_user_id'] ? (int)$t['assigned_user_id'] : null);
+        $finalPriority = $priority ?: (string)$t['priority_tag'];
+        $finalRemarks = $remarks !== '' ? $remarks : (string)($t['remarks'] ?? '');
+
+        $pdo->prepare("
+            UPDATE ops_tasks
+            SET status = ?,
+                assigned_user_id = ?,
+                priority_tag = ?,
+                remarks = ?,
+                completed_by = ?,
+                completed_at = ?
+            WHERE id = ?
+        ")->execute([
+            $status,
+            $finalAssignee,
+            $finalPriority,
+            $finalRemarks !== '' ? $finalRemarks : null,
+            $status === 'Completed' ? (int)$me['id'] : null,
+            $status === 'Completed' ? date('Y-m-d H:i:s') : null,
+            $tid,
+        ]);
+
+        // Resolve assignee name for audit trail
+        $assigneeLabel = 'Unassigned';
+        if ($finalAssignee) {
+            $stU = $pdo->prepare('SELECT COALESCE(e.full_name, u.email) FROM users u LEFT JOIN employees e ON e.user_id = u.id WHERE u.id = ? LIMIT 1');
+            $stU->execute([$finalAssignee]);
+            $assigneeLabel = (string)($stU->fetchColumn() ?: ('User #' . $finalAssignee));
+        }
+
+        $deptTab = $t['department'] === 'Audit' ? 'view-audit' : ($t['department'] === 'Tax Department' ? 'view-tax' : 'view-monthly');
+        if ($finalAssignee && $finalAssignee !== (int)$me['id'] && $status !== 'Completed') {
+            ops_notify(
+                $pdo,
+                [$finalAssignee],
+                "Task Passed ({$status}): " . $t['ref_no'],
+                "{$me['full_name']} passed '{$t['title']}' to you ({$status} · {$finalPriority})." . ($remarks !== '' ? " Note: {$remarks}" : ''),
+                $deptTab
+            );
+        }
+
+        // If task is Completed, check if ALL tasks on this engagement are now 100% completed!
+        $allDoneMsg = '';
+        if ($status === 'Completed') {
+            $stRem = $pdo->prepare("SELECT COUNT(*) FROM ops_tasks WHERE engagement_id = ? AND status <> 'Completed'");
+            $stRem->execute([(int)$t['engagement_id']]);
+            if ((int)$stRem->fetchColumn() === 0) {
+                $allDoneMsg = ' All deliverables for ' . $t['ref_no'] . ' are now 100% completed!';
+                if (!empty($t['qa_reviewer_user_id'])) {
+                    ops_notify($pdo, [(int)$t['qa_reviewer_user_id']], 'All Deliverables Completed: ' . $t['ref_no'], "All tasks on '{$t['eng_title']}' are 100% completed and ready for final delivery/archiving.", $deptTab);
+                }
+            }
+        }
+
+        ops_log(
+            $pdo,
+            $me,
+            'Task Handoff',
+            "Updated '{$t['title']}' ({$t['ref_no']}) -> Status: {$status}, Owner: {$assigneeLabel}, Tag: {$finalPriority}." . ($remarks !== '' ? " Notes: {$remarks}" : ''),
+            (int)$t['client_id'],
+            (int)$t['engagement_id']
+        );
+
+        ops_json_ok([
+            'status'  => $status,
+            'message' => "Task updated to {$status} (Owner: {$assigneeLabel}).{$allDoneMsg}",
+        ]);
+    }
+
+    // 5. ONE APPROVAL CENTER
+    if ($action === 'create_approval') {
+        $engId = (int)($_POST['engagement_id'] ?? 0) ?: null;
+        $clientId = (int)($_POST['client_id'] ?? 0) ?: null;
+        $aType = trim((string)($_POST['approval_type'] ?? 'General Approval'));
+        $dept = trim((string)($_POST['department'] ?? 'Executive'));
+        $title = trim((string)($_POST['title'] ?? ''));
+        $details = trim((string)($_POST['details'] ?? ''));
+        $amount = max(0, round((float)($_POST['amount'] ?? 0), 2));
+        if ($title === '') ops_json_err('Approval title is required.');
+
+        if ($engId && !$clientId) {
+            $st = $pdo->prepare('SELECT client_id FROM ops_engagements WHERE id = ?');
+            $st->execute([$engId]);
+            $clientId = (int)$st->fetchColumn() ?: null;
+        }
+
+        $pdo->prepare("
+            INSERT INTO ops_approvals (engagement_id, client_id, approval_type, department, title, details, amount, status, requested_by, requested_by_name)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)
+        ")->execute([$engId, $clientId, $aType, $dept, $title, $details, $amount, (int)$me['id'], (string)$me['full_name']]);
+
+        ops_notify($pdo, ops_get_approver_ids($pdo), 'Approval Needed: ' . $aType, "{$me['full_name']} submitted '{$title}' for approval.", 'view-approvals');
+        ops_log($pdo, $me, 'Submit Approval', "Submitted {$aType}: '{$title}'.", $clientId, $engId);
+        ops_json_ok(['message' => 'Approval request submitted to Approval Center.']);
+    }
+
+    if ($action === 'decide_approval') {
+        if (!$me['can_approve'] && !$me['is_exec']) {
+            ops_json_err('You do not have approval authority. Ask an Owner/Manager to update your permissions in User Management.', 403);
+        }
+        $aid = (int)($_POST['approval_id'] ?? 0);
+        $decision = in_array($_POST['decision'] ?? '', ['Approved', 'Revision Requested', 'Rejected'], true) ? (string)$_POST['decision'] : '';
+        $remarks = trim((string)($_POST['remarks'] ?? ''));
+        if ($aid <= 0 || $decision === '') ops_json_err('Valid Approval ID and decision are required.');
+
+        $st = $pdo->prepare('SELECT * FROM ops_approvals WHERE id = ? LIMIT 1');
+        $st->execute([$aid]);
+        $app = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$app) ops_json_err('Approval request not found.', 404);
+
+        $isOwnerApprovalType = in_array($app['approval_type'], ['50% DP Waiver', 'Special Case — Proceed Without Payment'], true);
+        if ($isOwnerApprovalType && $decision === 'Approved' && !ops_is_owner($me)) {
+            ops_json_err('Owner Control: Only Managing Partners (Kenneth Castillo or Monica Castillo) can approve proceeding without payment.', 403);
+        }
+
+        $pdo->prepare('UPDATE ops_approvals SET status=?, decided_by=?, decided_by_name=?, decision_remarks=?, decided_at=NOW() WHERE id=?')
+            ->execute([$decision, (int)$me['id'], (string)$me['full_name'], $remarks, $aid]);
+
+        // Automatic workflow side-effects on approval!
+        if ($decision === 'Approved' && !empty($app['engagement_id'])) {
+            $eid = (int)$app['engagement_id'];
+            if ($isOwnerApprovalType) {
+                $pdo->prepare("UPDATE ops_engagements SET dp_waived = 1, dp_waived_by = ?, billing_status = 'Owner Approved — Proceed' WHERE id = ?")
+                    ->execute([(string)$me['full_name'], $eid]);
+                $pdo->prepare("UPDATE ops_billing_ledger SET owner_approved_by = ?, payment_status = 'Owner Approved — Proceed' WHERE engagement_id = ?")
+                    ->execute([(string)$me['full_name'], $eid]);
+                $stSvc = $pdo->prepare('SELECT service_line FROM ops_engagements WHERE id = ?');
+                $stSvc->execute([$eid]);
+                $svc = (string)($stSvc->fetchColumn() ?: 'Monthly');
+                ops_dispatch_to_service_delivery($pdo, $eid, $svc, $me);
+            } elseif ($app['approval_type'] === 'Quality Review Sign-Off') {
+                $pdo->prepare('UPDATE ops_engagements SET stage_no = GREATEST(stage_no, 11) WHERE id = ?')->execute([$eid]);
+            }
+        }
+
+        ops_notify($pdo, [(int)$app['requested_by']], "Approval {$decision}: " . $app['approval_type'], "{$me['full_name']} marked '{$app['title']}' as {$decision}." . ($remarks ? " Remarks: {$remarks}" : ''), 'view-approvals');
+        ops_log($pdo, $me, "Approval {$decision}", "{$decision} '{$app['title']}' ({$app['approval_type']})." . ($remarks ? " Remarks: {$remarks}" : ''), $app['client_id'] ? (int)$app['client_id'] : null, $app['engagement_id'] ? (int)$app['engagement_id'] : null);
+        ops_json_ok(['message' => "Approval #{$aid} marked as {$decision}."]);
+    }
+
+    // 6. ONE CLIENT DOCUMENTS & PERMANENT VAULT
+    if ($action === 'upload_document') {
+        $clientId = (int)($_POST['client_id'] ?? 0);
+        $engId = (int)($_POST['engagement_id'] ?? 0) ?: null;
+        $serviceLine = in_array($_POST['service_line'] ?? '', OPS_SERVICE_LINES, true) ? (string)$_POST['service_line'] : 'Monthly';
+        $category = trim((string)($_POST['category'] ?? 'Permanent File Archive'));
+        $title = trim((string)($_POST['title'] ?? ''));
+        $extUrl = trim((string)($_POST['external_url'] ?? ''));
+        $taxPeriod = trim((string)($_POST['tax_period'] ?? date('Y')));
+        $notes = trim((string)($_POST['notes'] ?? ''));
+
+        if ($clientId <= 0 || $title === '') ops_json_err('Client and Document Title are required.');
+
+        $savedRelPath = null;
+        $fileSize = 0;
+        if (!empty($_FILES['doc_file']) && ($_FILES['doc_file']['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
+            $tmp = $_FILES['doc_file']['tmp_name'];
+            $orig = basename((string)$_FILES['doc_file']['name']);
+            $ext = strtolower(pathinfo($orig, PATHINFO_EXTENSION));
+            $allowed = ['pdf', 'xlsx', 'xls', 'csv', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'webp', 'zip', 'txt'];
+            if (!in_array($ext, $allowed, true)) {
+                ops_json_err('Unsupported file type. Allowed: PDF, Excel, Word, CSV, Images, ZIP.');
+            }
+            $fileSize = (int)$_FILES['doc_file']['size'];
+            if ($fileSize > 15 * 1024 * 1024) {
+                ops_json_err('File exceeds 15MB limit.');
+            }
+            $upDir = __DIR__ . '/uploads';
+            if (!is_dir($upDir)) @mkdir($upDir, 0755, true);
+            $safeName = 'doc_' . $clientId . '_' . date('Ymd_His') . '_' . bin2hex(random_bytes(3)) . '.' . $ext;
+            if (!move_uploaded_file($tmp, $upDir . '/' . $safeName)) {
+                ops_json_err('Failed to save uploaded file.');
+            }
+            $savedRelPath = 'uploads/' . $safeName;
+        }
+
+        if (!$savedRelPath && $extUrl === '') {
+            ops_json_err('Please attach a file OR provide a Google Drive / cloud document link.');
+        }
+
+        $pdo->prepare("
+            INSERT INTO ops_documents (client_id, engagement_id, service_line, category, title, file_path, external_url, file_size, tax_period, notes, uploaded_by, uploaded_by_name)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ")->execute([$clientId, $engId, $serviceLine, $category, $title, $savedRelPath, $extUrl ?: null, $fileSize, $taxPeriod, $notes, (int)$me['id'], (string)$me['full_name']]);
+
+        ops_log($pdo, $me, 'Upload Document', "Saved '{$title}' ({$category}, {$taxPeriod}) to Client Documents vault.", $clientId, $engId);
+        ops_json_ok(['message' => "Document '{$title}' archived in Client Documents."]);
+    }
+
+    if ($action === 'delete_document') {
+        $docId = (int)($_POST['doc_id'] ?? 0);
+        if ($docId <= 0) ops_json_err('Invalid document ID.');
+        $st = $pdo->prepare('SELECT * FROM ops_documents WHERE id = ?');
+        $st->execute([$docId]);
+        $d = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$d) ops_json_err('Document not found.', 404);
+        if (!$me['is_exec'] && (int)$d['uploaded_by'] !== (int)$me['id']) {
+            ops_json_err('Only Owner/Manager or the uploader can delete this document.', 403);
+        }
+        if (!empty($d['file_path']) && is_file(__DIR__ . '/' . $d['file_path'])) {
+            @unlink(__DIR__ . '/' . $d['file_path']);
+        }
+        $pdo->prepare('DELETE FROM ops_documents WHERE id = ?')->execute([$docId]);
+        ops_log($pdo, $me, 'Delete Document', "Deleted document '{$d['title']}'.", (int)$d['client_id'], $d['engagement_id'] ? (int)$d['engagement_id'] : null);
+        ops_json_ok(['message' => 'Document removed.']);
+    }
+
+    // 7. USER MANAGEMENT (HRIS-Synced Department Access Control)
+    if ($action === 'save_user_permissions') {
+        if (!$me['can_manage_users'] && !$me['is_exec']) {
+            ops_json_err('Only Owner / Manager can update User Management permissions.', 403);
+        }
+        $targetUid = (int)($_POST['user_id'] ?? 0);
+        $opsRole = trim((string)($_POST['ops_role'] ?? 'Associate / Specialist'));
+        $depts = $_POST['departments'] ?? [];
+        if (!is_array($depts)) $depts = [];
+        $depts = array_values(array_intersect($depts, OPS_DEPARTMENTS));
+        if (empty($depts)) $depts = ['Monthly'];
+        $canApprove = !empty($_POST['can_approve']) ? 1 : 0;
+        $canManage  = !empty($_POST['can_manage_users']) ? 1 : 0;
+        $canWaive   = !empty($_POST['can_waive_dp']) ? 1 : 0;
+        if ($targetUid <= 0) ops_json_err('Invalid user ID.');
+
+        $pdo->prepare("
+            INSERT INTO ops_user_permissions (user_id, ops_role, departments_json, can_approve, can_manage_users, can_waive_dp, updated_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON DUPLICATE KEY UPDATE
+                ops_role = VALUES(ops_role),
+                departments_json = VALUES(departments_json),
+                can_approve = VALUES(can_approve),
+                can_manage_users = VALUES(can_manage_users),
+                can_waive_dp = VALUES(can_waive_dp),
+                updated_by = VALUES(updated_by)
+        ")->execute([$targetUid, $opsRole, json_encode($depts), $canApprove, $canManage, $canWaive, (int)$me['id']]);
+
+        ops_log($pdo, $me, 'Update User Access', "Updated KMC Operations access for HRIS User #{$targetUid}: Role={$opsRole}, Depts=" . implode(', ', $depts) . ".");
+        ops_json_ok(['message' => 'User department access updated and synced!']);
+    }
+
+    // 8. NOTIFICATIONS (HRIS-Unified Bell Controls)
+    if ($action === 'mark_notif_read') {
+        $ids = $_POST['ids'] ?? [];
+        if (!is_array($ids)) $ids = [(int)$ids];
+        $ids = array_values(array_filter(array_map('intval', $ids), fn($x) => $x > 0));
+        if (!empty($ids)) {
+            $ph = implode(',', array_fill(0, count($ids), '?'));
+            $st = $pdo->prepare("UPDATE ops_notifications SET is_read = 1 WHERE user_id = ? AND id IN ($ph)");
+            $st->execute(array_merge([(int)$me['id']], $ids));
+        }
+        ops_json_ok(['message' => 'Marked selected notifications as read.']);
+    }
+
+    if ($action === 'mark_all_notifs_read') {
+        $pdo->prepare('UPDATE ops_notifications SET is_read = 1 WHERE user_id = ?')->execute([(int)$me['id']]);
+        ops_json_ok(['message' => 'All notifications marked as read.']);
+    }
+
+    ops_json_err('Unknown action: ' . $action, 400);
+} catch (Throwable $e) {
+    ops_json_err($e->getMessage(), 500);
+}

@@ -1,0 +1,10 @@
+<FilesMatch "^(hostinger_env\.json|.*\.sql)$">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_access_compat.c>
+    <FilesMatch "^(hostinger_env\.json|.*\.sql)$">
+        Order allow,deny
+        Deny from all
+    </FilesMatch>
+</IfModule>

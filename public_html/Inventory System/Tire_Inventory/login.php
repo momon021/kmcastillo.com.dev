@@ -414,6 +414,46 @@ $rememberChecked = isset($_POST['username']) ? !empty($_POST['remember_username'
         display: none !important;
       }
     }
+    .login-pw-wrap {
+      position: relative;
+      width: 100%;
+    }
+    .login-pw-wrap input {
+      width: 100%;
+      padding-right: 44px !important;
+      box-sizing: border-box;
+    }
+    .login-pw-toggle {
+      position: absolute;
+      right: 8px;
+      top: 50%;
+      transform: translateY(-50%);
+      background: transparent;
+      border: none;
+      color: #64748B;
+      cursor: pointer;
+      width: 34px;
+      height: 34px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 8px;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      transition: color 0.15s ease, background 0.15s ease;
+    }
+    .login-pw-toggle:hover,
+    .login-pw-toggle:focus {
+      color: #0B132B;
+      background: #F1F5F9;
+      outline: none;
+    }
+    @media (max-width: 768px) {
+      #login_username,
+      #login_password {
+        font-size: 16px !important; /* Prevents iOS Safari auto-zoom on focus */
+      }
+    }
   </style>
 </head>
 <body class="login-bg <?= $isAppRequest ? 'is-kmc-apk' : '' ?> <?= $isIos ? 'is-kmc-ios' : '' ?> <?= $isExe ? 'is-kmc-exe' : '' ?>">
@@ -458,12 +498,18 @@ $rememberChecked = isset($_POST['username']) ? !empty($_POST['remember_username'
 
       <label>
         Username
-        <input id="login_username" name="username" required placeholder="Enter your username" value="<?= h($savedUsername) ?>" autocomplete="username">
+        <input id="login_username" name="username" required placeholder="Enter your username" value="<?= h($savedUsername) ?>" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false">
       </label>
 
       <label>
         Password
-        <input type="password" id="login_password" name="password" required placeholder="Enter your password" autocomplete="current-password">
+        <div class="login-pw-wrap">
+          <input type="password" id="login_password" name="password" required placeholder="Enter your password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false">
+          <button type="button" id="toggleLoginPwBtn" class="login-pw-toggle" onclick="toggleLoginPasswordVisibility()" aria-label="Show password" title="Show/Hide Password">
+            <svg id="loginPwEyeShow" style="width: 20px; height: 20px; fill: currentColor;" viewBox="0 0 24 24"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>
+            <svg id="loginPwEyeHide" style="width: 20px; height: 20px; fill: currentColor; display: none;" viewBox="0 0 24 24"><path d="M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46C3.08 8.3 1.78 10.02 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78l3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z"/></svg>
+          </button>
+        </div>
       </label>
 
       <div style="display: flex; flex-direction: column; gap: 6px; margin: 2px 0 8px;">
@@ -792,11 +838,52 @@ $rememberChecked = isset($_POST['username']) ? !empty($_POST['remember_username'
         }
       }
 
+      // Show / Hide Password toggle (works on APK, iOS, EXE, and Desktop browsers)
+      window.toggleLoginPasswordVisibility = function() {
+        const pw = document.getElementById('login_password');
+        const eyeShow = document.getElementById('loginPwEyeShow');
+        const eyeHide = document.getElementById('loginPwEyeHide');
+        const btn = document.getElementById('toggleLoginPwBtn');
+        if (!pw) return;
+        const isHidden = pw.type === 'password';
+        pw.type = isHidden ? 'text' : 'password';
+        if (eyeShow) eyeShow.style.display = isHidden ? 'none' : 'block';
+        if (eyeHide) eyeHide.style.display = isHidden ? 'block' : 'none';
+        if (btn) {
+          btn.setAttribute('aria-label', isHidden ? 'Hide password' : 'Show password');
+          btn.style.color = isHidden ? '#0B132B' : '#64748B';
+        }
+      };
+
+      // Always reset biometric_login_flag to '0' so typing a password never triggers biometric mode
+      const bFlagInit = document.getElementById('biometric_login_flag');
+      if (bFlagInit) bFlagInit.value = '0';
+      window.addEventListener('pageshow', function() {
+        const bf = document.getElementById('biometric_login_flag');
+        if (bf) bf.value = '0';
+      });
+      if (pField) {
+        pField.addEventListener('input', function() {
+          const bf = document.getElementById('biometric_login_flag');
+          if (bf) bf.value = '0';
+        });
+      }
+
+      // Pre-fill existing passkey cred_id so password login doesn't re-trigger WebAuthn create()
+      const credFieldInit = document.getElementById('bio_cred_id');
+      const existingCredId = localStorage.getItem('kmc_bio_cred_id') || '';
+      if (credFieldInit && existingCredId) {
+        credFieldInit.value = existingCredId;
+      }
+
       const lForm = document.getElementById('standaloneLoginForm');
       if (lForm) {
         lForm.addEventListener('submit', async function(e) {
           const bFlag = document.getElementById('biometric_login_flag');
           if (bFlag && bFlag.value === '1') return;
+
+          // Ensure password submission explicitly uses password mode
+          if (bFlag) bFlag.value = '0';
 
           try {
             if (rCheck && rCheck.checked && uField && uField.value.trim() !== '') {
@@ -808,10 +895,20 @@ $rememberChecked = isset($_POST['username']) ? !empty($_POST['remember_username'
 
           const enableBio = document.getElementById('enable_biometric');
           const credField = document.getElementById('bio_cred_id');
-          if (enableBio && enableBio.checked && credField && !credField.value && !(window.KMCAndroid)) {
+          const isBioCheckboxVisible = !!(enWrapper && enWrapper.offsetParent !== null);
+
+          // Only prompt WebAuthn passkey creation on mobile/tablet when checkbox is visible AND not yet enrolled
+          if (isBioCheckboxVisible && enableBio && enableBio.checked && credField && !credField.value && !(window.KMCAndroid)) {
             e.preventDefault();
-            const cid = await createWebAuthnPasskeyIfAvailable(uField ? uField.value.trim() : '');
-            credField.value = cid || 'enrolled';
+            try {
+              const cid = await Promise.race([
+                createWebAuthnPasskeyIfAvailable(uField ? uField.value.trim() : ''),
+                new Promise(function(resolve) { setTimeout(function() { resolve(''); }, 12000); })
+              ]);
+              credField.value = cid || 'enrolled';
+            } catch (err) {
+              credField.value = 'enrolled';
+            }
             lForm.submit();
           }
         });

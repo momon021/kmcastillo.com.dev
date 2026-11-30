@@ -64,7 +64,8 @@ $isApproved = in_array($proposal['status'], ['Approved', 'Sent', 'For Follow-up'
     .toolbar button, .toolbar a { background:#2563eb; color:#fff; border:none; padding:9px 16px; border-radius:7px; font-weight:700; font-size:13px; cursor:pointer; text-decoration:none; }
     .toolbar a.secondary { background:rgba(255,255,255,0.14); }
     .sheet { max-width:850px; margin:0 auto; background:#fff; padding:48px 54px; border-radius:4px; box-shadow:0 16px 40px rgba(0,0,0,0.35); position:relative; }
-    .header { display:flex; justify-content:space-between; align-items:flex-start; border-bottom:3px solid #0d1e3a; padding-bottom:18px; margin-bottom:24px; }
+    .header { display:flex; justify-content:space-between; align-items:center; border-bottom:3px solid #0d1e3a; padding-bottom:18px; margin-bottom:24px; gap:16px; }
+    .header-logo img { max-height:68px; max-width:290px; width:auto; height:auto; object-fit:contain; display:block; }
     .logo-title { font-size:26px; font-weight:900; letter-spacing:0.5px; color:#0d1e3a; }
     .logo-sub { font-size:12px; font-weight:700; color:#475569; letter-spacing:1.2px; margin-top:2px; }
     .firm-info { text-align:right; font-size:12px; color:#334155; line-height:1.5; }
@@ -77,9 +78,12 @@ $isApproved = in_array($proposal['status'], ['Approved', 'Sent', 'For Follow-up'
     table.pf-table th { background:#0d1e3a; color:#fff; text-align:left; padding:10px 12px; font-size:11.5px; text-transform:uppercase; letter-spacing:0.5px; }
     table.pf-table td { padding:12px; border-bottom:1px solid #cbd5e1; vertical-align:top; line-height:1.5; }
     .total-row td { background:#f1f5f9; font-weight:800; font-size:14.5px; color:#0d1e3a; border-top:2px solid #0d1e3a; }
-    .terms { font-size:12px; color:#334155; line-height:1.6; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:14px 18px; margin-bottom:26px; }
+    .terms { font-size:12px; color:#334155; line-height:1.6; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:14px 18px; margin-bottom:20px; }
     .terms h3 { margin:0 0 6px; font-size:12.5px; color:#0d1e3a; text-transform:uppercase; }
     .terms ul { margin:0; padding-left:18px; }
+    .terms p { margin:0 0 8px; text-align:justify; }
+    .terms p.indent { text-indent:24px; }
+    .terms p.closing { margin-top:10px; margin-bottom:0; font-weight:700; color:#0d1e3a; }
     .sig-grid { display:grid; grid-template-columns:1fr 1fr 1fr; gap:22px; margin-top:34px; font-size:12.5px; }
     .sig-box { border-top:1.5px solid #0f172a; padding-top:8px; margin-top:42px; }
     .stamp { display:inline-block; border:2px solid #16a34a; color:#15803d; padding:4px 10px; font-weight:900; font-size:11px; border-radius:5px; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:6px; }
@@ -107,9 +111,8 @@ $isApproved = in_array($proposal['status'], ['Approved', 'Sent', 'For Follow-up'
 
   <div class="sheet">
     <div class="header">
-      <div>
-        <div class="logo-title"><?= htmlspecialchars($branding['brand_title']) ?></div>
-        <div class="logo-sub"><?= htmlspecialchars($branding['brand_subtitle']) ?></div>
+      <div class="header-logo">
+        <img src="assets/images/kmc_complete_logo.png" alt="<?= htmlspecialchars($branding['company_name']) ?>">
       </div>
       <div class="firm-info">
         <b><?= htmlspecialchars($branding['company_name']) ?></b><br>
@@ -202,6 +205,14 @@ $isApproved = in_array($proposal['status'], ['Approved', 'Sent', 'For Follow-up'
         <?php endif; endforeach; ?>
         <li><b>Bank Details for Settlement:</b> <?= nl2br(htmlspecialchars($branding['bank_details'])) ?></li>
       </ul>
+    </div>
+
+    <div class="terms" style="margin-bottom:26px;">
+      <h3>Confidentiality</h3>
+      <p>As a basic component of the practice, any information that will be gathered in the course of the performance of work will be treated with utmost confidentiality.</p>
+      <p class="indent">I look forward to your full cooperation or of your assigned staff and I trust that you will make available to me the necessary information and documents requested in connection with my service.</p>
+      <p class="indent">I highly appreciate this opportunity to offer services and should you find the foregoing proposal entirely to your satisfaction, kindly indicate your conformity by signing the original and duplicate hereof, and returning the signed duplicate to me.</p>
+      <p class="closing">Thank you for this opportunity to serve you.</p>
     </div>
 
     <div class="sig-grid">

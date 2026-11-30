@@ -13,6 +13,11 @@ declare(strict_types=1);
  */
 
 date_default_timezone_set('Asia/Manila');
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+if (ob_get_level() === 0) {
+    ob_start();
+}
 
 $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
     || (($_SERVER['SERVER_PORT'] ?? '') == 443)
@@ -74,6 +79,9 @@ function send_response(bool $success, string $message, ?string $redirect = null,
         $redirect = get_system_redirect($redirect);
     }
     if ($isAjax) {
+        while (ob_get_level() > 0) {
+            @ob_end_clean();
+        }
         header('Content-Type: application/json; charset=UTF-8');
         echo json_encode([
             'success'   => $success,
@@ -102,15 +110,50 @@ $isBiometricLogin = !empty($_POST['biometric_login']);
 $deviceId = preg_replace('/[^a-zA-Z0-9_\-]/', '', trim($_POST['device_id'] ?? ($_COOKIE['kmc_bio_device'] ?? '')));
 $bioTokenInput = trim($_POST['biometric_token'] ?? '');
 
-$_devHost = strtolower($_SERVER['HTTP_HOST'] ?? $_SERVER['SERVER_NAME'] ?? '');
-$isDevStaging = in_array($_devHost, ['localhost', '127.0.0.1', '::1', 'robust-aliceblue-snail-11.hostingersite.com'], true)
-    || strpos($_devHost, 'localhost:') === 0
-    || strpos($_devHost, '127.0.0.1:') === 0
-    || strpos($_devHost, 'hostingersite.com') !== false;
-$isDevQuickLogin = $isDevStaging && !empty($_POST['dev_quick_login']) && $username !== '';
-
-if (!$isBiometricLogin && !$isDevQuickLogin && ($username === '' || $password === '')) {
+if (!$isBiometricLogin && ($username === '' || $password === '')) {
     send_response(false, 'Please enter both username and password.', null, null, $isAjax);
+}
+
+// =========================================================================
+// BRUTE-FORCE RATE LIMITER (5 failed attempts / 15 min per IP + username)
+// =========================================================================
+function kmc_rl_file(string $userKey): string {
+    $ip  = (string)($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');
+    $dir = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'kmc_login_rl';
+    if (!is_dir($dir)) { @mkdir($dir, 0700, true); }
+    return $dir . DIRECTORY_SEPARATOR . hash('sha256', $ip . '|' . strtolower(trim($userKey))) . '.json';
+}
+function kmc_rl_check(string $userKey): int {
+    $f = kmc_rl_file($userKey);
+    if (!is_file($f)) return 0;
+    $d = json_decode((string)@file_get_contents($f), true);
+    if (!is_array($d)) return 0;
+    $now = time();
+    $until = (int)($d['locked_until'] ?? 0);
+    return ($until > $now) ? ($until - $now) : 0;
+}
+function kmc_rl_record_fail(string $userKey): void {
+    $f = kmc_rl_file($userKey);
+    $now = time();
+    $window = 900; // 15 minutes
+    $maxTries = 5;
+    $d = is_file($f) ? (json_decode((string)@file_get_contents($f), true) ?: []) : [];
+    $attempts = array_values(array_filter((array)($d['attempts'] ?? []), fn($ts) => ($now - (int)$ts) < $window));
+    $attempts[] = $now;
+    $lockedUntil = (count($attempts) >= $maxTries) ? ($now + $window) : 0;
+    @file_put_contents($f, json_encode(['attempts' => $attempts, 'locked_until' => $lockedUntil]), LOCK_EX);
+}
+function kmc_rl_clear(string $userKey): void {
+    $f = kmc_rl_file($userKey);
+    if (is_file($f)) { @unlink($f); }
+}
+
+$rlKey = $isBiometricLogin ? ('bio:' . $deviceId) : $username;
+$rlWaitSec = kmc_rl_check($rlKey);
+if ($rlWaitSec > 0) {
+    $mins = max(1, (int)ceil($rlWaitSec / 60));
+    if ($isAjax) { http_response_code(429); }
+    send_response(false, "Too many failed login attempts. Please wait {$mins} minute(s) before trying again.", null, null, $isAjax);
 }
 
 // =========================================================================
@@ -167,17 +210,8 @@ function connect_gmfo_db(): ?PDO {
             PDO::ATTR_EMULATE_PREPARES   => false
         ]);
 
-        // Auto-install MainSource schema and default admin accounts if tables are missing
-        $msConfigFile = __DIR__ . '/Inventory System/MainSource_Inventory/config.php';
-        if (is_file($msConfigFile)) {
-            require_once $msConfigFile;
-            if (function_exists('install_schema')) {
-                try {
-                    install_schema($pdo);
-                } catch (Throwable $e) {}
-            }
-        }
-
+        // Do NOT require MainSource_Inventory/config.php here: it starts GMFOTBS_SESS
+        // and runs DDL on every non-Tire login attempt, hijacking KMC Ecosystem sessions.
         return $pdo;
     } catch (Throwable $e) {
         if (!$isLocal) {
@@ -193,13 +227,6 @@ function connect_gmfo_db(): ?PDO {
                     PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
                     PDO::ATTR_EMULATE_PREPARES   => false
                 ]);
-                $msConfigFile = __DIR__ . '/Inventory System/MainSource_Inventory/config.php';
-                if (is_file($msConfigFile)) {
-                    require_once $msConfigFile;
-                    if (function_exists('install_schema')) {
-                        try { install_schema($pdo); } catch (Throwable $e2) {}
-                    }
-                }
                 return $pdo;
             } catch (Throwable $e2) {}
         }
@@ -247,7 +274,7 @@ if ($tirePdo) {
         ");
         $stTire->execute([$username]);
         $candidate = $stTire->fetch();
-        if ($candidate && ($isDevQuickLogin || password_verify($password, $candidate['password']))) {
+        if ($candidate && password_verify($password, $candidate['password'])) {
             $tireUser = $candidate;
         }
     }
@@ -259,6 +286,10 @@ if ($tirePdo) {
 
         start_tire_session($isHttps);
         session_regenerate_id(true);
+        // Clear any stale session timeout BEFORE requiring Tire_Inventory/config.php
+        // (otherwise its 2-hour inactivity guard destroys the brand-new login session!)
+        unset($_SESSION['user']);
+        $_SESSION['last_activity_time'] = time();
         $currentSessionId = session_id() ?: bin2hex(random_bytes(32));
         $_SESSION['auth_session_id'] = $currentSessionId;
 
@@ -271,6 +302,7 @@ if ($tirePdo) {
         ob_end_clean();
         $accessType = $tireUser['access_type'] ?? ($tireUser['role'] === 'Admin' ? 'Company_Admin' : 'Full_Access');
         $parsedPerms = function_exists('parse_user_permissions') ? parse_user_permissions($tireUser['permissions'] ?? null, $tireUser['role'], $accessType) : [];
+        $branchDisplayName = $tireUser['branch_name'] ?: (!empty($tireUser['company_id']) ? 'All Company Branches' : 'Consolidated Head Office');
 
         $_SESSION['user'] = [
             'id'           => (int)$tireUser['id'],
@@ -364,6 +396,7 @@ if ($tirePdo) {
             'role'         => (string)$tireUser['role'],
             'access_type'  => (string)$accessType,
             'company_id'   => $tireUser['company_id'] ? (int)$tireUser['company_id'] : null,
+            'branch_id'    => $tireUser['branch_id'] ? (int)$tireUser['branch_id'] : null,
             'company_key'  => $portalCompKey,
             'company_name' => $portalCompName,
             'branch_name'  => (string)$branchDisplayName,
@@ -372,6 +405,7 @@ if ($tirePdo) {
 
         // Route Inventory users to the KMC Ecosystem Landing Page (Portal Hub) first so they choose Tire Inventory
         $redirect = 'KMC_ECO_System/Human Resources Information System/portal_select.php';
+        kmc_rl_clear($rlKey);
 
         send_response(true, 'Login successful.', $redirect, $enrolledBioPayload, $isAjax);
     }
@@ -382,29 +416,19 @@ if ($tirePdo) {
 // =========================================================================
 $gmPdo = connect_gmfo_db();
 if ($gmPdo) {
-    $cleanUser = strtolower(trim($username));
-    $stGm = $gmPdo->prepare("SELECT * FROM users WHERE LOWER(TRIM(username)) = ? LIMIT 1");
-    $stGm->execute([$cleanUser]);
-    $gmUser = $stGm->fetch();
+    $gmUser = null;
+    try {
+        $cleanUser = strtolower(trim($username));
+        $stGm = $gmPdo->prepare("SELECT * FROM users WHERE LOWER(TRIM(username)) = ? LIMIT 1");
+        $stGm->execute([$cleanUser]);
+        $gmUser = $stGm->fetch();
+    } catch (Throwable $eGm) {
+        $gmUser = null;
+    }
 
     $isGmValid = false;
-    if ($gmUser) {
-        if (password_verify($password, $gmUser['password'])) {
-            $isGmValid = true;
-        } elseif (in_array($cleanUser, ['admin_mc', 'admin_ms', 'admin'], true)) {
-            $allowedAdminPasswords = [
-                'admin123', 'adminMC.kmc!', 'adminmc', 'admin_mc',
-                'adminms.kmc!', 'adminms', 'admin_ms', 'admin',
-                'Concete.ms2026!', 'Concrete.ms2026!',
-                'Tire.KMC026!', 'Concrete.Pancake2026!', 'admin1234', '12345678'
-            ];
-            if (in_array($password, $allowedAdminPasswords, true)) {
-                $isGmValid = true;
-                try {
-                    $gmPdo->prepare("UPDATE users SET password = ? WHERE id = ?")->execute([password_hash($password, PASSWORD_DEFAULT), (int)$gmUser['id']]);
-                } catch (Throwable $e) {}
-            }
-        }
+    if ($gmUser && password_verify($password, (string)$gmUser['password'])) {
+        $isGmValid = true;
     }
 
     if ($isGmValid && $gmUser) {
@@ -437,6 +461,7 @@ if ($gmPdo) {
             setcookie('kmc_remember_username', $gmUser['username'], time() + (86400 * 30), '/', '', false, false);
         }
 
+        kmc_rl_clear($rlKey);
         send_response(true, 'Login successful.', 'Inventory System/MainSource_Inventory/index.php', null, $isAjax);
     }
 }
@@ -510,7 +535,6 @@ if ($ecoPdo) {
             $candidateEco = $stEco->fetch();
             $passTrimEco = trim($password);
             if ($candidateEco && (
-                $isDevQuickLogin ||
                 password_verify($password, (string)$candidateEco['password_hash']) ||
                 ($passTrimEco !== $password && $passTrimEco !== '' && password_verify($passTrimEco, (string)$candidateEco['password_hash']))
             )) {
@@ -616,12 +640,13 @@ if ($ecoPdo) {
             } catch (Throwable $eBio) {}
         }
 
-        if (!$isDevQuickLogin && !empty($_SESSION['user']['must_change_password'])) {
+        if (!empty($_SESSION['user']['must_change_password'])) {
             $targetUrl = 'KMC_ECO_System/Human Resources Information System/change_password.php';
         } else {
             $targetUrl = 'KMC_ECO_System/Human Resources Information System/portal_select.php';
         }
 
+        kmc_rl_clear($rlKey);
         send_response(true, 'Login successful.', $targetUrl, $enrolledEcoBio, $isAjax);
     }
 }
@@ -629,4 +654,5 @@ if ($ecoPdo) {
 // =========================================================================
 // NOT FOUND IN ANY REGISTERED SYSTEM
 // =========================================================================
+kmc_rl_record_fail($rlKey);
 send_response(false, 'Invalid username or password.', null, null, $isAjax);

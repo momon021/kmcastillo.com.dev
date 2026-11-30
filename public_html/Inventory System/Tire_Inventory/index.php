@@ -542,6 +542,13 @@ $u = current_user();
 $isAdmin = is_admin();
 $page = $_GET['page'] ?? 'dashboard';
 
+// Early authorization gate for Developer / Owner Console (before any HTML output)
+if ($page === 'developer' && !is_superadmin()) {
+    flash('Access Denied: The Developer / Owner License Console is restricted.');
+    header('Location: index.php');
+    exit;
+}
+
 // User scope filter (also supports company-wide staff branch filter)
 $filter = get_user_scope_filter();
 if (!$isAdmin && !empty($u['company_id']) && empty($u['branch_id']) && !empty($_SESSION['staff_branch_filter'])) {
@@ -935,23 +942,54 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         }
 
         /* ------------------------------------------------------------------
-           2. DELETE PRODUCT ITEM
+           2. DELETE PRODUCT ITEM (Allows BEG-INV cleanup & Admin Force Delete)
            ------------------------------------------------------------------ */
         if ($action === 'delete_item') {
             require_admin();
             $id = (int)($_POST['id'] ?? 0);
-            
-            // Prevent deletion if transactions exist
-            $check = $pdo->prepare('SELECT COUNT(*) FROM movements WHERE item_id = ?');
-            $check->execute([$id]);
-            if ($check->fetchColumn() > 0) {
-                throw new Exception('Cannot delete this product record because stock transaction history exists for it.');
+            $forceDelete = !empty($_POST['force_delete']);
+            if ($id <= 0) {
+                throw new Exception('Invalid product record selected.');
             }
 
+            $stIt = $pdo->prepare('SELECT id, sku, brand, tire_size, model_pattern FROM items WHERE id = ? LIMIT 1');
+            $stIt->execute([$id]);
+            $itemRow = $stIt->fetch();
+            if (!$itemRow) {
+                throw new Exception('Product record not found.');
+            }
+            $itemLabel = trim(($itemRow['brand'] ?? '') . ' ' . ($itemRow['tire_size'] ?? '') . ' (' . ($itemRow['sku'] ?? '') . ')');
+
+            // Count REAL operational movements (exclude initial BEG-INV opening balance setup entries)
+            $checkReal = $pdo->prepare("SELECT COUNT(*) FROM movements WHERE item_id = ? AND COALESCE(reference_no, '') <> 'BEG-INV'");
+            $checkReal->execute([$id]);
+            $realMovCnt = (int)$checkReal->fetchColumn();
+
+            $checkAll = $pdo->prepare('SELECT COUNT(*) FROM movements WHERE item_id = ?');
+            $checkAll->execute([$id]);
+            $totalMovCnt = (int)$checkAll->fetchColumn();
+
+            if ($realMovCnt > 0 && !$forceDelete) {
+                $_SESSION['pending_force_delete_item'] = [
+                    'id'        => $id,
+                    'label'     => $itemLabel,
+                    'real_cnt'  => $realMovCnt,
+                    'total_cnt' => $totalMovCnt,
+                ];
+                $retQ = trim((string)($_POST['return_q'] ?? ''));
+                header('Location: index.php?page=items' . ($retQ !== '' ? '&q=' . urlencode($retQ) : ''));
+                exit;
+            }
+
+            unset($_SESSION['pending_force_delete_item']);
             $pdo->prepare('DELETE FROM items WHERE id = ?')->execute([$id]);
-            log_audit('Deleted product item #'.$id);
-            flash('Product record deleted successfully.');
-            header('Location: index.php?page=items');
+            $logMsg = $forceDelete
+                ? "Force-deleted duplicate product SKU: {$itemLabel} (removed {$totalMovCnt} movement record(s))"
+                : "Deleted product SKU: {$itemLabel}" . ($totalMovCnt > 0 ? " (cleaned up {$totalMovCnt} BEG-INV entry)" : '');
+            log_audit($logMsg);
+            flash('Product record "'.$itemLabel.'" deleted successfully.');
+            $retQ = trim((string)($_POST['return_q'] ?? ''));
+            header('Location: index.php?page=items' . ($retQ !== '' ? '&q=' . urlencode($retQ) : ''));
             exit;
         }
 
@@ -1729,18 +1767,18 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 throw new Exception('That username is reserved for the system owner.');
             }
 
-            $isKmcOwner = is_superadmin() && strtolower($u['username'] ?? '') === 'kmc_admin';
+            $isKmcOwner = is_superadmin();
 
-            // Only kmc_admin can create or modify Company Admin accounts; other admins can only manage Staff accounts
+            // Only Super_Admin (e.g. kmc_admin, momon_admin) can create or modify Company Admin accounts; other admins can only manage Staff accounts
             if ($existingTarget && $existingTarget['role'] === 'Admin') {
                 if (!$isKmcOwner) {
-                    throw new Exception('Access denied: Only kmc_admin can modify Company Admin accounts.');
+                    throw new Exception('Access denied: Only Super Admin can modify Company Admin accounts.');
                 }
-                $accessType = 'Company_Admin';
+                $accessType = ($existingTarget['access_type'] === 'Super_Admin') ? 'Super_Admin' : 'Company_Admin';
                 $role = 'Admin';
             } elseif ($accessType === 'Company_Admin') {
                 if (!$isKmcOwner) {
-                    throw new Exception('Access denied: Only kmc_admin can create Company Admin accounts.');
+                    throw new Exception('Access denied: Only Super Admin can create Company Admin accounts.');
                 }
                 $role = 'Admin';
             } else {
@@ -1794,9 +1832,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                     throw new Exception('Please select one of the 3 companies (Sun Maru, Marpe, or CMR8) to assign this staff member.');
                 }
             }
-            if ($role === 'Admin' && $id === 0 && !$companyId) {
-                throw new Exception('Please select a company (Sun Maru, Marpe, or CMR8) to assign this Company Admin.');
-            }
+            // Admin accounts may be scoped to a single company OR to All 3 Companies (company_id = NULL)
 
             // Build QuickBooks-style permissions JSON
             if ($role === 'Admin') {
@@ -2554,7 +2590,30 @@ if ($page === 'dashboard'):
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
     $itemList = $stmt->fetchAll();
+
+    $pendingForceDel = $_SESSION['pending_force_delete_item'] ?? null;
+    unset($_SESSION['pending_force_delete_item']);
 ?>
+  <?php if ($isAdmin && is_array($pendingForceDel) && !empty($pendingForceDel['id'])): ?>
+    <div style="background:#FEF2F2;border:1.5px solid #FCA5A5;border-radius:12px;padding:14px 18px;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">
+      <div style="color:#991B1B;font-size:13px;line-height:1.45;">
+        <b>⚠️ Product has <?= (int)$pendingForceDel['real_cnt'] ?> stock transaction(s):</b>
+        <span><?= h($pendingForceDel['label']) ?></span><br>
+        <small style="color:#7F1D1D;">If this was an accidental <b>double entry</b>, you can permanently delete this product and its <?= (int)$pendingForceDel['total_cnt'] ?> associated movement record(s).</small>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <form method="post" onsubmit="return confirm('PERMANENTLY delete <?= h(addslashes($pendingForceDel['label'])) ?> and its <?= (int)$pendingForceDel['total_cnt'] ?> movement record(s)? This cannot be undone.');">
+          <?= csrf_field() ?>
+          <input type="hidden" name="action" value="delete_item">
+          <input type="hidden" name="id" value="<?= (int)$pendingForceDel['id'] ?>">
+          <input type="hidden" name="force_delete" value="1">
+          <input type="hidden" name="return_q" value="<?= h($q) ?>">
+          <button type="submit" class="btn" style="background:#DC2626;color:#FFFFFF;border:none;padding:8px 14px;font-size:12.5px;font-weight:700;border-radius:8px;cursor:pointer;">🗑️ Force Delete Duplicate SKU</button>
+        </form>
+        <a href="index.php?page=items" class="btn light" style="padding:8px 12px;font-size:12.5px;">Cancel</a>
+      </div>
+    </div>
+  <?php endif; ?>
   <div class="two-col">
     <!-- Product Form -->
     <div class="panel">
@@ -2776,6 +2835,43 @@ if ($page === 'dashboard'):
         </div>
       </form>
 
+      <?php
+        $itemsTotalCount = count($itemList);
+        $itemsPerPage    = 50;
+        $itemsTotalPages = max(1, (int)ceil($itemsTotalCount / $itemsPerPage));
+        $itemsCurPage    = min($itemsTotalPages, max(1, (int)($_GET['p'] ?? 1)));
+        $itemsOffset     = ($itemsCurPage - 1) * $itemsPerPage;
+        $pagedItemList   = array_slice($itemList, $itemsOffset, $itemsPerPage);
+        $itemsBaseParams = array_filter([
+            'page'        => 'items',
+            'q'           => $q,
+            'item_branch' => $filterItemBranch > 0 ? $filterItemBranch : '',
+            'category'    => $filterCategory,
+            'brand'       => $filterBrand,
+            'tire_size'   => $filterSize,
+        ], fn($v) => $v !== '' && $v !== null);
+      ?>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;font-size:12px;color:#475569;">
+        <span>
+          <?php if ($itemsTotalCount > 0): ?>
+            Showing <b><?= number_format($itemsOffset + 1) ?>–<?= number_format(min($itemsOffset + $itemsPerPage, $itemsTotalCount)) ?></b> of <b><?= number_format($itemsTotalCount) ?></b> product SKUs
+          <?php else: ?>
+            Showing <b>0</b> product SKUs
+          <?php endif; ?>
+        </span>
+        <?php if ($itemsTotalPages > 1): ?>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <?php if ($itemsCurPage > 1): ?>
+              <a class="btn light" style="padding:4px 10px;font-size:12px;" href="index.php?<?= h(http_build_query(array_merge($itemsBaseParams, ['p' => $itemsCurPage - 1]))) ?>">&larr; Prev</a>
+            <?php endif; ?>
+            <span style="font-weight:700;color:#0F172A;">Page <?= $itemsCurPage ?> of <?= $itemsTotalPages ?></span>
+            <?php if ($itemsCurPage < $itemsTotalPages): ?>
+              <a class="btn light" style="padding:4px 10px;font-size:12px;" href="index.php?<?= h(http_build_query(array_merge($itemsBaseParams, ['p' => $itemsCurPage + 1]))) ?>">Next &rarr;</a>
+            <?php endif; ?>
+          </div>
+        <?php endif; ?>
+      </div>
+
       <div class="table-wrap">
         <table>
           <thead>
@@ -2790,12 +2886,12 @@ if ($page === 'dashboard'):
             </tr>
           </thead>
           <tbody>
-            <?php if (!$itemList): ?>
+            <?php if (!$pagedItemList): ?>
               <tr>
                 <td colspan="7" class="empty">No product SKUs found matching your search.</td>
               </tr>
             <?php endif; ?>
-            <?php foreach ($itemList as $it): 
+            <?php foreach ($pagedItemList as $it): 
               $rowCat = $detectCategory($it);
               $pill = $categoryPills[$rowCat] ?? $categoryPills['tires'];
             ?>
@@ -2840,6 +2936,7 @@ if ($page === 'dashboard'):
                         <?= csrf_field() ?>
                         <input type="hidden" name="action" value="delete_item">
                         <input type="hidden" name="id" value="<?= $it['id'] ?>">
+                        <input type="hidden" name="return_q" value="<?= h($q) ?>">
                         <button type="submit" class="link-danger">Delete</button>
                       </form>
                     <?php endif; ?>
@@ -2992,13 +3089,24 @@ if ($page === 'dashboard'):
 
     var parts = [prefix];
     if (size) parts.push(size);
-    if (brand) parts.push(brand);
-    if (model) parts.push(model);
+    if (brand) parts.push(brand.substring(0, 8));
+    if (model) parts.push(model.substring(0, 10));
 
     if (parts.length === 1) {
       alert('Please enter Size, Brand, or Model first to auto-generate a descriptive SKU.');
       return;
     }
+
+    // Append 5-character uppercase hex suffix matching existing catalog SKUs (e.g. -50FAA)
+    var suffix = '';
+    try {
+      var rnd = new Uint8Array(3);
+      crypto.getRandomValues(rnd);
+      suffix = Array.from(rnd, function(b) { return b.toString(16).padStart(2, '0'); }).join('').toUpperCase().substring(0, 5);
+    } catch (e) {
+      suffix = Math.floor(0x10000 + Math.random() * 0xEFFFF).toString(16).toUpperCase().substring(0, 5);
+    }
+    parts.push(suffix);
 
     var generated = parts.join('-');
     document.getElementById('prod_sku').value = generated;
@@ -5148,12 +5256,23 @@ if ($page === 'dashboard'):
           </tr>
         </thead>
         <tbody>
-          <?php if (!$balances): ?>
+          <?php
+            $balTotalCount = count($balances);
+            $balPerPage    = 100;
+            $balTotalPages = max(1, (int)ceil($balTotalCount / $balPerPage));
+            $balCurPage    = min($balTotalPages, max(1, (int)($_GET['rp'] ?? 1)));
+            $balOffset     = ($balCurPage - 1) * $balPerPage;
+            $pagedBalances = array_slice($balances, $balOffset, $balPerPage);
+            $balBaseParams = $_GET;
+            $balBaseParams['page'] = 'reports';
+            unset($balBaseParams['rp']);
+          ?>
+          <?php if (!$pagedBalances): ?>
             <tr>
               <td colspan="9" class="empty">No inventory records match your filter.</td>
             </tr>
           <?php endif; ?>
-          <?php foreach ($balances as $idx => $b): 
+          <?php foreach ($pagedBalances as $idx => $b): 
               $rowKey = (int)$b['branch_id'] . '_' . (int)$b['item_id'] . '_' . $idx;
               $bKey = (int)$b['branch_id'] . '_' . (int)$b['item_id'];
               $itemLedger = $skuMovementsMap[$bKey]['ledger'] ?? [];
@@ -5365,6 +5484,22 @@ if ($page === 'dashboard'):
         </tbody>
       </table>
     </div>
+    <?php if ($balTotalCount > 0): ?>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px;font-size:12px;color:#475569;">
+        <span>Showing <b><?= number_format($balOffset + 1) ?>–<?= number_format(min($balOffset + $balPerPage, $balTotalCount)) ?></b> of <b><?= number_format($balTotalCount) ?></b> balance records (Excel export includes all <?= number_format($balTotalCount) ?> records)</span>
+        <?php if ($balTotalPages > 1): ?>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <?php if ($balCurPage > 1): ?>
+              <a class="btn light" style="padding:4px 10px;font-size:12px;" href="index.php?<?= h(http_build_query(array_merge($balBaseParams, ['rp' => $balCurPage - 1]))) ?>">&larr; Prev</a>
+            <?php endif; ?>
+            <span style="font-weight:700;color:#0F172A;">Page <?= $balCurPage ?> of <?= $balTotalPages ?></span>
+            <?php if ($balCurPage < $balTotalPages): ?>
+              <a class="btn light" style="padding:4px 10px;font-size:12px;" href="index.php?<?= h(http_build_query(array_merge($balBaseParams, ['rp' => $balCurPage + 1]))) ?>">Next &rarr;</a>
+            <?php endif; ?>
+          </div>
+        <?php endif; ?>
+      </div>
+    <?php endif; ?>
 
     <script>
       (function() {
@@ -6108,7 +6243,10 @@ elseif ($page === 'users' && $isAdmin):
     );
     $curStatus = $editUser['status'] ?? 'Active';
     $curBranchId = (int)($editUser['branch_id'] ?? 0);
-    if (!$preselectCompanyId && !empty($companiesForUsers)) {
+    $isEditingAdmin = ($editUser && ($editUser['role'] ?? '') === 'Admin');
+    if ($isEditingAdmin) {
+        $preselectCompanyId = (int)($editUser['company_id'] ?? 0); // 0 = All 3 Companies
+    } elseif (!$preselectCompanyId && !empty($companiesForUsers)) {
         $preselectCompanyId = (int)$companiesForUsers[0]['id'];
     }
 ?>
@@ -6350,7 +6488,7 @@ elseif ($page === 'users' && $isAdmin):
               </div>
             </label>
 
-            <?php if (is_superadmin() && strtolower($u['username'] ?? '') === 'kmc_admin'): ?>
+            <?php if (is_superadmin()): ?>
             <label class="qb-role-option <?= $curAccessType === 'Company_Admin' ? 'selected' : '' ?>" onclick="selectAccessType('Company_Admin')" style="border-color: rgba(197, 160, 89, 0.55); background: #FFFBEB;">
               <input type="radio" name="access_type" value="Company_Admin" <?= $curAccessType === 'Company_Admin' ? 'checked' : '' ?>>
               <div>
@@ -6372,7 +6510,17 @@ elseif ($page === 'users' && $isAdmin):
 
           <input type="hidden" name="company_id" id="qbCompanyIdInput" value="<?= $preselectCompanyId ?>">
 
-          <div class="qb-comp-pick-grid">
+          <div class="qb-comp-pick-grid" style="grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));">
+            <?php if (is_superadmin()):
+              $isAllCompSel = ($preselectCompanyId === 0);
+              $showAllCard  = in_array($curAccessType, ['Company_Admin', 'Super_Admin'], true);
+            ?>
+              <div class="qb-comp-pick <?= $isAllCompSel ? 'selected' : '' ?>" id="qbAllCompaniesCard" data-comp-id="0" onclick="selectCompanyCard(0)" style="display: <?= $showAllCard ? 'block' : 'none' ?>;">
+                <div style="height: 34px; display: flex; align-items: center; justify-content: center; margin-bottom: 6px; font-size: 22px;">🌐</div>
+                <b style="font-size: 12.5px; color: #0B132B; display: block;">All 3 Companies</b>
+                <small style="font-size: 10.5px; color: #64748B;">ALL / HEAD OFFICE</small>
+              </div>
+            <?php endif; ?>
             <?php foreach ($companiesForUsers as $cfu): 
               $cId = (int)$cfu['id'];
               $isCompSel = ($preselectCompanyId === $cId);
@@ -6389,7 +6537,7 @@ elseif ($page === 'users' && $isAdmin):
             <?php endforeach; ?>
           </div>
 
-          <div id="qbBranchSelectWrap" style="display: <?= $curAccessType === 'Company_Admin' ? 'none' : 'block' ?>;">
+          <div id="qbBranchSelectWrap" style="display: <?= in_array($curAccessType, ['Company_Admin', 'Super_Admin'], true) ? 'none' : 'block' ?>;">
             <label style="margin: 0;">
               Assigned Branch / Store Scope *
               <select name="branch_id" id="qbBranchSelect">
@@ -6400,8 +6548,10 @@ elseif ($page === 'users' && $isAdmin):
               </small>
             </label>
           </div>
-          <div id="qbAdminBranchNote" style="display: <?= $curAccessType === 'Company_Admin' ? 'block' : 'none' ?>; background: #FFFBEB; border: 1px solid #FDE68A; color: #92400E; padding: 10px 12px; border-radius: 8px; font-size: 12px; font-weight: 600;">
-            👑 Company Admin Scope: Automatically has full administrative access to ALL branches under the selected company.
+          <div id="qbAdminBranchNote" style="display: <?= in_array($curAccessType, ['Company_Admin', 'Super_Admin'], true) ? 'block' : 'none' ?>; background: #FFFBEB; border: 1px solid #FDE68A; color: #92400E; padding: 10px 12px; border-radius: 8px; font-size: 12px; font-weight: 600;">
+            <?= $preselectCompanyId === 0
+                ? '👑 Consolidated Head Office Scope: Full administrative access across ALL 3 Companies (Sun Maru, Marpe, CMR8) and all branches.'
+                : '👑 Company Admin Scope: Automatically has full administrative access to ALL branches under the selected company.' ?>
           </div>
         </div>
 
@@ -6719,7 +6869,19 @@ elseif ($page === 'users' && $isAdmin):
         }
       });
 
+      const adminNote = document.getElementById('qbAdminBranchNote');
+      if (adminNote) {
+        adminNote.textContent = companyId === 0
+          ? '👑 Consolidated Head Office Scope: Full administrative access across ALL 3 Companies (Sun Maru, Marpe, CMR8) and all branches.'
+          : '👑 Company Admin Scope: Automatically has full administrative access to ALL branches under the selected company.';
+      }
+
       const branchSelect = document.getElementById('qbBranchSelect');
+      if (!branchSelect) return;
+      if (companyId === 0) {
+        branchSelect.innerHTML = '<option value="0" selected>★ All 3 Companies (Consolidated Head Office)</option>';
+        return;
+      }
       const compObj = companiesData.find(c => c.id === companyId);
       const compName = compObj ? compObj.name : 'Selected Company';
       const compBranches = allBranchesData.filter(b => b.company_id === companyId);
@@ -6761,18 +6923,24 @@ elseif ($page === 'users' && $isAdmin):
       });
 
       const compStep = document.getElementById('qbCompanyStepWrap');
+      const allCompCard = document.getElementById('qbAllCompaniesCard');
       const branchWrap = document.getElementById('qbBranchSelectWrap');
       const adminBranchNote = document.getElementById('qbAdminBranchNote');
       const permStep = document.getElementById('qbPermissionsStepWrap');
       const permKeys = ['stock_in', 'stock_out', 'transfers', 'adjustments', 'catalog', 'reports'];
 
-      if (type === 'Company_Admin') {
+      if (type === 'Company_Admin' || type === 'Super_Admin') {
         if (compStep) compStep.style.display = 'block';
+        if (allCompCard) allCompCard.style.display = 'block';
         if (branchWrap) branchWrap.style.display = 'none';
         if (adminBranchNote) adminBranchNote.style.display = 'block';
         if (permStep) permStep.style.display = 'none';
       } else {
         if (compStep) compStep.style.display = 'block';
+        if (allCompCard) allCompCard.style.display = 'none';
+        if (parseInt(document.getElementById('qbCompanyIdInput')?.value || '0', 10) === 0 && companiesData.length > 0) {
+          selectCompanyCard(companiesData[0].id);
+        }
         if (branchWrap) branchWrap.style.display = 'block';
         if (adminBranchNote) adminBranchNote.style.display = 'none';
         if (permStep) permStep.style.display = 'block';

@@ -51,6 +51,24 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+// Restore Tire Inventory user session if Portal Hub (portal_select.php) overwrote $_SESSION['user'] with HRIS fields
+if (!empty($_SESSION['tire_portal_user']) && is_array($_SESSION['tire_portal_user'])) {
+    $tpu = $_SESSION['tire_portal_user'];
+    if (empty($_SESSION['user']['access_type']) || empty($_SESSION['user']['username'])) {
+        $_SESSION['user'] = array_merge($_SESSION['user'] ?? [], [
+            'id'           => (int)($tpu['id'] ?? ($_SESSION['user']['id'] ?? 0)),
+            'username'     => (string)($tpu['username'] ?? ''),
+            'name'         => (string)($tpu['name'] ?? ($_SESSION['user']['name'] ?? '')),
+            'role'         => (string)($tpu['role'] ?? 'Staff'),
+            'access_type'  => (string)($tpu['access_type'] ?? 'Full_Access'),
+            'company_id'   => $tpu['company_id'] ?? null,
+            'branch_id'    => $tpu['branch_id'] ?? null,
+            'company_name' => (string)($tpu['company_name'] ?? 'All Companies'),
+            'branch_name'  => (string)($tpu['branch_name'] ?? ''),
+        ]);
+    }
+}
+
 // Inactivity auto-logout guard (2 hours)
 if (!empty($_SESSION['user']['id'])) {
     $now = time();
@@ -335,8 +353,8 @@ function is_superadmin(): bool {
     if (($u['username'] ?? '') === 'admin_tire' || ($u['access_type'] ?? '') === 'Company_Admin') {
         return false;
     }
-    // Master Provider / Overall Owner username 'kmc_admin' or explicitly flagged
-    if (($u['username'] ?? '') === 'kmc_admin' || ($u['username'] ?? '') === 'admin' || !empty($u['is_superadmin'])) {
+    // Master Provider / Overall Owner username 'kmc_admin' or explicitly flagged as Super_Admin
+    if (($u['username'] ?? '') === 'kmc_admin' || ($u['username'] ?? '') === 'admin' || ($u['access_type'] ?? '') === 'Super_Admin' || !empty($u['is_superadmin'])) {
         return true;
     }
     // Company admins with an assigned company are not superadmins

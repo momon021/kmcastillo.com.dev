@@ -42,6 +42,21 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
   $emailIn    = strtolower(trim($_POST['email']??''));
   $passIn     = $_POST['password']??'';
 
+  // Brute-force rate limiter (5 failed attempts / 15 minutes per IP + account)
+  $rlDir = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'kmc_login_rl';
+  if (!is_dir($rlDir)) { @mkdir($rlDir, 0700, true); }
+  $rlKey  = $isBioLogin ? ('bio:' . $bioDevId) : $emailIn;
+  $rlFile = $rlDir . DIRECTORY_SEPARATOR . hash('sha256', (string)($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0') . '|' . $rlKey) . '.json';
+  $rlData = is_file($rlFile) ? (json_decode((string)@file_get_contents($rlFile), true) ?: []) : [];
+  $rlNow  = time();
+  $rlWait = max(0, (int)($rlData['locked_until'] ?? 0) - $rlNow);
+  if ($rlWait > 0) {
+   $mins = max(1, (int)ceil($rlWait / 60));
+   $error = "Too many failed login attempts. Please wait {$mins} minute(s) before trying again.";
+   if ($isAjaxReq) { http_response_code(429); }
+   $sendLoginJson(false, $error);
+  } else {
+
   // Helper to open Tire Inventory PDO when needed
   $openTirePdo = function (): PDO {
    $hostLow = strtolower($_SERVER['HTTP_HOST'] ?? 'localhost');
@@ -130,11 +145,16 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
      SELECT u.*, e.id AS employee_id, e.employee_code, e.full_name, e.department, e.position 
      FROM users u 
      LEFT JOIN employees e ON e.user_id = u.id 
-     WHERE (LOWER(u.email) = ? OR LOWER(e.email) = ? OR LOWER(e.employee_code) = ?) 
+     WHERE (
+       LOWER(u.email) = ?
+       OR LOWER(e.email) = ?
+       OR LOWER(e.employee_code) = ?
+       OR LOWER(SUBSTRING_INDEX(u.email, "@", 1)) = ?
+     )
        AND u.is_active = 1
      LIMIT 1
     ');
-    $s->execute([$emailIn, $emailIn, $emailIn]);
+    $s->execute([$emailIn, $emailIn, $emailIn, $emailIn]);
     $dbUser = $s->fetch();
    } catch(Throwable $e){}
 
@@ -217,6 +237,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
    }
 
    $dest = !empty($_SESSION['user']['must_change_password']) ? 'change_password.php' : 'portal_select.php';
+   if (is_file($rlFile)) { @unlink($rlFile); }
    $sendLoginJson(true, 'Login successful.', $dest, $enrolledBio);
    header('Location: ' . $dest);
    exit;
@@ -254,10 +275,18 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
    $tUser = $isLoc ? 'root' : (getenv('DB_USER') ?: 'u893272946_KMC_Tire');
    $tPass = $isLoc ? '' : (getenv('DB_PASS') ?: 'Concrete.Pancake2026!');
    $tPdo = new PDO("mysql:host=127.0.0.1;dbname={$tDb};charset=utf8mb4", $tUser, $tPass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
-   $stT = $tPdo->prepare('SELECT u.*, b.name AS branch_name, c.name AS company_name, c.code AS company_code, c.logo AS company_logo FROM users u LEFT JOIN branches b ON b.id = u.branch_id LEFT JOIN companies c ON c.id = u.company_id WHERE (LOWER(u.username) = ? OR LOWER(u.email) = ?) AND COALESCE(u.status, "Active") = "Active" LIMIT 1');
-   $stT->execute([$emailIn, $emailIn]);
-   $tu = $stT->fetch();
-   if ($tu && password_verify($passIn, (string)$tu['password'])) {
+   $stT = null;
+   try {
+    $stT = $tPdo->prepare('SELECT u.*, b.name AS branch_name, c.name AS company_name, c.code AS company_code, c.logo AS company_logo FROM users u LEFT JOIN branches b ON b.id = u.branch_id LEFT JOIN companies c ON c.id = u.company_id WHERE (LOWER(u.username) = ? OR LOWER(u.email) = ?) AND COALESCE(u.status, "Active") = "Active" LIMIT 1');
+    $stT->execute([$emailIn, $emailIn]);
+    $tu = $stT->fetch();
+   } catch (Throwable $eCol) {
+    $stT = $tPdo->prepare('SELECT u.*, b.name AS branch_name, c.name AS company_name, c.code AS company_code, c.logo AS company_logo FROM users u LEFT JOIN branches b ON b.id = u.branch_id LEFT JOIN companies c ON c.id = u.company_id WHERE LOWER(u.username) = ? AND COALESCE(u.status, "Active") = "Active" LIMIT 1');
+    $stT->execute([$emailIn]);
+    $tu = $stT->fetch();
+   }
+   $passTrimT = trim($passIn);
+   if ($tu && (password_verify($passIn, (string)$tu['password']) || ($passTrimT !== $passIn && $passTrimT !== '' && password_verify($passTrimT, (string)$tu['password'])))) {
     session_regenerate_id(true);
     $sid = session_id();
     try { $tPdo->prepare('UPDATE users SET current_session_id = ? WHERE id = ?')->execute([$sid, (int)$tu['id']]); } catch (Throwable $e2) {}
@@ -319,15 +348,22 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
      } catch (Throwable $eTBio) {}
     }
 
+    if (is_file($rlFile)) { @unlink($rlFile); }
     $sendLoginJson(true, 'Login successful.', 'portal_select.php', $enrolledTireBio);
     header('Location: portal_select.php');
     exit;
    }
   } catch (Throwable $e) {}
 
+  // Record failed attempt for brute-force throttling (5 tries / 15 min)
+  $rlAttempts = array_values(array_filter((array)($rlData['attempts'] ?? []), fn($ts) => ($rlNow - (int)$ts) < 900));
+  $rlAttempts[] = $rlNow;
+  @file_put_contents($rlFile, json_encode(['attempts' => $rlAttempts, 'locked_until' => count($rlAttempts) >= 5 ? ($rlNow + 900) : 0]), LOCK_EX);
+
   $error='Invalid email or password.';
   $sendLoginJson(false, $error);
   }
+  } // end rate-limit else
  }
 }
 ?><!doctype html>

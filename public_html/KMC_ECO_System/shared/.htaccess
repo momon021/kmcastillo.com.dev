@@ -1,10 +1,23 @@
-<FilesMatch "^(hostinger_env\.json|.*\.sql)$">
-    Require all denied
-</FilesMatch>
+# Deny direct HTTP access to all data stores, configs, backups, and helper PHP files in shared/
+# (PHP server-side require_once / file_get_contents continues to work normally.)
+Options -Indexes
 
-<IfModule mod_access_compat.c>
-    <FilesMatch "^(hostinger_env\.json|.*\.sql)$">
+<FilesMatch "\.(json|sql|log|bak|txt|md|ini|env)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
         Order allow,deny
         Deny from all
-    </FilesMatch>
-</IfModule>
+    </IfModule>
+</FilesMatch>
+
+<FilesMatch "^(db_config|central_auth|access_control_helper|ecosystem_core|hris_biometric_helper|smtp_mailer)\.php$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>

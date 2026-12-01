@@ -3168,6 +3168,7 @@ function kmc_mkt_status_badge(string $status): string {
           var c = (window.__MKT_CLIENTS_DATA || []).find(function(x) { return String(x.id) === String(clientId); });
           if (!c) return;
           var ov = document.getElementById('mktClient360Overlay');
+          if (ov && ov.parentNode !== document.body) document.body.appendChild(ov);
           var title = document.getElementById('mktC360Title');
           var sub = document.getElementById('mktC360Sub');
           var body = document.getElementById('mktC360Body');
@@ -3407,6 +3408,7 @@ function kmc_mkt_status_badge(string $status): string {
         }
         function closeMktClient360() {
           var ov = document.getElementById('mktClient360Overlay');
+          if (ov && ov.parentNode !== document.body) document.body.appendChild(ov);
           if (ov) ov.style.display = 'none';
         }
         function filterInquiriesTable() {
@@ -4125,6 +4127,7 @@ function kmc_mkt_status_badge(string $status): string {
           }
 
           var m = document.getElementById('mktProposalStatusModal');
+          if (m && m.parentNode !== document.body) document.body.appendChild(m);
           if (m) m.style.display = 'flex';
         }
 

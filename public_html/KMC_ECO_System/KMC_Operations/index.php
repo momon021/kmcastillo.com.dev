@@ -1028,20 +1028,24 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
                       <a href="#" onclick="event.preventDefault();openClient360(<?=(int)$cl['id']?>)" style="font-weight:800;color:#0f172a;text-decoration:none;"><?=ops_e($cl['name'])?></a>
                       <div style="font-size:11px;color:#64748b;"><b><?=ops_e($cl['client_code'])?></b> · <?=ops_e($cl['business_type'])?> · TL: <?=ops_e($cl['tl_name'])?></div>
                     </td>
-                    <td style="min-width:280px;">
+                    <td style="min-width:250px;">
                       <?php if (empty($cSvcs)): ?>
                         <span style="font-size:11.5px;color:#94a3b8;">No active services yet</span>
-                      <?php else: foreach ($cSvcs as $cs):
-                        $stInfo = OPS_STAGES[(int)$cs['stage_no']] ?? ['label' => 'Active', 'color' => '#1d4ed8'];
-                      ?>
-                        <div class="ops-svc-chip" title="<?=ops_e($cs['title'])?>">
-                          <span class="dot" style="background:<?=ops_e($stInfo['color'])?>;"></span>
-                          <span><?=ops_e($cs['service_line'])?></span>
-                          <span style="color:#64748b;font-weight:600;">· <?=ops_e($stInfo['label'])?></span>
-                          <span style="color:<?=$cs['billing_status']==='Fully Paid'?'#15803d':'#d97706'?>;">(<?=ops_e($cs['billing_status'])?>)</span>
-                          <?php if (!empty($cs['is_recurring'])): ?><span title="Monthly Recurring">🔁</span><?php endif; ?>
+                      <?php else: ?>
+                        <div style="display:flex;flex-direction:column;gap:5px;align-items:flex-start;">
+                        <?php foreach ($cSvcs as $cs):
+                          $stInfo = OPS_STAGES[(int)$cs['stage_no']] ?? ['label' => 'Active', 'color' => '#1d4ed8'];
+                        ?>
+                          <div class="ops-svc-chip" style="margin:0;" title="<?=ops_e($cs['title'])?>">
+                            <span class="dot" style="background:<?=ops_e($stInfo['color'])?>;"></span>
+                            <span><?=ops_e($cs['service_line'])?></span>
+                            <span style="color:#64748b;font-weight:600;">· <?=ops_e($stInfo['label'])?></span>
+                            <span style="color:<?=$cs['billing_status']==='Fully Paid'?'#15803d':'#d97706'?>;">(<?=ops_e($cs['billing_status'])?>)</span>
+                            <?php if (!empty($cs['is_recurring'])): ?><span title="Monthly Recurring">🔁</span><?php endif; ?>
+                          </div>
+                        <?php endforeach; ?>
                         </div>
-                      <?php endforeach; endif; ?>
+                      <?php endif; ?>
                     </td>
                     <td>
                       <div style="font-size:12px;font-weight:600;"><?=ops_e($cl['tin'] ?: '—')?> <?=ops_e($cl['rdo_code'] ? '· ' . $cl['rdo_code'] : '')?></div>

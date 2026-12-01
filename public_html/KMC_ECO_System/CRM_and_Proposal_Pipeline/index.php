@@ -136,10 +136,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'Tax Department Proposal'    => 'Tax Department (includes LOA and SEC)',
                     'SEC Proposal'               => 'Tax Department (includes LOA and SEC)',
                 ];
-                $assignedSpec = trim($_POST['assigned_specialist'] ?? 'Kayla');
-                $allowedSpecs = ['Kayla', 'Angel', 'Sheila', 'Beyonce'];
-                if (!in_array($assignedSpec, $allowedSpecs, true)) {
-                    $assignedSpec = 'Kayla';
+                $assignedSpec = trim($_POST['assigned_specialist'] ?? '');
+                if ($assignedSpec === '') {
+                    $assignedSpec = trim((string)($me['name'] ?? 'Marketing'));
                 }
 
                 $newClient = [
@@ -977,6 +976,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $metrics = kmc_mkt_compute_metrics($store);
 $unread = kmc_get_unread_notifications('crm');
 $hrisStaffList = function_exists('kmc_mkt_hris_staff') ? kmc_mkt_hris_staff() : [];
+$mktAccessStaff = array_values(array_filter($hrisStaffList, fn($hs) => !empty($hs['is_marketing'])));
 
 // Connect logged-in user info & profile photo directly to HRIS `employees` table
 date_default_timezone_set('Asia/Manila');
@@ -2654,10 +2654,11 @@ function kmc_mkt_status_badge(string $status): string {
                 <div class="f-group">
                   <label>Marketing Specialist Assigned *</label>
                   <select name="assigned_specialist" required>
-                    <option value="Kayla">Kayla</option>
-                    <option value="Angel">Angel</option>
-                    <option value="Sheila">Sheila</option>
-                    <option value="Beyonce">Beyonce</option>
+                    <?php foreach ($mktAccessStaff as $hs):
+                      $sel = (strtolower($hs['full_name']) === strtolower($hrisUserName)) ? 'selected' : '';
+                    ?>
+                      <option value="<?= htmlspecialchars($hs['full_name']) ?>" <?= $sel ?>><?= htmlspecialchars($hs['full_name']) ?></option>
+                    <?php endforeach; ?>
                   </select>
                 </div>
 
@@ -2761,10 +2762,9 @@ function kmc_mkt_status_badge(string $status): string {
             </select>
             <select id="inqFilterSpec" onchange="filterInquiriesTable()">
               <option value="">All Specialists</option>
-              <option value="kayla">Kayla</option>
-              <option value="angel">Angel</option>
-              <option value="sheila">Sheila</option>
-              <option value="beyonce">Beyonce</option>
+              <?php foreach ($mktAccessStaff as $hs): ?>
+                <option value="<?= htmlspecialchars(strtolower($hs['full_name'])) ?>"><?= htmlspecialchars($hs['full_name']) ?></option>
+              <?php endforeach; ?>
             </select>
           </div>
         </div>
@@ -3148,29 +3148,11 @@ function kmc_mkt_status_badge(string $status): string {
             <div class="f-group">
               <label>4. Marketing Specialist Assigned</label>
               <select name="prepared_by" id="genPreparedBy">
-                <?php
-                  $defaultSpecs = [
-                    'Kayla'   => 'Kayla',
-                    'Angel'   => 'Angel',
-                    'Sheila'  => 'Sheila',
-                    'Beyonce' => 'Beyonce',
-                  ];
-                  $listedNames = [];
-                  foreach ($hrisStaffList as $hs) {
-                    if ($hs['is_marketing'] || $hs['is_admin']) {
-                      $listedNames[strtolower($hs['full_name'])] = true;
-                      $sel = (strtolower($hs['full_name']) === strtolower($hrisUserName)) ? 'selected' : '';
-                      echo '<option value="' . htmlspecialchars($hs['full_name']) . '" ' . $sel . '>'
-                         . htmlspecialchars($hs['full_name']) . ' (' . htmlspecialchars($hs['code']) . ' — ' . htmlspecialchars($hs['position']) . ')'
-                         . '</option>';
-                    }
-                  }
-                  foreach ($defaultSpecs as $spKey => $spLbl) {
-                    if (!isset($listedNames[strtolower($spKey)])) {
-                      echo '<option value="' . htmlspecialchars($spKey) . '">' . htmlspecialchars($spLbl) . '</option>';
-                    }
-                  }
+                <?php foreach ($mktAccessStaff as $hs):
+                  $sel = (strtolower($hs['full_name']) === strtolower($hrisUserName)) ? 'selected' : '';
                 ?>
+                  <option value="<?= htmlspecialchars($hs['full_name']) ?>" <?= $sel ?>><?= htmlspecialchars($hs['full_name']) ?></option>
+                <?php endforeach; ?>
               </select>
             </div>
 
@@ -3513,10 +3495,9 @@ function kmc_mkt_status_badge(string $status): string {
             <div class="f-group">
               <label>Assigned Marketing Specialist</label>
               <select name="assigned_to">
-                <option value="Angel">Angel</option>
-                <option value="Sheila">Sheila</option>
-                <option value="Beyonce">Beyonce</option>
-                <option value="Kayla">Kayla</option>
+                <?php foreach ($mktAccessStaff as $hs): ?>
+                  <option value="<?= htmlspecialchars($hs['full_name']) ?>"><?= htmlspecialchars($hs['full_name']) ?></option>
+                <?php endforeach; ?>
               </select>
             </div>
             <div class="f-group">
@@ -3965,10 +3946,9 @@ function kmc_mkt_status_badge(string $status): string {
               <div class="f-group">
                 <label>Default Specialist</label>
                 <select name="pf_specialist">
-                  <option value="Angel">Angel</option>
-                  <option value="Sheila">Sheila</option>
-                  <option value="Beyonce">Beyonce</option>
-                  <option value="Kayla" selected>Kayla</option>
+                  <?php foreach ($mktAccessStaff as $hs): ?>
+                    <option value="<?= htmlspecialchars($hs['full_name']) ?>"><?= htmlspecialchars($hs['full_name']) ?></option>
+                  <?php endforeach; ?>
                 </select>
               </div>
               <div class="f-group">
@@ -5241,10 +5221,9 @@ renderMonthlyTrendChart();
         <div class="f-group">
           <label>Default Specialist</label>
           <select name="pf_specialist" id="sc_pf_specialist">
-            <option value="Angel">Angel</option>
-            <option value="Sheila">Sheila</option>
-            <option value="Beyonce">Beyonce</option>
-            <option value="Kayla">Kayla</option>
+            <?php foreach ($mktAccessStaff as $hs): ?>
+              <option value="<?= htmlspecialchars($hs['full_name']) ?>"><?= htmlspecialchars($hs['full_name']) ?></option>
+            <?php endforeach; ?>
           </select>
         </div>
         <div class="f-group">

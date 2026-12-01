@@ -887,6 +887,14 @@ function kmc_mkt_hris_staff(): array {
         return $staff;
     }
     try {
+        if (!function_exists('kmc_ac_load_store')) {
+            $acFile = dirname(__DIR__) . '/shared/access_control_helper.php';
+            if (is_file($acFile)) {
+                require_once $acFile;
+            }
+        }
+        $acStore = function_exists('kmc_ac_load_store') ? kmc_ac_load_store($pdo) : null;
+
         $rows = $pdo->query("
             SELECT e.id, e.user_id, e.employee_code, e.full_name, e.email,
                    e.department, e.position, e.employment_status, e.profile_picture,
@@ -901,17 +909,26 @@ function kmc_mkt_hris_staff(): array {
             $deptL = strtolower((string)($r['department'] ?? ''));
             $posL  = strtolower((string)($r['position'] ?? ''));
             $roleL = strtolower((string)($r['role'] ?? 'employee'));
-            $nameL = strtolower((string)($r['full_name'] ?? ''));
             $isAdminRow = ($roleL === 'admin');
-            $isMktRow   = $isAdminRow
-                || strpos($deptL, 'marketing') !== false
-                || strpos($posL, 'marketing') !== false
-                || strpos($deptL, 'proposal') !== false
-                || strpos($posL, 'proposal') !== false
-                || strpos($nameL, 'angel') !== false
-                || strpos($nameL, 'sheila') !== false
-                || strpos($nameL, 'beyonce') !== false
-                || strpos($nameL, 'kayla') !== false;
+
+            if ($acStore !== null && function_exists('kmc_ac_effective_apps')) {
+                $uRow = [
+                    'id'         => (int)($r['user_id'] ?? 0),
+                    'role'       => $roleL,
+                    'full_name'  => (string)($r['full_name'] ?? ''),
+                    'email'      => (string)($r['email'] ?? ''),
+                    'department' => (string)($r['department'] ?? ''),
+                    'position'   => (string)($r['position'] ?? ''),
+                ];
+                $eff = kmc_ac_effective_apps($uRow, $acStore);
+                $isMktRow = !empty($eff['crm']);
+            } else {
+                $isMktRow = $isAdminRow
+                    || strpos($deptL, 'marketing') !== false
+                    || strpos($posL, 'marketing') !== false
+                    || strpos($deptL, 'proposal') !== false
+                    || strpos($posL, 'proposal') !== false;
+            }
 
             $photoUrl = !empty($r['profile_picture'])
                 ? ('../Human Resources Information System/profile-photo.php?id=' . (int)$r['id'] . '&v=' . urlencode((string)$r['profile_picture']))

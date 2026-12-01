@@ -2978,7 +2978,28 @@ $activeClientPct = $totalClientCount > 0 ? (int)round(($activeClientCount / $tot
         </div>
         <div class="form-field">
           <label>Department</label>
-          <input name="department" value="<?=e($me['department'])?>" <?=is_hr($u)?'':'disabled'?>>
+          <?php
+            $kmcOfficialDepts = [
+              'Executive Management',
+              'Marketing Department',
+              'Billing & Collection',
+              'Audit Department',
+              'Tax Department',
+              'Monthly Retainers',
+              'Accounting & Bookkeeping',
+              'HR & Administration',
+              'Document Archiving',
+            ];
+            $curEmpDept = trim((string)($me['department'] ?? ''));
+            if ($curEmpDept !== '' && !in_array($curEmpDept, $kmcOfficialDepts, true)) {
+              $kmcOfficialDepts[] = $curEmpDept;
+            }
+          ?>
+          <select name="department" <?=is_hr($u)?'':'disabled'?>>
+            <?php foreach ($kmcOfficialDepts as $dOpt): ?>
+              <option value="<?=e($dOpt)?>" <?=$curEmpDept === $dOpt ? 'selected' : ''?>><?=e($dOpt)?></option>
+            <?php endforeach; ?>
+          </select>
         </div>
         <div class="form-field">
           <label>Position / Designation</label>
@@ -3122,17 +3143,18 @@ $activeClientPct = $totalClientCount > 0 ? (int)round(($activeClientCount / $tot
           <input name="civil_status" value="Single" placeholder="Single / Married">
         </div>
         <div class="form-field">
-          <label>Department / Team (Org Chart)</label>
-          <input name="department" list="kmcDepartmentList" placeholder="Select or type department" value="Accounting Department">
-          <datalist id="kmcDepartmentList">
-            <option value="Executive Management"></option>
-            <option value="Team Angel"></option>
-            <option value="Team Joie"></option>
-            <option value="Team Monja"></option>
-            <option value="Team Erika"></option>
-            <option value="Team MAC"></option>
-            <option value="Accounting Department"></option>
-          </datalist>
+          <label>Department</label>
+          <select name="department">
+            <option value="Executive Management">Executive Management</option>
+            <option value="Marketing Department">Marketing Department</option>
+            <option value="Billing &amp; Collection">Billing &amp; Collection</option>
+            <option value="Audit Department">Audit Department</option>
+            <option value="Tax Department">Tax Department</option>
+            <option value="Monthly Retainers">Monthly Retainers</option>
+            <option value="Accounting &amp; Bookkeeping" selected>Accounting &amp; Bookkeeping</option>
+            <option value="HR &amp; Administration">HR &amp; Administration</option>
+            <option value="Document Archiving">Document Archiving</option>
+          </select>
         </div>
         <div class="form-field">
           <label>Position / Designation</label>

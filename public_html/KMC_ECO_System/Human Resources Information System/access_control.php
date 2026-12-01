@@ -1194,8 +1194,18 @@ foreach ($allUsers as $row) {
                 </select>
               </div>
               <div class="field">
-                <label for="p_department">Department / Team</label>
-                <input type="text" name="department" id="p_department" placeholder="e.g. Executive Management, Marketing">
+                <label for="p_department">Department</label>
+                <select name="department" id="p_department">
+                  <option value="Executive Management">Executive Management</option>
+                  <option value="Marketing Department">Marketing Department</option>
+                  <option value="Billing &amp; Collection">Billing &amp; Collection</option>
+                  <option value="Audit Department">Audit Department</option>
+                  <option value="Tax Department">Tax Department</option>
+                  <option value="Monthly Retainers">Monthly Retainers</option>
+                  <option value="Accounting &amp; Bookkeeping">Accounting &amp; Bookkeeping</option>
+                  <option value="HR &amp; Administration">HR &amp; Administration</option>
+                  <option value="Document Archiving">Document Archiving</option>
+                </select>
               </div>
               <div class="field">
                 <label for="p_position">Position / Designation</label>
@@ -1343,8 +1353,18 @@ foreach ($allUsers as $row) {
               </select>
             </div>
             <div class="field">
-              <label for="ca_dept">Department / Team</label>
-              <input type="text" name="department" id="ca_dept" value="Accounting Department">
+              <label for="ca_dept">Department</label>
+              <select name="department" id="ca_dept">
+                <option value="Executive Management">Executive Management</option>
+                <option value="Marketing Department">Marketing Department</option>
+                <option value="Billing &amp; Collection">Billing &amp; Collection</option>
+                <option value="Audit Department">Audit Department</option>
+                <option value="Tax Department">Tax Department</option>
+                <option value="Monthly Retainers">Monthly Retainers</option>
+                <option value="Accounting &amp; Bookkeeping" selected>Accounting &amp; Bookkeeping</option>
+                <option value="HR &amp; Administration">HR &amp; Administration</option>
+                <option value="Document Archiving">Document Archiving</option>
+              </select>
             </div>
             <div class="field">
               <label for="ca_pos">Position / Designation</label>
@@ -1506,7 +1526,17 @@ foreach ($allUsers as $row) {
       document.getElementById('p_full_name').value = u.name || '';
       document.getElementById('p_email').value = u.email || '';
       document.getElementById('p_employee_code').value = u.code || '';
-      document.getElementById('p_department').value = u.department || '';
+      const deptSel = document.getElementById('p_department');
+      if (deptSel) {
+        const dVal = (u.department || '').trim();
+        if (dVal && !Array.from(deptSel.options).some(o => o.value === dVal)) {
+          const opt = document.createElement('option');
+          opt.value = dVal;
+          opt.textContent = dVal;
+          deptSel.appendChild(opt);
+        }
+        deptSel.value = dVal || 'Accounting & Bookkeeping';
+      }
       document.getElementById('p_position').value = u.position || '';
       document.getElementById('p_employment_status').value = u.employment_status || 'Regular';
 

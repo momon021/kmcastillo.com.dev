@@ -1429,7 +1429,16 @@ function openPayModal(id, soaNo, total, dpHalf, bal, dueDate) {
 }
 document.getElementById('payForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  try { const d = await billPost('record_payment', new FormData(e.target)); toast(d.message); setTimeout(() => location.reload(), 650); } catch (err) { toast(err.message, true); }
+  const btn = e.target.querySelector('button[type="submit"]');
+  if (btn) { btn.disabled = true; btn.dataset.origText = btn.textContent; btn.textContent = 'Recording...'; }
+  try {
+    const d = await billPost('record_payment', new FormData(e.target));
+    toast(d.message);
+    setTimeout(() => location.reload(), 650);
+  } catch (err) {
+    toast(err.message, true);
+    if (btn) { btn.disabled = false; btn.textContent = btn.dataset.origText || 'Confirm Payment'; }
+  }
 });
 
 function openSoaModal(s) {

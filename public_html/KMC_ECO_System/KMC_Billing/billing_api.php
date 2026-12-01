@@ -233,8 +233,22 @@ try {
         $b = $st->fetch(PDO::FETCH_ASSOC);
         if (!$b) bill_err('Billing record not found.', 404);
 
-        $newPaid = round((float)$b['amount_paid'] + $amt, 2);
-        $total   = (float)$b['total_fee'];
+        $total     = (float)$b['total_fee'];
+        $alreadyPd = (float)$b['amount_paid'];
+        $remaining = round(max(0, $total - $alreadyPd), 2);
+        if ($total > 0 && $remaining <= 0.01) {
+            bill_err("Blocked: SOA {$b['soa_no']} is already Fully Paid. Duplicate payment entries are not allowed.");
+        }
+        if ($total > 0 && $amt > $remaining + 0.01) {
+            bill_err("Blocked: Payment amount (₱" . number_format($amt, 2) . ") exceeds the remaining open balance of ₱" . number_format($remaining, 2) . ".");
+        }
+        $dupOr = $pdo->prepare('SELECT id FROM billing_payments WHERE billing_id = ? AND LOWER(TRIM(or_reference)) = LOWER(TRIM(?)) LIMIT 1');
+        $dupOr->execute([$billId, $orRef]);
+        if ($dupOr->fetchColumn()) {
+            bill_err("Duplicate OR Blocked: Reference '{$orRef}' has already been recorded for SOA {$b['soa_no']}.");
+        }
+
+        $newPaid = round($alreadyPd + $amt, 2);
         $dpReq   = (float)$b['dp_required'] > 0 ? (float)$b['dp_required'] : round($total * 0.5, 2);
         $pStatus = 'Partial';
         $pType   = 'Partial Payment';

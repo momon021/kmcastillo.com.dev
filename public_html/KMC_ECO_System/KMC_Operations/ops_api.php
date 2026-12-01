@@ -122,6 +122,7 @@ try {
         $stA = $pdo->prepare('SELECT action, summary, user_name, user_dept, created_at FROM ops_audit_log WHERE engagement_id = ? ORDER BY id DESC LIMIT 80');
         $stA->execute([$eid]);
         foreach ($stA->fetchAll(PDO::FETCH_ASSOC) as $al) {
+            if ((string)$al['action'] === 'Added Note') continue; // Already shown from ops_engagement_comments (prevent duplicate timeline entry)
             $timeline[] = [
                 'type' => 'audit',
                 'title' => (string)$al['action'],
@@ -134,10 +135,12 @@ try {
         $stC = $pdo->prepare('SELECT user_name, user_role, comment, created_at FROM ops_engagement_comments WHERE engagement_id = ? ORDER BY id DESC LIMIT 80');
         $stC->execute([$eid]);
         foreach ($stC->fetchAll(PDO::FETCH_ASSOC) as $cm) {
+            $cmBody = (string)$cm['comment'];
+            if (strpos($cmBody, '🎫 ') === 0) continue; // Skip legacy duplicate reassignment comments (already logged in ops_audit_logs)
             $timeline[] = [
                 'type' => 'note',
                 'title' => 'Ticket Note',
-                'body' => (string)$cm['comment'],
+                'body' => $cmBody,
                 'actor' => (string)$cm['user_name'],
                 'role' => (string)($cm['user_role'] ?? 'Staff'),
                 'created_at' => (string)$cm['created_at'],
@@ -252,11 +255,6 @@ try {
 
         $summary = ($ticketNo !== '' ? "[{$ticketNo}] " : "[{$eng['ref_no']}] ") . (empty($changes) ? 'Ticket updated' : implode(' · ', $changes)) . ($reason !== '' ? " | Note: {$reason}" : '');
         ops_log($pdo, $me, 'Ticket Reassigned / Updated', $summary, (int)$eng['client_id'], $eid);
-
-        if ($reason !== '' || !empty($changes)) {
-            $pdo->prepare('INSERT INTO ops_engagement_comments (engagement_id, client_id, user_id, user_name, user_role, comment) VALUES (?, ?, ?, ?, ?, ?)')
-                ->execute([$eid, (int)$eng['client_id'], (int)$me['id'], $me['full_name'], $me['ops_role'], '🎫 ' . $summary]);
-        }
 
         $deptTab = $finalQueue === 'Audit' ? 'view-audit' : ($finalQueue === 'Tax Department' ? 'view-tax' : 'view-monthly');
         $notifyIds = array_values(array_unique(array_filter([$newAssignee, $newQa])));

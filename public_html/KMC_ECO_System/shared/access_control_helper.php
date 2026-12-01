@@ -255,7 +255,7 @@ if (!function_exists('kmc_ac_role_default_apps')) {
             'hris'           => true,
             'payroll'        => $isHr,
             'crm'            => $isMkt,
-            'billing'        => true,
+            'billing'        => false,
             'inventory'      => false,
             'demo_inventory' => false,
         ];

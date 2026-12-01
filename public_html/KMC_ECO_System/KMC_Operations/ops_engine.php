@@ -1355,3 +1355,51 @@ function ops_renew_monthly_tasks(PDO $pdo, array $actor, string $ym, ?int $onlyE
         'skipped'       => $skippedCount,
     ];
 }
+
+/**
+ * Enforce HRIS Access Control for KMC Billing portal & API endpoints.
+ * Allows Admins/Owners, users granted 'billing' in HRIS Access Control, or users assigned the Billing department.
+ */
+function ops_require_billing_access(PDO $pdo, array $me, bool $asJson = false): void {
+    if (ops_is_owner($me) || !empty($me['is_exec']) || !empty($me['can_manage_users'])) {
+        return;
+    }
+    $allowed = ops_user_has_dept($me, 'Billing');
+    if (!$allowed) {
+        $acFile = dirname(__DIR__) . '/shared/access_control_helper.php';
+        if (is_file($acFile)) {
+            require_once $acFile;
+        }
+        if (function_exists('kmc_ac_load_store') && function_exists('kmc_ac_effective_apps')) {
+            $acStore = kmc_ac_load_store($pdo);
+            $uRow = [
+                'id'         => (int)($me['id'] ?? 0),
+                'role'       => (string)($me['hris_role'] ?? $me['role'] ?? 'employee'),
+                'full_name'  => (string)($me['full_name'] ?? ''),
+                'email'      => (string)($me['email'] ?? ''),
+                'department' => (string)($me['department'] ?? ''),
+                'position'   => (string)($me['position'] ?? ''),
+            ];
+            $eff = kmc_ac_effective_apps($uRow, $acStore);
+            $allowed = !empty($eff['billing']);
+        }
+    }
+    if (!$allowed) {
+        http_response_code(403);
+        if ($asJson) {
+            header('Content-Type: application/json; charset=UTF-8');
+            echo json_encode(['ok' => false, 'error' => 'Access denied: Billing portal access is required.']);
+            exit;
+        }
+        header('Content-Type: text/html; charset=UTF-8');
+        echo '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Access Restricted — KMC Billing</title></head>'
+           . '<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;padding:20px;">'
+           . '<div style="max-width:460px;width:100%;background:#fff;border:1px solid #e2e8f0;border-top:4px solid #dc2626;border-radius:14px;padding:28px;box-shadow:0 12px 30px rgba(15,23,42,.08);text-align:center;">'
+           . '<div style="font-size:34px;margin-bottom:8px;">🔒</div>'
+           . '<h2 style="margin:0 0 8px;color:#0f172a;font-size:19px;">Billing Access Restricted</h2>'
+           . '<p style="margin:0 0 18px;color:#475569;font-size:13.5px;line-height:1.5;">Your account does not have permission to access <b>KMC Billing, SOA &amp; Collections</b>. Contact an Administrator in HRIS Access Control if you need access.</p>'
+           . '<a href="../Human%20Resources%20Information%20System/portal_select.php" style="display:inline-block;background:#1d4ed8;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:700;font-size:13px;">← Return to Portal Hub</a>'
+           . '</div></body></html>';
+        exit;
+    }
+}

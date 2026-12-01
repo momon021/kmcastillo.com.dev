@@ -5,6 +5,7 @@ require_once __DIR__ . '/../KMC_Operations/ops_engine.php';
 
 $me  = ops_require_user();
 $pdo = ops_db();
+ops_require_billing_access($pdo, $me, false);
 
 $payId = (int)($_GET['id'] ?? 0);
 if ($payId <= 0) {

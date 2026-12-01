@@ -3428,27 +3428,36 @@ function kmc_mkt_status_badge(string $status): string {
          ===================================================================== -->
     <section class="mkt-view <?= $activeTab === 'view-create-proposal' ? 'active' : '' ?>" id="view-create-proposal">
       <div class="m-card">
-        <div class="m-card-head">
-          <h3>Automated Proposal Generator (Select Nature &amp; Scope &rarr; Auto PF &rarr; Official Proposal)</h3>
-          <span style="font-size:12px;color:#1e3a8a;font-weight:700;">Audit &bull; Tax Department &bull; Monthly Retainers</span>
+        <div class="m-card-head" style="margin-bottom:14px;">
+          <div>
+            <h3 style="margin:0;font-size:16px;">Automated Proposal Generator</h3>
+            <div style="font-size:12px;color:#64748b;margin-top:2px;">Select Client, Nature &amp; Scope of Work — Professional Fee computes automatically from Master Price List</div>
+          </div>
+          <span style="font-size:11.5px;color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe;padding:4px 10px;border-radius:999px;font-weight:700;">Audit &bull; Tax Department &bull; Monthly Retainers</span>
         </div>
 
         <form method="post" id="proposalGenForm">
           <input type="hidden" name="mkt_action" value="create_proposal">
           <input type="hidden" name="return_tab" value="view-approval-center">
 
-          <div class="form-grid">
+          <div class="form-grid" style="margin-bottom:16px;">
             <div class="f-group">
-              <label>1. Select Client *</label>
-              <select name="client_id" id="genClientId" required>
-                <?php foreach ($store['clients'] as $c): ?>
-                  <option value="<?= htmlspecialchars($c['id'] ?? '') ?>"><?= htmlspecialchars($c['company_name'] ?? '') ?></option>
+              <label>Select Client *</label>
+              <select name="client_id" id="genClientId" required onchange="onGenClientChange(this)">
+                <?php foreach ($store['clients'] as $c):
+                  $cCtLow = strtolower((string)($c['contract_type'] ?? ''));
+                  $cNatDef = (strpos($cCtLow, 'audit') !== false)
+                    ? 'Audit'
+                    : ((strpos($cCtLow, 'month') !== false) ? 'Monthly' : 'Tax Department (includes LOA and SEC)');
+                  $cSpDef = (string)($c['assigned_specialist'] ?? $c['specialist_assigned'] ?? '');
+                ?>
+                  <option value="<?= htmlspecialchars($c['id'] ?? '') ?>" data-nature="<?= htmlspecialchars($cNatDef) ?>" data-spec="<?= htmlspecialchars($cSpDef) ?>"><?= htmlspecialchars($c['company_name'] ?? '') ?></option>
                 <?php endforeach; ?>
               </select>
             </div>
 
             <div class="f-group">
-              <label>2. Nature of Proposal *</label>
+              <label>Nature of Proposal *</label>
               <select name="nature" id="genNature" required onchange="onNatureChange(this.value)">
                 <option value="Audit">Audit</option>
                 <option value="Tax Department (includes LOA and SEC)" selected>Tax Department</option>
@@ -3457,7 +3466,7 @@ function kmc_mkt_status_badge(string $status): string {
             </div>
 
             <div class="f-group">
-              <label>4. Marketing Specialist Assigned</label>
+              <label>Marketing Specialist Assigned</label>
               <select name="prepared_by" id="genPreparedBy">
                 <?php foreach ($mktAccessStaff as $hs):
                   $sel = (strtolower($hs['full_name']) === strtolower($hrisUserName)) ? 'selected' : '';
@@ -3469,7 +3478,7 @@ function kmc_mkt_status_badge(string $status): string {
 
             <div class="f-group" style="grid-column: 1 / -1;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-                <label style="margin:0;">3. Specific Contract / Proposal Type * <span style="font-weight:500;color:#64748b;text-transform:none;">(Select one or multiple — options depend on Nature of Proposal)</span></label>
+                <label style="margin:0;">Specific Contract / Proposal Type * <span style="font-weight:500;color:#64748b;text-transform:none;">(Select one or multiple — updates automatically with Nature of Proposal)</span></label>
                 <span id="genContractTypeCount" style="font-size:11px;font-weight:700;color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe;padding:2px 9px;border-radius:999px;">1 selected</span>
               </div>
               <input type="hidden" name="contract_type" id="genContractType" value="BIR Services">
@@ -3477,7 +3486,7 @@ function kmc_mkt_status_badge(string $status): string {
             </div>
           </div>
 
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+          <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:10px;">
             <?php
               $activePfList   = array_filter($store['master_pf'], fn($m) => empty($m['is_disabled']));
               $disabledPfList = array_filter($store['master_pf'], fn($m) => !empty($m['is_disabled']));
@@ -3487,22 +3496,29 @@ function kmc_mkt_status_badge(string $status): string {
               $cntTax         = count(array_filter($activePfList, fn($m) => $m['category'] === 'Tax Department (includes LOA and SEC)'));
               $cntMon         = count(array_filter($activePfList, fn($m) => $m['category'] === 'Monthly'));
             ?>
-            <div>
-              <label style="font-size:12px;font-weight:800;color:#0f172a;text-transform:uppercase;">
-                5. Choose Scope of Work (Automatic Professional Fee Computation from Master Price List):
-              </label>
-              <div style="font-size:11.5px;color:#64748b;margin-top:2px;">
-                Showing <b id="scopeVisibleCount"><?= $cntActiveAll ?></b> of <?= $cntActiveAll ?> active services &bull; Selected: <b id="scopeSelectedCount" style="color:#1e3a8a;">0</b> service(s)<?php if ($cntDisabled > 0): ?> &bull; <span style="color:#b45309;font-weight:700;"><?= $cntDisabled ?> disabled</span><?php endif; ?>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+              <div>
+                <div style="font-size:12.5px;font-weight:800;color:#0f172a;text-transform:uppercase;letter-spacing:0.3px;">
+                  Scope of Work (Auto Professional Fee from Master Price List)
+                </div>
+                <div style="font-size:11.5px;color:#64748b;margin-top:2px;">
+                  Showing <b id="scopeVisibleCount"><?= $cntActiveAll ?></b> of <?= $cntActiveAll ?> active services &bull; Selected: <b id="scopeSelectedCount" style="color:#1d4ed8;">0</b> service(s)
+                </div>
               </div>
+              <button type="button" class="btn btn-sm" onclick="openAddScopeModal()" style="background:#16a34a;padding:7px 13px;font-size:12px;">+ Add Scope Service</button>
             </div>
-            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-              <button type="button" class="btn" onclick="openAddScopeModal()" style="padding:6px 13px;font-size:12px;background:#16a34a;">+ Add</button>
-              <button type="button" class="nature-pill-btn" id="btnFilterDisabled" onclick="filterScopeCards('DISABLED')" style="border-color:#f59e0b;color:#b45309;">Show All Disabled (<?= $cntDisabled ?>)</button>
-              <input type="text" id="scopeCardSearch" placeholder="🔍 Search Service Code, Description or Price..." oninput="filterScopeCardsSearch(this.value)" style="padding:6px 12px;font-size:12px;border:1.5px solid #cbd5e1;border-radius:6px;width:265px;">
-              <button type="button" class="nature-pill-btn active" id="btnFilterAll" onclick="filterScopeCards('ALL')">Show All Services (<?= $cntActiveAll ?>)</button>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <div style="position:relative;flex:1;min-width:220px;">
+                <span style="position:absolute;left:11px;top:50%;transform:translateY(-50%);font-size:13px;color:#64748b;pointer-events:none;">🔍</span>
+                <input type="text" id="scopeCardSearch" placeholder="Search service code, title, description, or price..." oninput="filterScopeCardsSearch(this.value)" style="width:100%;padding:8px 12px 8px 32px;font-size:12.5px;border:1.5px solid #cbd5e1;border-radius:8px;background:#fff;box-sizing:border-box;">
+              </div>
+              <button type="button" class="nature-pill-btn" id="btnFilterAll" onclick="filterScopeCards('ALL')">All (<?= $cntActiveAll ?>)</button>
               <button type="button" class="nature-pill-btn" id="btnFilterAudit" onclick="filterScopeCards('Audit')">Audit (<?= $cntAudit ?>)</button>
-              <button type="button" class="nature-pill-btn" id="btnFilterTax" onclick="filterScopeCards('Tax Department (includes LOA and SEC)')">Tax Department (<?= $cntTax ?>)</button>
+              <button type="button" class="nature-pill-btn active" id="btnFilterTax" onclick="filterScopeCards('Tax Department (includes LOA and SEC)')">Tax Department (<?= $cntTax ?>)</button>
               <button type="button" class="nature-pill-btn" id="btnFilterMonthly" onclick="filterScopeCards('Monthly')">Monthly Retainers (<?= $cntMon ?>)</button>
+              <?php if ($cntDisabled > 0): ?>
+                <button type="button" class="nature-pill-btn" id="btnFilterDisabled" onclick="filterScopeCards('DISABLED')" style="border-color:#f59e0b;color:#b45309;">Disabled (<?= $cntDisabled ?>)</button>
+              <?php endif; ?>
             </div>
           </div>
 
@@ -5270,10 +5286,36 @@ function syncSelectedContractTypes() {
   }
 }
 
-document.addEventListener('DOMContentLoaded', function() {
+function onGenClientChange(sel) {
+  if (!sel || !sel.options || sel.selectedIndex < 0) return;
+  const opt = sel.options[sel.selectedIndex];
+  const nat = opt.getAttribute('data-nature') || '';
+  const sp  = opt.getAttribute('data-spec') || '';
   const natSel = document.getElementById('genNature');
-  if (natSel) {
+  if (natSel && nat) {
+    natSel.value = nat;
+    renderContractTypesForNature(nat);
+    filterScopeCards(nat);
+  }
+  const prepSel = document.getElementById('genPreparedBy');
+  if (prepSel && sp) {
+    for (const o of prepSel.options) {
+      if (o.value.toLowerCase() === sp.toLowerCase() || o.value.toLowerCase().includes(sp.toLowerCase())) {
+        prepSel.value = o.value;
+        break;
+      }
+    }
+  }
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+  const cliSel = document.getElementById('genClientId');
+  const natSel = document.getElementById('genNature');
+  if (cliSel && cliSel.options.length) {
+    onGenClientChange(cliSel);
+  } else if (natSel) {
     renderContractTypesForNature(natSel.value);
+    filterScopeCards(natSel.value);
   }
 });
 

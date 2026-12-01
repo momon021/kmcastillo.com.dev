@@ -1026,6 +1026,13 @@ function bill_svc_pill(string $svc): string {
   </div>
 </div>
 
+<div class="ops-modal-bg" id="billClient360Modal" onclick="if(event.target===this)closeModal('billClient360Modal')">
+  <div class="ops-modal" style="max-width:900px;">
+    <div class="ops-modal-head"><h3 id="bc360Title">Client 360° Dashboard</h3><button type="button" class="ops-modal-close" onclick="closeModal('billClient360Modal')">&times;</button></div>
+    <div class="ops-modal-body" id="bc360Body" style="max-height:76vh;overflow-y:auto;"></div>
+  </div>
+</div>
+
 <div id="opsToast"></div>
 
 <script>
@@ -1505,21 +1512,11 @@ function switchBillC360Tab(paneId, btn) {
   if (btn) btn.className = 'ops-btn ops-btn-primary ops-btn-sm bc360-tab';
 }
 
-async function openBillClient360(clientId, clientName) {
-  let modal = document.getElementById('billClient360Modal');
-  if (!modal) {
-    modal = document.createElement('div');
-    modal.id = 'billClient360Modal';
-    modal.className = 'ops-modal-bg';
-    modal.innerHTML = `<div class="ops-modal" style="max-width:900px;">
-      <div class="ops-modal-head"><h3 id="bc360Title">Client 360° Dashboard</h3><button type="button" class="ops-modal-close" onclick="closeModal('billClient360Modal')">&times;</button></div>
-      <div class="ops-modal-body" id="bc360Body" style="max-height:76vh;overflow-y:auto;"></div>
-    </div>`;
-    modal.addEventListener('click', (e) => { if (e.target === modal) closeModal('billClient360Modal'); });
-    document.body.appendChild(modal);
-  }
+window.openBillClient360 = async function(clientId, clientName) {
+  const modal = document.getElementById('billClient360Modal');
   const titleEl = document.getElementById('bc360Title');
   const bodyEl = document.getElementById('bc360Body');
+  if (!modal || !titleEl || !bodyEl) return;
   titleEl.textContent = 'Client Dashboard — ' + (clientName || '');
   bodyEl.innerHTML = '<div style="padding:28px;text-align:center;color:#64748b;">Loading live 6-tab Client 360° profile...</div>';
   openModal('billClient360Modal');

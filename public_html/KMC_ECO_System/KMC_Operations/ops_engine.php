@@ -975,13 +975,14 @@ function ops_sync_external_portals(PDO $pdo, array $actor): array {
         $key = strtolower($cName);
         if (!isset($clientMap[$key])) {
             try {
-                $code = 'MKT-' . strtoupper(substr(preg_replace('/[^A-Za-z0-9]/', '', (string)($mc['id'] ?? '')) ?: bin2hex(random_bytes(3)), 0, 8));
+                $cleanMktId = preg_replace('/[^A-Za-z0-9]/', '', (string)($mc['id'] ?? ''));
+                $code = 'MKT-' . strtoupper(substr($cleanMktId ?: bin2hex(random_bytes(4)), 0, 32));
                 $insClient->execute([
                     substr($code, 0, 40),
                     substr($cName, 0, 195),
                     substr((string)($mc['tin'] ?? ''), 0, 48),
                     substr((string)($mc['rdo'] ?? ''), 0, 28),
-                    substr((string)(!empty($mc['business_type']) ? $mc['business_type'] : 'Corporation'), 0, 75),
+                    substr((string)(!empty($mc['business_type']) ? $mc['business_type'] : 'Domestic Corporation'), 0, 75),
                     substr((string)($mc['contact_person'] ?? ''), 0, 145),
                     substr((string)($mc['email'] ?? ''), 0, 145),
                     substr((string)($mc['phone'] ?? ''), 0, 58),
@@ -993,6 +994,9 @@ function ops_sync_external_portals(PDO $pdo, array $actor): array {
                 if ($cid > 0) {
                     $clientMap[$key] = $cid;
                     $stats['clients_synced']++;
+                    if (!empty($mc['vat_status'])) {
+                        $pdo->prepare("UPDATE ops_clients SET vat_status = ? WHERE id = ?")->execute([substr((string)$mc['vat_status'], 0, 58), $cid]);
+                    }
                 }
             } catch (Throwable $e) {}
         }

@@ -48,7 +48,7 @@ if (!$isSuperAdmin) {
     <head>
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1">
-      <title>403 Access Denied — KMC OpenPanel Monitor</title>
+      <title>403 Access Denied — KMC System Monitoring</title>
       <style>
         body { font-family: Inter, "Segoe UI", system-ui, sans-serif; background: #09090B; color: #FAFAFA; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; }
         .box { background: #111114; border: 1px solid rgba(255,255,255,0.09); border-radius: 14px; max-width: 440px; padding: 30px; text-align: center; }
@@ -863,7 +863,7 @@ function mon_url(array $override = []): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>KMC OpenPanel — System Monitor &amp; Product Analytics (L1)</title>
+  <title>KMC System Monitoring (L1)</title>
   <style>
     :root {
       --bg: #09090B;
@@ -1119,9 +1119,9 @@ function mon_url(array $override = []): string {
   <!-- OpenPanel-Style Sidebar Rail -->
   <aside class="rail">
     <div class="rail-brand">
-      <div class="op-logo">OP</div>
+      <div class="op-logo">SM</div>
       <div>
-        <b>KMC OpenPanel</b>
+        <b>KMC System Monitoring</b>
         <small>Level 1 &bull; <?= $isLocalhost ? 'XAMPP Dev' : 'Hostinger Live' ?></small>
       </div>
     </div>

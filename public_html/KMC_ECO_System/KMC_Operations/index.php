@@ -1010,18 +1010,20 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
                 <option value="Needs Review">Needs Review</option>
               </select>
               <button type="button" class="ops-btn ops-btn-sec" onclick="openOpsModal('importClientsModal')">📥 Import CSV</button>
-              <button type="button" class="ops-btn ops-btn-primary" onclick="openClientModal()">+ Add Client</button>
             </div>
           </div>
           <div class="ops-table-wrap">
             <table class="ops-table" id="opsClientsTable">
-              <thead><tr><th>Client / Entity</th><th>Availed Services &amp; Live Status</th><th>TIN / RDO &amp; Contact</th><th>Retainer / Terms</th><th>Account Status</th><th>Actions</th></tr></thead>
+              <thead><tr><th>Action</th><th>Client / Entity</th><th>Availed Services &amp; Live Status</th><th>TIN / RDO &amp; Contact</th><th>Retainer / Terms</th><th>Account Status</th></tr></thead>
               <tbody>
                 <?php foreach ($clients as $cl):
                   $cSvcs = $clientServicesMap[(int)$cl['id']] ?? [];
                   $svcKeys = array_values(array_unique(array_map(fn($x) => (string)$x['service_line'], $cSvcs)));
                 ?>
                   <tr data-services="<?=ops_e(empty($svcKeys) ? 'NONE' : implode('|', $svcKeys))?>" data-status="<?=ops_e($cl['status'])?>" data-search="<?=ops_e($cl['client_code'].' '.$cl['name'].' '.$cl['tin'].' '.$cl['rdo_code'].' '.$cl['contact_person'].' '.implode(' ', $svcKeys))?>">
+                    <td style="white-space:nowrap;">
+                      <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="openClient360(<?=(int)$cl['id']?>)">360° View</button>
+                    </td>
                     <td>
                       <a href="#" onclick="event.preventDefault();openClient360(<?=(int)$cl['id']?>)" style="font-weight:800;color:#0f172a;text-decoration:none;"><?=ops_e($cl['name'])?></a>
                       <div style="font-size:11px;color:#64748b;"><b><?=ops_e($cl['client_code'])?></b> · <?=ops_e($cl['business_type'])?> · TL: <?=ops_e($cl['tl_name'])?></div>
@@ -1047,10 +1049,6 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
                     </td>
                     <td><b>₱<?=number_format((float)$cl['retainer_amount'], 2)?></b><br><small style="color:#64748b;"><?=ops_e($cl['billing_terms'])?></small></td>
                     <td><span class="pill <?=$cl['status']==='Active'?'pill-green':'pill-topass'?>"><?=ops_e($cl['status'])?></span></td>
-                    <td style="white-space:nowrap;">
-                      <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="openClient360(<?=(int)$cl['id']?>)">360° View</button>
-                      <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick='openClientModal(<?=json_encode($cl, JSON_HEX_APOS|JSON_HEX_QUOT)?>)'>Edit</button>
-                    </td>
                   </tr>
                 <?php endforeach; ?>
               </tbody>

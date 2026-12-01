@@ -460,7 +460,7 @@
       // Tab 1: Company Profile
       const profileHtml = `
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
-          <h4 style="margin:0;font-size:13.5px;font-weight:800;color:#0f172a;">1. Company Profile</h4>
+          <h4 style="margin:0;font-size:13.5px;font-weight:800;color:#0f172a;">Company Profile</h4>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             ${c.google_drive_url ? `<a class="ops-btn ops-btn-sec ops-btn-sm" href="${esc(c.google_drive_url)}" target="_blank">📁 Drive Folder</a>` : ''}
             ${perms.can_edit_client ? `<button type="button" class="ops-btn ops-btn-primary ops-btn-sm" id="c360EditBtn">✏️ Edit Profile</button>` : ''}
@@ -577,14 +577,14 @@
 
         <div id="c360Engagements" class="c360-pane" style="display:none;">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-            <h4 style="margin:0;font-size:13.5px;font-weight:800;">2. Engagements</h4>
+            <h4 style="margin:0;font-size:13.5px;font-weight:800;">Engagements</h4>
             <button type="button" class="ops-btn ops-btn-primary ops-btn-sm" onclick="closeOpsModal('client360Modal');openEngagementModal({client_id:${c.id}});">+ Add Engagement</button>
           </div>
           <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Engagement ID</th><th>Service</th><th>Professional Fee</th><th>Status</th><th>Action</th></tr></thead><tbody>${engRows}</tbody></table></div>
         </div>
 
         <div id="c360Billing" class="c360-pane" style="display:none;">
-          <h4 style="margin:0 0 10px;font-size:13.5px;font-weight:800;">3. Billing History</h4>
+          <h4 style="margin:0 0 10px;font-size:13.5px;font-weight:800;">Billing History</h4>
           <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Billing Ref.</th><th>Engagement</th><th>Date Billed</th><th>Amount</th><th>Status</th></tr></thead><tbody>${billRows}</tbody></table></div>
           <div style="margin-top:10px;padding:10px 12px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;font-size:12px;color:#334155;">
             <b>Total Billed: ${fmtMoney(totals.billed)}</b> &bull; <span style="color:#64748B;">Billing records read live from Billing System, not re-encoded in Client Portfolio.</span>
@@ -592,7 +592,7 @@
         </div>
 
         <div id="c360Collection" class="c360-pane" style="display:none;">
-          <h4 style="margin:0 0 10px;font-size:13.5px;font-weight:800;">4. Collection History</h4>
+          <h4 style="margin:0 0 10px;font-size:13.5px;font-weight:800;">Collection History</h4>
           <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Receipt Ref.</th><th>Related Billing</th><th>Date Received</th><th>Payment</th><th>Balance</th></tr></thead><tbody>${colRows}</tbody></table></div>
           <div style="margin-top:10px;padding:10px 12px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;font-size:12px;color:#334155;">
             <b style="color:#15803D;">Total Collected: ${fmtMoney(totals.collected)}</b> &bull; <b style="color:${totals.outstanding > 0 ? '#DC2626' : '#64748B'};">Outstanding: ${fmtMoney(totals.outstanding)}</b>
@@ -600,13 +600,13 @@
         </div>
 
         <div id="c360Ops" class="c360-pane" style="display:none;">
-          <h4 style="margin:0 0 10px;font-size:13.5px;font-weight:800;">5. Operations &amp; Assignments</h4>
+          <h4 style="margin:0 0 10px;font-size:13.5px;font-weight:800;">Operations &amp; Assignments</h4>
           <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Engagement</th><th>Assigned Unit</th><th>Next Action</th><th>Progress</th><th>Ticket</th></tr></thead><tbody>${opsRows}</tbody></table></div>
         </div>
 
         <div id="c360Docs" class="c360-pane" style="display:none;">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-            <h4 style="margin:0;font-size:13.5px;font-weight:800;">6. Client Documents</h4>
+            <h4 style="margin:0;font-size:13.5px;font-weight:800;">Client Documents</h4>
             <button type="button" class="ops-btn ops-btn-primary ops-btn-sm" onclick="closeOpsModal('client360Modal');openDocModalForClient(${c.id});">+ Upload Document</button>
           </div>
           <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Document</th><th>Linked To</th><th>Status / Date</th><th>Action</th></tr></thead><tbody>${docRows}</tbody></table></div>

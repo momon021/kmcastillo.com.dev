@@ -2601,119 +2601,130 @@ function kmc_mkt_status_badge(string $status): string {
         </div>
       </div>
 
-      <div class="m-card" style="margin-bottom:20px;">
-        <div class="m-card-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+      <div class="m-card" style="margin-bottom:18px;">
+        <div class="m-card-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
           <div>
-            <h3 style="margin:0;">Record Client Inquiry</h3>
-            <div style="font-size:12px;color:#64748b;margin-top:2px;">Encode client details once and assign to any available Marketing Specialist</div>
+            <h3 style="margin:0;">Client Inquiry Lookup &amp; Intake</h3>
+            <div style="font-size:12px;color:#64748b;margin-top:2px;">Search company first — view existing 360° profile or encode a new inquiry if not found</div>
           </div>
-          <span style="font-size:11.5px;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;padding:4px 10px;border-radius:999px;font-weight:700;">Audit Contract &bull; Monthly Retainers &bull; Tax Department</span>
+          <button type="button" class="btn btn-sm" id="toggleNewInqBtn" onclick="toggleCompactInquiryForm()">&#10010; New Client Inquiry</button>
         </div>
 
-        <form method="post" enctype="multipart/form-data">
-          <input type="hidden" name="mkt_action" value="add_client_inquiry">
-          <input type="hidden" name="return_tab" value="view-inquiries">
+        <!-- Step 1: Search-First Company Lookup -->
+        <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:12px 14px;margin-bottom:12px;">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <input type="text" id="inqCompanyLookup" oninput="runInqCompanyLookup()" placeholder="🔍 Search existing company name, TIN, or Client ID first..." style="flex:1;min-width:240px;height:38px;padding:0 12px;border-radius:8px;border:1px solid #94a3b8;font-size:13px;background:#ffffff;color:#0f172a;">
+            <button type="button" class="btn btn-sm" style="background:#e2e8f0;color:#0f172a;" onclick="clearInqCompanyLookup()">Clear</button>
+          </div>
+          <div id="inqLookupResults" style="display:none;margin-top:10px;"></div>
+        </div>
 
-          <!-- Section 1: Inquiry Routing & Specialist Assignment -->
-          <div class="inq-pro-section">
-            <div class="inq-pro-title">1. Inquiry Classification &amp; Specialist Assignment</div>
-            <div class="inq-pro-grid-3">
-              <div class="f-group">
-                <label>Inquiry Source *</label>
-                <select name="source" required>
-                  <option value="Walk-in (Office Visit)">Walk-in (Office Visit)</option>
-                  <option value="Existing Client (Additional Service)">Existing Client (Additional Service)</option>
-                  <option value="Client Referral">Client Referral</option>
-                  <option value="Facebook Page / Social Media">Facebook Page / Social Media</option>
-                </select>
-              </div>
-              <div class="f-group">
-                <label>Service / Contract Type *</label>
-                <select name="contract_type" required>
-                  <option value="Audit Contract">Audit Contract</option>
-                  <option value="Monthly Retainers">Monthly Retainers</option>
-                  <option value="Tax Department">Tax Department</option>
-                </select>
-              </div>
-              <div class="f-group">
-                <label>Marketing Specialist Assigned *</label>
-                <select name="assigned_specialist" required>
-                  <option value="Kayla">Kayla</option>
-                  <option value="Angel">Angel</option>
-                  <option value="Sheila">Sheila</option>
-                  <option value="Beyonce">Beyonce</option>
-                </select>
+        <!-- Step 2: Compact Collapsible New Client Inquiry Form -->
+        <div id="compactInqFormWrap" style="display:none;border-top:1px solid #e2e8f0;padding-top:12px;">
+          <form method="post" enctype="multipart/form-data">
+            <input type="hidden" name="mkt_action" value="add_client_inquiry">
+            <input type="hidden" name="return_tab" value="view-inquiries">
+
+            <div class="inq-pro-section" style="margin-bottom:10px;padding:12px 14px;">
+              <div class="inq-pro-grid-3" style="gap:10px 12px;">
+                <div class="f-group">
+                  <label>Inquiry Source *</label>
+                  <select name="source" required>
+                    <option value="Walk-in (Office Visit)">Walk-in (Office Visit)</option>
+                    <option value="Existing Client (Additional Service)">Existing Client (Additional Service)</option>
+                    <option value="Client Referral">Client Referral</option>
+                    <option value="Facebook Page / Social Media">Facebook Page / Social Media</option>
+                  </select>
+                </div>
+                <div class="f-group">
+                  <label>Service / Contract Type *</label>
+                  <select name="contract_type" required>
+                    <option value="Audit Contract">Audit Contract</option>
+                    <option value="Monthly Retainers">Monthly Retainers</option>
+                    <option value="Tax Department">Tax Department</option>
+                  </select>
+                </div>
+                <div class="f-group">
+                  <label>Marketing Specialist Assigned *</label>
+                  <select name="assigned_specialist" required>
+                    <option value="Kayla">Kayla</option>
+                    <option value="Angel">Angel</option>
+                    <option value="Sheila">Sheila</option>
+                    <option value="Beyonce">Beyonce</option>
+                  </select>
+                </div>
+
+                <div class="f-group">
+                  <label>Client / Company Name *</label>
+                  <input type="text" id="inqCompanyNameInput" name="company_name" required placeholder="e.g. SNS Construction & Supply OPC">
+                </div>
+                <div class="f-group">
+                  <label>Business / Tax Classification</label>
+                  <select name="business_type">
+                    <option>Domestic Corporation (VAT)</option>
+                    <option>One Person Corporation (VAT)</option>
+                    <option>Sole Proprietorship (Non-VAT)</option>
+                    <option>Sole Proprietorship (VAT)</option>
+                    <option>Partnership / Professional</option>
+                  </select>
+                </div>
+                <div class="f-group">
+                  <label>BIR TIN</label>
+                  <input type="text" name="tin" placeholder="000-000-000-000">
+                </div>
+
+                <div class="f-group">
+                  <label>BIR RDO Code</label>
+                  <input type="text" name="rdo" value="RDO 026 - Malabon/Navotas">
+                </div>
+                <div class="f-group">
+                  <label>Contact Person</label>
+                  <input type="text" name="contact_person" placeholder="Authorized Representative">
+                </div>
+                <div class="f-group">
+                  <label>Client Email *</label>
+                  <input type="email" name="email" required placeholder="client@company.com">
+                </div>
+
+                <div class="f-group">
+                  <label>Phone / Viber</label>
+                  <input type="text" name="phone" placeholder="+63 917 000 0000">
+                </div>
+                <div class="f-group" style="grid-column:span 2;">
+                  <label>Registered Business Address</label>
+                  <input type="text" name="address" placeholder="Street, Barangay, City">
+                </div>
+
+                <div class="f-group">
+                  <label>Upload BIR COR (Form 2303)</label>
+                  <input type="file" name="cor_file" accept=".pdf,.jpg,.jpeg,.png">
+                </div>
+                <div class="f-group">
+                  <label>Upload SEC / Supporting Docs</label>
+                  <input type="file" name="other_docs" accept=".pdf,.jpg,.jpeg,.png">
+                </div>
+                <div class="f-group" style="display:flex;align-items:flex-end;justify-content:flex-end;gap:8px;">
+                  <button type="button" class="btn btn-sm" style="background:#e2e8f0;color:#0f172a;height:38px;" onclick="toggleCompactInquiryForm(false)">Cancel</button>
+                  <button type="submit" class="btn" style="height:38px;padding:0 18px;font-size:13px;font-weight:700;">&#10010; Save Inquiry</button>
+                </div>
               </div>
             </div>
-          </div>
+          </form>
+        </div>
+      </div>
 
-          <!-- Section 2: Company Profile -->
-          <div class="inq-pro-section">
-            <div class="inq-pro-title">2. Company / Client Profile</div>
-            <div class="inq-pro-grid-3">
-              <div class="f-group" style="grid-column: span 2;">
-                <label>Client / Company Name *</label>
-                <input type="text" name="company_name" required placeholder="e.g. SNS Construction & Supply OPC">
-              </div>
-              <div class="f-group">
-                <label>Business / Tax Classification</label>
-                <select name="business_type">
-                  <option>Domestic Corporation (VAT)</option>
-                  <option>One Person Corporation (VAT)</option>
-                  <option>Sole Proprietorship (Non-VAT)</option>
-                  <option>Sole Proprietorship (VAT)</option>
-                  <option>Partnership / Professional</option>
-                </select>
-              </div>
-              <div class="f-group">
-                <label>BIR TIN</label>
-                <input type="text" name="tin" placeholder="000-000-000-000">
-              </div>
-              <div class="f-group">
-                <label>BIR RDO Code / Jurisdiction</label>
-                <input type="text" name="rdo" value="RDO 026 - Malabon/Navotas">
-              </div>
-              <div class="f-group">
-                <label>Registered Business Address</label>
-                <input type="text" name="address" placeholder="Street, Barangay, City">
-              </div>
+      <!-- Marketing Company Profile 360° Modal -->
+      <div id="mktClient360Overlay" onclick="if(event.target===this)closeMktClient360()" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.58);z-index:2000;align-items:center;justify-content:center;padding:16px;">
+        <div style="background:#ffffff;border-radius:14px;width:820px;max-width:100%;max-height:88vh;overflow-y:auto;box-shadow:0 24px 60px rgba(15,23,42,0.35);">
+          <div style="background:#0f172a;color:#ffffff;padding:14px 18px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:2;">
+            <div>
+              <h3 id="mktC360Title" style="margin:0;font-size:15px;font-weight:800;">Company Profile 360°</h3>
+              <div id="mktC360Sub" style="font-size:11.5px;color:#94a3b8;margin-top:2px;"></div>
             </div>
+            <button type="button" onclick="closeMktClient360()" style="background:rgba(255,255,255,0.12);border:none;color:#ffffff;width:30px;height:30px;border-radius:8px;font-size:18px;cursor:pointer;">&times;</button>
           </div>
-
-          <!-- Section 3: Contact & Supporting Documents -->
-          <div class="inq-pro-section">
-            <div class="inq-pro-title">3. Contact Details &amp; Initial Documents</div>
-            <div class="inq-pro-grid-3" style="margin-bottom:12px;">
-              <div class="f-group">
-                <label>Contact Person</label>
-                <input type="text" name="contact_person" placeholder="Authorized Representative">
-              </div>
-              <div class="f-group">
-                <label>Client Email *</label>
-                <input type="email" name="email" required placeholder="client@company.com">
-              </div>
-              <div class="f-group">
-                <label>Phone / Viber Number</label>
-                <input type="text" name="phone" placeholder="+63 917 000 0000">
-              </div>
-            </div>
-            <div class="inq-pro-grid-2">
-              <div class="f-group">
-                <label>Upload BIR COR (Form 2303)</label>
-                <input type="file" name="cor_file" accept=".pdf,.jpg,.jpeg,.png">
-              </div>
-              <div class="f-group">
-                <label>Upload SEC / Supporting Docs</label>
-                <input type="file" name="other_docs" accept=".pdf,.jpg,.jpeg,.png">
-              </div>
-            </div>
-          </div>
-
-          <div class="inq-actions" style="display:flex;justify-content:space-between;align-items:center;padding-top:4px;">
-            <span style="font-size:12px;color:#64748b;">Fields marked <b>*</b> are required. Duplicate company names or TINs are automatically blocked.</span>
-            <button type="submit" class="btn" style="padding:10px 20px;font-size:13px;font-weight:700;">&#10010; Save Client Inquiry</button>
-          </div>
-        </form>
+          <div id="mktC360Body" style="padding:18px;"></div>
+        </div>
       </div>
 
       <div class="m-card">
@@ -2773,9 +2784,12 @@ function kmc_mkt_status_badge(string $status): string {
                 $cDocs = $c['other_docs'] ?? '';
               ?>
                 <tr data-svc="<?= htmlspecialchars($cSvcKey) ?>" data-spec="<?= htmlspecialchars(strtolower((string)$cSpec)) ?>">
-                  <td style="white-space:nowrap;"><b style="color:#0f172a;"><?= htmlspecialchars($c['id'] ?? '') ?></b><br><small style="color:#94a3b8;"><?= htmlspecialchars($c['created_at'] ?? '') ?></small></td>
+                  <td style="white-space:nowrap;">
+                    <button type="button" class="btn btn-sm" style="background:#0284c7;margin-bottom:4px;" onclick="openMktClient360('<?= htmlspecialchars($c['id'] ?? '') ?>')">360° View</button><br>
+                    <b style="color:#0f172a;font-size:11.5px;"><?= htmlspecialchars($c['id'] ?? '') ?></b>
+                  </td>
                   <td>
-                    <b style="color:#0f172a;font-size:13px;"><?= htmlspecialchars($c['company_name'] ?? '') ?></b><br>
+                    <a href="#" onclick="event.preventDefault();openMktClient360('<?= htmlspecialchars($c['id'] ?? '') ?>')" style="font-weight:800;color:#0f172a;font-size:13px;text-decoration:none;"><?= htmlspecialchars($c['company_name'] ?? '') ?></a><br>
                     <small style="color:#64748b;"><?= htmlspecialchars($bType) ?> &bull; <?= htmlspecialchars($cTin) ?></small>
                   </td>
                   <td><span class="st-pill st-sent" style="white-space:nowrap;"><?= htmlspecialchars($cSrc) ?></span></td>
@@ -2826,6 +2840,123 @@ function kmc_mkt_status_badge(string $status): string {
         </div>
       </div>
       <script>
+        window.__MKT_CLIENTS_DATA = <?= json_encode(array_values($store['clients'] ?? []), JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>;
+        window.__MKT_PROPOSALS_DATA = <?= json_encode(array_values($store['proposals'] ?? []), JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>;
+
+        function mktEsc(s) {
+          return String(s ?? '').replace(/[&<>"']/g, function(c) {
+            return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c];
+          });
+        }
+        function normSvcInfo(ct) {
+          var low = String(ct || '').toLowerCase();
+          if (low.indexOf('audit') !== -1) return { disp: 'Audit Contract', nature: 'Audit' };
+          if (low.indexOf('month') !== -1) return { disp: 'Monthly Retainers', nature: 'Monthly' };
+          return { disp: 'Tax Department', nature: 'Tax Department (includes LOA and SEC)' };
+        }
+        function toggleCompactInquiryForm(forceOpen, prefillName) {
+          var wrap = document.getElementById('compactInqFormWrap');
+          var btn = document.getElementById('toggleNewInqBtn');
+          if (!wrap) return;
+          var willOpen = (typeof forceOpen === 'boolean') ? forceOpen : (wrap.style.display === 'none');
+          wrap.style.display = willOpen ? 'block' : 'none';
+          if (btn) btn.textContent = willOpen ? '✕ Close Form' : '✚ New Client Inquiry';
+          if (willOpen && prefillName) {
+            var inp = document.getElementById('inqCompanyNameInput');
+            if (inp) { inp.value = prefillName; inp.focus(); }
+          }
+        }
+        function clearInqCompanyLookup() {
+          var inp = document.getElementById('inqCompanyLookup');
+          var box = document.getElementById('inqLookupResults');
+          if (inp) inp.value = '';
+          if (box) { box.style.display = 'none'; box.innerHTML = ''; }
+        }
+        function runInqCompanyLookup() {
+          var q = (document.getElementById('inqCompanyLookup')?.value || '').trim();
+          var box = document.getElementById('inqLookupResults');
+          if (!box) return;
+          if (q.length < 2) { box.style.display = 'none'; box.innerHTML = ''; return; }
+          var qLow = q.toLowerCase();
+          var matches = (window.__MKT_CLIENTS_DATA || []).filter(function(c) {
+            var hay = ((c.company_name || '') + ' ' + (c.tin || '') + ' ' + (c.id || '') + ' ' + (c.contact_person || '')).toLowerCase();
+            return hay.indexOf(qLow) !== -1;
+          });
+          box.style.display = 'block';
+          if (matches.length > 0) {
+            box.innerHTML =
+              '<div style="font-size:11.5px;font-weight:800;color:#15803d;margin-bottom:6px;">✓ Found ' + matches.length + ' existing company record(s) — open 360° profile instead of creating a duplicate:</div>' +
+              '<div style="display:flex;flex-direction:column;gap:6px;">' +
+              matches.slice(0, 6).map(function(c) {
+                var si = normSvcInfo(c.contract_type);
+                var sp = c.assigned_specialist || c.specialist_assigned || 'Kayla';
+                return '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#ffffff;border:1px solid #bbf7d0;border-radius:8px;padding:8px 12px;">' +
+                  '<div><b style="color:#0f172a;font-size:13px;">' + mktEsc(c.company_name) + '</b> <span style="font-size:11px;color:#64748b;">(' + mktEsc(c.id) + ' · TIN: ' + mktEsc(c.tin || 'N/A') + ')</span><br>' +
+                  '<small style="color:#475569;">' + mktEsc(si.disp) + ' · Assigned: <b>' + mktEsc(sp) + '</b> · ' + mktEsc(c.email || '') + '</small></div>' +
+                  '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+                    '<button type="button" class="btn btn-sm" style="background:#0284c7;" onclick="openMktClient360(\'' + mktEsc(c.id) + '\')">👁️ Company 360°</button>' +
+                    '<button type="button" class="btn btn-sm" onclick="launchProposalForClient(\'' + mktEsc(c.id) + '\',\'' + mktEsc(si.nature) + '\',\'' + mktEsc(si.disp) + '\',\'' + mktEsc(sp) + '\')">⚡ New Proposal</button>' +
+                  '</div></div>';
+              }).join('') +
+              '</div>';
+          } else {
+            box.innerHTML =
+              '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:10px 12px;">' +
+                '<div style="font-size:12.5px;color:#1e3a8a;">No existing company found matching <b>"' + mktEsc(q) + '"</b>. Ready to encode as a new inquiry.</div>' +
+                '<button type="button" class="btn btn-sm" onclick="toggleCompactInquiryForm(true, ' + JSON.stringify(q) + ')">✚ Fill Up New Inquiry for "' + mktEsc(q) + '"</button>' +
+              '</div>';
+          }
+        }
+        function openMktClient360(clientId) {
+          var c = (window.__MKT_CLIENTS_DATA || []).find(function(x) { return String(x.id) === String(clientId); });
+          if (!c) return;
+          var ov = document.getElementById('mktClient360Overlay');
+          var title = document.getElementById('mktC360Title');
+          var sub = document.getElementById('mktC360Sub');
+          var body = document.getElementById('mktC360Body');
+          var si = normSvcInfo(c.contract_type);
+          var sp = c.assigned_specialist || c.specialist_assigned || 'Kayla';
+          var props = (window.__MKT_PROPOSALS_DATA || []).filter(function(p) {
+            return String(p.client_id || '') === String(c.id) || String(p.client_name || '').toLowerCase() === String(c.company_name || '').toLowerCase();
+          });
+          title.textContent = c.company_name + ' — Company Profile 360°';
+          sub.textContent = (c.id || '') + ' · ' + (c.business_type || 'Client') + ' · Status: ' + (c.inquiry_status || 'New');
+
+          var propRows = props.length
+            ? props.map(function(p) {
+                return '<tr><td><b>' + mktEsc(p.ref_no || '') + '</b></td><td>' + mktEsc(p.scope_summary || p.contract_type || '') + '</td><td><b>₱' + Number(p.total_fee || 0).toLocaleString('en-PH') + '</b></td><td><span class="st-pill st-sent">' + mktEsc(p.status || 'Draft') + '</span></td><td>' + mktEsc(p.prepared_by || sp) + '</td></tr>';
+              }).join('')
+            : '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:16px;">No proposals generated for this company yet.</td></tr>';
+
+          body.innerHTML =
+            '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;background:#0f172a;color:#f8fafc;padding:12px 14px;border-radius:10px;margin-bottom:14px;">' +
+              '<div><small style="color:#94a3b8;font-size:10px;font-weight:800;">CLIENT ID</small><div style="font-weight:800;color:#60a5fa;">' + mktEsc(c.id || '—') + '</div></div>' +
+              '<div><small style="color:#94a3b8;font-size:10px;font-weight:800;">SERVICE TYPE</small><div style="font-weight:700;">' + mktEsc(si.disp) + '</div></div>' +
+              '<div><small style="color:#94a3b8;font-size:10px;font-weight:800;">SPECIALIST</small><div style="font-weight:700;color:#6ee7b7;">' + mktEsc(sp) + '</div></div>' +
+              '<div><small style="color:#94a3b8;font-size:10px;font-weight:800;">INQUIRY STATUS</small><div style="font-weight:700;">' + mktEsc(c.inquiry_status || 'New') + '</div></div>' +
+            '</div>' +
+            '<h4 style="margin:0 0 8px;font-size:13px;font-weight:800;color:#0f172a;">Company Profile</h4>' +
+            '<table class="mkt-table" style="margin-bottom:16px;"><tbody>' +
+              '<tr><td style="width:32%;font-weight:700;color:#475569;">Registered Business Name</td><td><b>' + mktEsc(c.company_name || '—') + '</b></td></tr>' +
+              '<tr><td style="font-weight:700;color:#475569;">Classification</td><td>' + mktEsc(c.business_type || '—') + '</td></tr>' +
+              '<tr><td style="font-weight:700;color:#475569;">TIN / RDO</td><td><b>' + mktEsc(c.tin || '—') + '</b> · ' + mktEsc(c.rdo || '—') + '</td></tr>' +
+              '<tr><td style="font-weight:700;color:#475569;">Primary Contact</td><td><b>' + mktEsc(c.contact_person || '—') + '</b></td></tr>' +
+              '<tr><td style="font-weight:700;color:#475569;">Email / Phone</td><td>' + mktEsc(c.email || '—') + ' · ' + mktEsc(c.phone || '—') + '</td></tr>' +
+              '<tr><td style="font-weight:700;color:#475569;">Business Address</td><td>' + mktEsc(c.address || '—') + '</td></tr>' +
+              '<tr><td style="font-weight:700;color:#475569;">Inquiry Source &amp; Date</td><td>' + mktEsc(c.source || '—') + ' · ' + mktEsc(c.created_at || '—') + '</td></tr>' +
+            '</tbody></table>' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:8px;">' +
+              '<h4 style="margin:0;font-size:13px;font-weight:800;color:#0f172a;">Proposals &amp; Engagements (' + props.length + ')</h4>' +
+              '<button type="button" class="btn btn-sm" onclick="closeMktClient360();launchProposalForClient(\'' + mktEsc(c.id) + '\',\'' + mktEsc(si.nature) + '\',\'' + mktEsc(si.disp) + '\',\'' + mktEsc(sp) + '\')">⚡ Generate New Proposal</button>' +
+            '</div>' +
+            '<table class="mkt-table"><thead><tr><th>Ref No</th><th>Scope / Service</th><th>Fee</th><th>Status</th><th>Specialist</th></tr></thead><tbody>' + propRows + '</tbody></table>';
+
+          ov.style.display = 'flex';
+        }
+        function closeMktClient360() {
+          var ov = document.getElementById('mktClient360Overlay');
+          if (ov) ov.style.display = 'none';
+        }
         function filterInquiriesTable() {
           var svc = (document.getElementById('inqFilterService')?.value || '').toLowerCase();
           var spc = (document.getElementById('inqFilterSpec')?.value || '').toLowerCase();

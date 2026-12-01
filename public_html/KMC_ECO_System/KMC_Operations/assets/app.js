@@ -1248,7 +1248,7 @@
       bodyEl.innerHTML = `
         <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin-bottom:12px;padding:10px 12px;background:#0F172A;border-radius:10px;">
           <span style="font-size:11px;font-weight:800;color:#94A3B8;text-transform:uppercase;letter-spacing:0.5px;margin-right:4px;">Ticket Actions:</span>
-          <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" id="tktActClaim">🙋 Claim</button>
+          <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" id="tktActClaim">🙋 Assign to Me</button>
           <button type="button" class="ops-btn ops-btn-red ops-btn-sm" id="tktActEscalate">⚡ Escalate</button>
           <button type="button" class="ops-btn ops-btn-primary ops-btn-sm" style="margin-left:auto;" id="tktActToggleReassign">🔀 Reassign / Update ▾</button>
           <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" id="tktActCopy">📋 Copy ID</button>

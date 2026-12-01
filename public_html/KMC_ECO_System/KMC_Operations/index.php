@@ -479,7 +479,7 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
                     <small style="color:#64748b;">QA: <?=ops_e($eg['qa_name'])?></small>
                     <?php if ($myUserId > 0 && (int)($eg['assigned_user_id'] ?? 0) !== $myUserId): ?>
                       <div style="margin-top:4px;">
-                        <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" style="padding:2px 7px;font-size:10.5px;" onclick="claimTicket(<?=(int)$eg['id']?>)">🙋 Claim</button>
+                        <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" style="padding:2px 7px;font-size:10.5px;" onclick="claimTicket(<?=(int)$eg['id']?>)">🙋 Assign to Me</button>
                       </div>
                     <?php endif; ?>
                   </td>

@@ -1221,13 +1221,22 @@
           `</tbody></table>`
         : '<div style="color:#64748B;text-align:center;padding:18px;">No archived documents for this client yet.</div>';
 
+      const isClearedTkt = (curSn >= 8 || Number(t.dp_waived || 0) === 1);
+      const nextStageMeta = !isClearedTkt
+        ? { next: 0, label: 'Billing →', cls: 'ops-btn-sec', reason: '' }
+        : (curSn < 9 ? { next: 9, label: '▶ Service Execution →', cls: 'ops-btn-green', reason: 'Moved to Service Execution' }
+        : (curSn < 10 ? { next: 10, label: '✅ Quality Review →', cls: 'ops-btn-green', reason: 'Submitted for Quality Review Sign-Off' }
+        : (curSn < 11 ? { next: 11, label: '📤 Delivery & Filing →', cls: 'ops-btn-green', reason: 'Approved in QA — Moved to Delivery & Filing' }
+        : (curSn < 12 ? { next: 12, label: '📦 Mark Archived →', cls: 'ops-btn-green', reason: 'Delivered & Archived' }
+        : null))));
+
       bodyEl.innerHTML = `
         <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin-bottom:12px;padding:10px 12px;background:#0F172A;border-radius:10px;">
           <span style="font-size:11px;font-weight:800;color:#94A3B8;text-transform:uppercase;letter-spacing:0.5px;margin-right:4px;">Ticket Actions:</span>
           <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" id="tktActClaim">🙋 Claim</button>
           <button type="button" class="ops-btn ops-btn-red ops-btn-sm" id="tktActEscalate">⚡ Escalate</button>
           <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" id="tktActHold">⏸️ Hold</button>
-          ${curSn >= 8 && curSn < 10 ? `<button type="button" class="ops-btn ops-btn-green ops-btn-sm" id="tktActQa">✅ Send to QA</button>` : ''}
+          ${nextStageMeta ? `<button type="button" class="ops-btn ${nextStageMeta.cls} ops-btn-sm" id="tktActNextStage">${nextStageMeta.label}</button>` : `<span class="pill pill-green">✓ Archived</span>`}
           <button type="button" class="ops-btn ops-btn-primary ops-btn-sm" style="margin-left:auto;" id="tktActToggleReassign">🔀 Reassign / Update ▾</button>
           <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" id="tktActCopy">📋 Copy ID</button>
         </div>
@@ -1311,8 +1320,14 @@
       document.getElementById('tktActHold')?.addEventListener('click', (ev) => {
         window.quickTicketAction(t.id, { priority_tag: 'PARK', reason: 'Ticket placed On Hold (PARK)' }, 'Placed On Hold', ev.currentTarget);
       });
-      document.getElementById('tktActQa')?.addEventListener('click', (ev) => {
-        window.quickTicketAction(t.id, { stage_no: 10, reason: 'Submitted for Quality Review Sign-Off' }, 'Sent to QA Review', ev.currentTarget);
+      document.getElementById('tktActNextStage')?.addEventListener('click', (ev) => {
+        if (!nextStageMeta) return;
+        if (nextStageMeta.next === 0) {
+          closeOpsModal('ticket360Modal');
+          switchOpsTab('view-billing');
+          return;
+        }
+        window.quickTicketAction(t.id, { stage_no: nextStageMeta.next, reason: nextStageMeta.reason }, nextStageMeta.reason, ev.currentTarget);
       });
       document.getElementById('tktActToggleReassign')?.addEventListener('click', (ev) => {
         const wrap = document.getElementById('ticketReassignWrap');

@@ -484,16 +484,12 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
                     <?php endif; ?>
                   </td>
                   <td style="white-space:nowrap;">
-                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
                       <button type="button" class="ops-btn ops-btn-primary ops-btn-sm" onclick="openTicket360(<?=(int)$eg['id']?>)">🎫 Ticket 360°</button>
-                      <?php if (!$isCleared): ?>
-                        <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="switchOpsTab('view-billing')">Billing →</button>
-                      <?php elseif ($sn < 12): ?>
-                        <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="advanceStage(<?=(int)$eg['id']?>, <?=$nextSn?>)"><?=ops_e($nextLbl)?> →</button>
-                      <?php else: ?>
+                      <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="openCommentsModal(<?=(int)$eg['id']?>)">💬<?=$cmtCnt>0?' ('.$cmtCnt.')':''?></button>
+                      <?php if ($sn >= 12): ?>
                         <span class="pill pill-green">✓ Archived</span>
                       <?php endif; ?>
-                      <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="openCommentsModal(<?=(int)$eg['id']?>)">💬<?=$cmtCnt>0?' ('.$cmtCnt.')':''?></button>
                     </div>
                   </td>
                 </tr>

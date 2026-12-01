@@ -945,7 +945,7 @@
   });
 
   // =========================================================================
-  // PDSM / ITSM QUICK ACTIONS & SERVICE DELIVERY 360° TICKET VIEW
+  // TICKET QUICK ACTIONS & SERVICE DELIVERY 360° TICKET VIEW
   // =========================================================================
   window.claimTicket = async function (engId) {
     if (!CFG.userId) return;
@@ -960,12 +960,20 @@
     } catch (err) { toast(err.message, true); }
   };
 
-  window.quickPdsmAction = async function (engId, payload, label) {
+  window.quickTicketAction = async function (engId, payload, label) {
     try {
       const r = await apiPost('reassign_ticket', Object.assign({ engagement_id: engId }, payload));
       toast(r.message || (label + ' applied!'));
       window.openTicket360(engId);
       setTimeout(() => location.reload(), 850);
+    } catch (err) { toast(err.message, true); }
+  };
+
+  window.toggleTicketTask = async function (taskId, engId) {
+    try {
+      const r = await apiPost('toggle_task', { id: taskId });
+      toast(r.message || 'Task updated!');
+      window.openTicket360(engId);
     } catch (err) { toast(err.message, true); }
   };
 
@@ -989,8 +997,30 @@
 
       const t = data.ticket;
       const tktLabel = t.ops_ticket_no || t.ref_no;
+      const billStRaw = String(t.billing_status || t.payment_status || '').toLowerCase();
+      const isBillingCleared = Boolean(Number(t.dp_waived || 0))
+        || Number(t.stage_no || 0) >= 8
+        || billStRaw.includes('paid')
+        || billStRaw.includes('partial')
+        || billStRaw.includes('waiv')
+        || billStRaw.includes('special');
+
+      // SLA & Ticket Age calculation
+      let slaText = 'No Due Date', slaColor = '#64748B';
+      if (Number(t.stage_no) >= 12) {
+        slaText = '✓ Closed / Archived'; slaColor = '#15803D';
+      } else if (t.due_date) {
+        const todayMs = new Date().setHours(0, 0, 0, 0);
+        const dueMs = new Date(String(t.due_date) + 'T00:00:00').getTime();
+        const diffD = Math.floor((dueMs - todayMs) / 86400000);
+        if (diffD < 0) { slaText = `🔴 Overdue ${Math.abs(diffD)}d`; slaColor = '#DC2626'; }
+        else if (diffD === 0) { slaText = '🟡 Due Today'; slaColor = '#D97706'; }
+        else if (diffD <= 3) { slaText = `🟡 ${diffD}d left`; slaColor = '#D97706'; }
+        else { slaText = `🟢 ${diffD}d left`; slaColor = '#15803D'; }
+      }
+
       titleEl.innerHTML = `🎫 ${esc(tktLabel)} &mdash; ${esc(t.title)}`;
-      subEl.innerHTML = `Client: <b>${esc(t.client_name)}</b> (${esc(t.client_code)}) &bull; Proposal Ref: <b>${esc(t.ref_no)}</b>${t.soa_no ? ` &bull; SOA: <b>${esc(t.soa_no)}</b>` : ''}`;
+      subEl.innerHTML = `Company: <b>${esc(t.client_name)}</b> (${esc(t.client_code)}) &bull; Ref: <b>${esc(t.ref_no)}</b>${(!isBillingCleared && t.soa_no) ? ` &bull; SOA: <b>${esc(t.soa_no)}</b>` : ''}`;
 
       const staffOpts = (selectedId) =>
         '<option value="0">— Unassigned —</option>' +
@@ -1008,6 +1038,21 @@
         `<option value="${p}"${t.priority_tag === p ? ' selected' : ''}>${esc(p)}</option>`
       ).join('');
 
+      // Lifecycle Stepper (Stages 8-12)
+      const opsSteps = [
+        { s: 8, l: 'Onboarding' }, { s: 9, l: 'Execution' }, { s: 10, l: 'QA Review' },
+        { s: 11, l: 'Delivery' }, { s: 12, l: 'Archived' }
+      ];
+      const curSn = Number(t.stage_no || 0);
+      const stepperHtml = `<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:14px;">` +
+        opsSteps.map((st) => {
+          const done = curSn > st.s;
+          const active = curSn === st.s;
+          const bg = active ? '#1D4ED8' : (done ? '#DCFCE7' : '#F1F5F9');
+          const fg = active ? '#FFFFFF' : (done ? '#15803D' : '#64748B');
+          return `<div style="text-align:center;padding:6px 4px;border-radius:8px;font-size:11px;font-weight:700;background:${bg};color:${fg};">${done ? '✓ ' : ''}${st.l}</div>`;
+        }).join('') + `</div>`;
+
       const timelineHtml = (data.timeline || []).length
         ? data.timeline.map((item) => {
             const isAudit = item.type === 'audit';
@@ -1022,8 +1067,19 @@
         : '<div style="color:#64748B;text-align:center;padding:18px;">No ticket history yet.</div>';
 
       const tasksHtml = (data.tasks || []).length
-        ? `<table class="ops-table"><thead><tr><th>Task</th><th>Assignee</th><th>Due</th><th>Status</th></tr></thead><tbody>` +
-          data.tasks.map((tk) => `<tr><td><b>${esc(tk.title)}</b></td><td>${esc(tk.assignee_name)}</td><td>${esc(tk.due_date || '—')}</td><td><span class="pill pill-normal">${esc(tk.status)}</span></td></tr>`).join('') +
+        ? `<table class="ops-table"><thead><tr><th>Task</th><th>Assignee</th><th>Due</th><th>Status</th><th>Quick Action</th></tr></thead><tbody>` +
+          data.tasks.map((tk) => {
+            const isDone = tk.status === 'Completed';
+            return `<tr>
+              <td style="${isDone ? 'text-decoration:line-through;color:#94A3B8;' : 'font-weight:700;'}">${esc(tk.title)}</td>
+              <td>${esc(tk.assignee_name)}</td>
+              <td>${esc(tk.due_date || '—')}</td>
+              <td><span class="pill ${isDone ? 'pill-green' : 'pill-normal'}">${esc(tk.status)}</span></td>
+              <td>
+                <button type="button" class="ops-btn ${isDone ? 'ops-btn-sec' : 'ops-btn-green'} ops-btn-sm" onclick="toggleTicketTask(${tk.id}, ${t.id})">${isDone ? 'Reopen' : '✓ Done'}</button>
+              </td>
+            </tr>`;
+          }).join('') +
           `</tbody></table>`
         : '<div style="color:#64748B;text-align:center;padding:18px;">No sub-tasks linked to this ticket yet.</div>';
 
@@ -1034,44 +1090,78 @@
         : '<div style="color:#64748B;text-align:center;padding:18px;">No archived documents for this client yet.</div>';
 
       bodyEl.innerHTML = `
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;padding:10px 12px;background:#0F172A;border-radius:10px;">
-          <span style="font-size:11px;font-weight:800;color:#94A3B8;text-transform:uppercase;letter-spacing:0.5px;margin-right:4px;">PDSM Quick Actions:</span>
-          <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="quickPdsmAction(${t.id}, {assigned_user_id:${CFG.userId}, reason:'Claimed ticket (Assigned to self)'}, 'Ticket claimed')">🙋 Claim Ticket</button>
-          <button type="button" class="ops-btn ops-btn-red ops-btn-sm" onclick="quickPdsmAction(${t.id}, {priority_tag:'URGENT', reason:'Escalated priority to URGENT'}, 'Escalated to URGENT')">⚡ Escalate (URGENT)</button>
-          <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="quickPdsmAction(${t.id}, {priority_tag:'PARK', reason:'Ticket placed On Hold (PARK)'}, 'Placed On Hold')">⏸️ Hold (PARK)</button>
-          ${Number(t.stage_no) >= 8 && Number(t.stage_no) < 10 ? `<button type="button" class="ops-btn ops-btn-green ops-btn-sm" onclick="quickPdsmAction(${t.id}, {stage_no:10, reason:'Submitted for Quality Review Sign-Off'}, 'Sent to QA Review')">✅ Send to QA</button>` : ''}
+        <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin-bottom:12px;padding:10px 12px;background:#0F172A;border-radius:10px;">
+          <span style="font-size:11px;font-weight:800;color:#94A3B8;text-transform:uppercase;letter-spacing:0.5px;margin-right:4px;">Ticket Actions:</span>
+          <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="quickTicketAction(${t.id}, {assigned_user_id:${CFG.userId}, reason:'Claimed ticket (Assigned to self)'}, 'Ticket claimed')">🙋 Claim</button>
+          <button type="button" class="ops-btn ops-btn-red ops-btn-sm" onclick="quickTicketAction(${t.id}, {priority_tag:'URGENT', reason:'Escalated priority to URGENT'}, 'Escalated to URGENT')">⚡ Escalate</button>
+          <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="quickTicketAction(${t.id}, {priority_tag:'PARK', reason:'Ticket placed On Hold (PARK)'}, 'Placed On Hold')">⏸️ Hold</button>
+          ${curSn >= 8 && curSn < 10 ? `<button type="button" class="ops-btn ops-btn-green ops-btn-sm" onclick="quickTicketAction(${t.id}, {stage_no:10, reason:'Submitted for Quality Review Sign-Off'}, 'Sent to QA Review')">✅ Send to QA</button>` : ''}
+          <button type="button" class="ops-btn ops-btn-primary ops-btn-sm" style="margin-left:auto;" onclick="var f=document.getElementById('ticketReassignWrap');if(f){var open=f.style.display==='none';f.style.display=open?'block':'none';this.textContent=open?'🔀 Hide Reassign ▲':'🔀 Reassign / Update ▾';}">🔀 Reassign / Update ▾</button>
+          <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="navigator.clipboard?.writeText('${esc(tktLabel)}');opsToast('Copied ${esc(tktLabel)}');">📋 Copy ID</button>
         </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;margin-bottom:14px;">
-          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;"><small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Ops Ticket ID</small><div style="font-weight:800;color:#1D4ED8;font-size:14px;margin-top:2px;">${esc(t.ops_ticket_no || 'Pending Billing')}</div></div>
-          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;"><small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Billing / Payment</small><div style="font-weight:800;color:#15803D;font-size:13px;margin-top:2px;">${esc(t.billing_status || t.payment_status || 'Pending')}</div></div>
-          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;"><small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Due Date</small><div style="font-weight:800;color:#0F172A;font-size:13px;margin-top:2px;">${esc(t.due_date || '—')}</div></div>
-          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;"><small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Current Queue</small><div style="font-weight:800;color:#0F172A;font-size:13px;margin-top:2px;">${esc(t.service_line)}</div></div>
+
+        ${stepperHtml}
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px;margin-bottom:12px;">
+          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;"><small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Ops Ticket ID</small><div style="font-weight:800;color:#1D4ED8;font-size:14px;margin-top:2px;">${esc(t.ops_ticket_no || 'Pre-Ops')}</div></div>
+          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;"><small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Queue &amp; Assignee</small><div style="font-weight:800;color:#0F172A;font-size:12.5px;margin-top:2px;">${esc(t.service_line)}</div><div style="font-size:11px;color:#64748B;">${esc(t.assignee_name)}</div></div>
+          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;"><small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Due Date &amp; SLA</small><div style="font-weight:800;color:#0F172A;font-size:12.5px;margin-top:2px;">${esc(t.due_date || '—')}</div><div style="font-size:11px;font-weight:700;color:${slaColor};">${slaText}</div></div>
+          ${!isBillingCleared ? `<div style="background:#FFFBEB;border:1px solid #FDE68A;border-radius:10px;padding:10px 12px;"><small style="color:#92400E;font-weight:700;text-transform:uppercase;font-size:10px;">Billing Status</small><div style="font-weight:800;color:#B45309;font-size:12.5px;margin-top:2px;">${esc(t.billing_status || t.payment_status || 'Pending Billing')}</div></div>` : `<div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;"><small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Priority &amp; QA</small><div style="font-weight:800;color:#0F172A;font-size:12.5px;margin-top:2px;">${esc(t.priority_tag || 'NORMAL')}</div><div style="font-size:11px;color:#64748B;">QA: ${esc(t.qa_name)}</div></div>`}
         </div>
-        ${t.scope_summary ? `<div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:9px;padding:10px 12px;font-size:12px;color:#1E3A8A;margin-bottom:14px;"><b>Request Scope:</b> ${esc(t.scope_summary)}</div>` : ''}
-        <form id="ticketReassignForm" style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:10px;padding:14px;margin-bottom:16px;">
-          <div style="font-size:12.5px;font-weight:800;color:#0F172A;margin-bottom:10px;">🔀 Reassign Queue, Staff &amp; Update Ticket Status</div>
-          <input type="hidden" name="engagement_id" value="${t.id}">
-          <div class="ops-form-grid">
-            <div class="ops-field"><label>Service Delivery Queue</label><select name="service_line">${queueOpts}</select></div>
-            <div class="ops-field"><label>Ticket Stage / Status</label><select name="stage_no">${stageOpts}</select></div>
-            <div class="ops-field"><label>Assigned Specialist</label><select name="assigned_user_id">${staffOpts(t.assigned_user_id)}</select></div>
-            <div class="ops-field"><label>QA / Team Leader</label><select name="qa_reviewer_user_id">${staffOpts(t.qa_reviewer_user_id)}</select></div>
-            <div class="ops-field"><label>Priority Tag</label><select name="priority_tag">${prioOpts}</select></div>
-            <div class="ops-field"><label>Reassignment / Update Note</label><input type="text" name="reason" placeholder="Reason for reassignment or status update..."></div>
+
+        <!-- Company & Client Details Card -->
+        <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:12px 14px;margin-bottom:12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+            <span style="font-size:12px;font-weight:800;color:#0F172A;">🏢 Company Details &mdash; ${esc(t.client_name)}</span>
+            <span class="pill pill-normal">${esc(t.business_type || 'Client')} · ${esc(t.client_code)}</span>
           </div>
-          <div style="margin-top:10px;display:flex;justify-content:flex-end;gap:8px;">
-            <button type="submit" class="ops-btn ops-btn-primary ops-btn-sm">Save &amp; Update Ticket</button>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:6px 14px;font-size:12px;color:#334155;">
+            <div><span style="color:#64748B;">TIN:</span> <b>${esc(t.tin || '—')}</b></div>
+            <div><span style="color:#64748B;">RDO Code:</span> <b>${esc(t.rdo_code || '—')}</b></div>
+            <div><span style="color:#64748B;">SEC / DTI:</span> <b>${esc(t.sec_dti_no || '—')}</b></div>
+            <div><span style="color:#64748B;">Contact Person:</span> <b>${esc(t.contact_person || '—')}</b></div>
+            <div><span style="color:#64748B;">Phone:</span> <b>${esc(t.contact_phone || '—')}</b></div>
+            <div><span style="color:#64748B;">Email:</span> <b>${esc(t.contact_email || '—')}</b></div>
+            ${t.client_address ? `<div style="grid-column:1 / -1;"><span style="color:#64748B;">Address:</span> <b>${esc(t.client_address)}</b></div>` : ''}
           </div>
-        </form>
+        </div>
+
+        ${t.scope_summary ? `<div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:9px;padding:10px 12px;font-size:12px;color:#1E3A8A;margin-bottom:12px;"><b>Request Scope:</b> ${esc(t.scope_summary)}</div>` : ''}
+
+        <!-- Collapsible Reassign & Status Update Panel (Hidden by default) -->
+        <div id="ticketReassignWrap" style="display:none;margin-bottom:14px;">
+          <form id="ticketReassignForm" style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:10px;padding:14px;">
+            <div style="font-size:12.5px;font-weight:800;color:#0F172A;margin-bottom:10px;">🔀 Reassign Queue, Staff &amp; Update Ticket Status</div>
+            <input type="hidden" name="engagement_id" value="${t.id}">
+            <div class="ops-form-grid">
+              <div class="ops-field"><label>Service Delivery Queue</label><select name="service_line">${queueOpts}</select></div>
+              <div class="ops-field"><label>Ticket Stage / Status</label><select name="stage_no">${stageOpts}</select></div>
+              <div class="ops-field"><label>Assigned Specialist</label><select name="assigned_user_id">${staffOpts(t.assigned_user_id)}</select></div>
+              <div class="ops-field"><label>QA / Team Leader</label><select name="qa_reviewer_user_id">${staffOpts(t.qa_reviewer_user_id)}</select></div>
+              <div class="ops-field"><label>Priority Tag</label><select name="priority_tag">${prioOpts}</select></div>
+              <div class="ops-field"><label>Reassignment / Update Note</label><input type="text" name="reason" placeholder="Reason for reassignment or status update..."></div>
+            </div>
+            <div style="margin-top:10px;display:flex;justify-content:flex-end;gap:8px;">
+              <button type="submit" class="ops-btn ops-btn-primary ops-btn-sm">Save &amp; Update Ticket</button>
+            </div>
+          </form>
+        </div>
+
         <div style="display:flex;gap:6px;border-bottom:1px solid #E2E8F0;padding-bottom:8px;margin-bottom:12px;">
           <button type="button" class="ops-btn ops-btn-primary ops-btn-sm tkt-sub-btn" onclick="switchTicketTab('tktTabTimeline', this)">Timeline &amp; History (${(data.timeline || []).length})</button>
           <button type="button" class="ops-btn ops-btn-sec ops-btn-sm tkt-sub-btn" onclick="switchTicketTab('tktTabTasks', this)">Tasks (${(data.tasks || []).length})</button>
           <button type="button" class="ops-btn ops-btn-sec ops-btn-sm tkt-sub-btn" onclick="switchTicketTab('tktTabDocs', this)">Client Docs (${(data.documents || []).length})</button>
         </div>
         <div id="tktTabTimeline" class="tkt-sub-pane" style="display:flex;flex-direction:column;gap:8px;">
-          <form id="ticketQuickNoteForm" style="display:flex;gap:8px;margin-bottom:6px;">
+          <form id="ticketQuickNoteForm" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
             <input type="hidden" name="engagement_id" value="${t.id}">
-            <input type="text" name="comment" required placeholder="Add a quick ticket update / comment..." style="flex:1;padding:8px 10px;border:1px solid #CBD5E1;border-radius:8px;font-size:12.5px;">
+            <select id="tktNoteType" style="padding:7px 8px;border:1px solid #CBD5E1;border-radius:8px;font-size:12px;font-weight:700;background:#F8FAFC;">
+              <option value="Work Note">Work Note</option>
+              <option value="Client Follow-Up">Client Follow-Up</option>
+              <option value="Escalation">Escalation</option>
+              <option value="Resolution Note">Resolution Note</option>
+            </select>
+            <input type="text" name="comment" required placeholder="Add a ticket update, follow-up, or resolution note..." style="flex:1;min-width:200px;padding:8px 10px;border:1px solid #CBD5E1;border-radius:8px;font-size:12.5px;">
             <button type="submit" class="ops-btn ops-btn-sky ops-btn-sm">Post Update</button>
           </form>
           ${timelineHtml}
@@ -1093,7 +1183,10 @@
       document.getElementById('ticketQuickNoteForm')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         try {
-          await apiPost('add_engagement_comment', new FormData(ev.target));
+          const fd = new FormData(ev.target);
+          const nType = document.getElementById('tktNoteType')?.value || 'Work Note';
+          fd.set('comment', `[${nType}] ${fd.get('comment') || ''}`);
+          await apiPost('add_engagement_comment', fd);
           toast('Ticket update posted!');
           window.openTicket360(t.id);
         } catch (err) { toast(err.message, true); }

@@ -80,7 +80,9 @@ try {
         if ($eid <= 0) ops_json_err('Invalid Ticket / Engagement ID.');
 
         $st = $pdo->prepare("
-            SELECT e.*, c.name AS client_name, c.client_code, c.tin, c.status AS client_status,
+            SELECT e.*,
+                   c.name AS client_name, c.client_code, c.tin, c.rdo_code, c.business_type,
+                   c.sec_dti_no, c.contact_person, c.contact_email, c.contact_phone, c.address AS client_address, c.status AS client_status,
                    COALESCE(ea.full_name, ua.email, 'Unassigned') AS assignee_name,
                    COALESCE(eq.full_name, uq.email, 'Unassigned') AS qa_name,
                    b.soa_no, b.total_fee, b.amount_paid, b.payment_status, b.or_reference

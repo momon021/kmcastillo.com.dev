@@ -1156,18 +1156,35 @@
 
       const staffOpts = (selectedId) =>
         '<option value="0">— Unassigned —</option>' +
-        (data.staff || []).map((s) => `<option value="${s.id}"${Number(selectedId) === Number(s.id) ? ' selected' : ''}>${esc(s.full_name)} (${esc(s.department || s.role || 'Staff')})</option>`).join('');
+        (data.staff || []).map((s) => `<option value="${s.id}"${Number(selectedId) === Number(s.id) ? ' selected' : ''}>${esc(s.full_name)}</option>`).join('');
 
-      const stageOpts = Object.keys(data.stages || {}).map((k) =>
-        `<option value="${k}"${Number(t.stage_no) === Number(k) ? ' selected' : ''}>Stage ${k} — ${esc(data.stages[k].label)}</option>`
+      const opsStageList = [
+        { k: 8,  l: 'Client Onboarding' },
+        { k: 9,  l: 'Service Execution' },
+        { k: 10, l: 'Quality Review (QA)' },
+        { k: 11, l: 'Delivery & Filing' },
+        { k: 12, l: 'Completed & Archived' },
+      ];
+      const curStageNum = Number(t.stage_no || 0);
+      const stageOpts = (curStageNum < 8 ? `<option value="${curStageNum}" selected>Pre-Ops — ${esc((data.stages && data.stages[curStageNum] && data.stages[curStageNum].label) || 'Awaiting Billing')}</option>` : '') +
+        opsStageList.map((st) =>
+          `<option value="${st.k}"${curStageNum === st.k ? ' selected' : ''}>${esc(st.l)}</option>`
+        ).join('');
+
+      const queueOpts = [
+        { v: 'Audit',          l: 'Audit Department' },
+        { v: 'Tax Department', l: 'Tax Department' },
+        { v: 'Monthly',        l: 'Monthly Retainers' },
+      ].map((q) =>
+        `<option value="${q.v}"${t.service_line === q.v ? ' selected' : ''}>${esc(q.l)}</option>`
       ).join('');
 
-      const queueOpts = ['Audit', 'Tax Department', 'Monthly'].map((q) =>
-        `<option value="${q}"${t.service_line === q ? ' selected' : ''}>${esc(q)}</option>`
-      ).join('');
-
-      const prioOpts = ['NORMAL', 'URGENT', 'TO PASS', 'PARK'].map((p) =>
-        `<option value="${p}"${t.priority_tag === p ? ' selected' : ''}>${esc(p)}</option>`
+      const prioOpts = [
+        { v: 'NORMAL',  l: 'Normal' },
+        { v: 'URGENT',  l: 'Urgent' },
+        { v: 'TO PASS', l: 'For Filing / To Pass' },
+      ].map((p) =>
+        `<option value="${p.v}"${t.priority_tag === p.v ? ' selected' : ''}>${esc(p.l)}</option>`
       ).join('');
 
       // Lifecycle Stepper (Stages 8-12)
@@ -1285,19 +1302,20 @@
 
         <!-- Collapsible Reassign & Status Update Panel (Hidden by default) -->
         <div id="ticketReassignWrap" style="display:none;margin-bottom:14px;">
-          <form id="ticketReassignForm" style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:10px;padding:14px;">
-            <div style="font-size:12.5px;font-weight:800;color:#0F172A;margin-bottom:10px;">🔀 Reassign Queue, Staff &amp; Update Ticket Status</div>
+          <form id="ticketReassignForm" style="background:#F8FAFC;border:1.5px solid #BFDBFE;border-radius:10px;padding:14px 16px;">
+            <div style="font-size:13px;font-weight:800;color:#0F172A;margin-bottom:10px;">🔀 Reassign Department, Staff &amp; Ticket Status</div>
             <input type="hidden" name="engagement_id" value="${t.id}">
-            <div class="ops-form-grid">
-              <div class="ops-field"><label>Service Delivery Queue</label><select name="service_line">${queueOpts}</select></div>
-              <div class="ops-field"><label>Ticket Stage / Status</label><select name="stage_no">${stageOpts}</select></div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;">
+              <div class="ops-field"><label>Service Delivery Department</label><select name="service_line">${queueOpts}</select></div>
+              <div class="ops-field"><label>Ticket Status</label><select name="stage_no">${stageOpts}</select></div>
+              <div class="ops-field"><label>Priority</label><select name="priority_tag">${prioOpts}</select></div>
               <div class="ops-field"><label>Assigned Specialist</label><select name="assigned_user_id">${staffOpts(t.assigned_user_id)}</select></div>
-              <div class="ops-field"><label>QA / Team Leader</label><select name="qa_reviewer_user_id">${staffOpts(t.qa_reviewer_user_id)}</select></div>
-              <div class="ops-field"><label>Priority Tag</label><select name="priority_tag">${prioOpts}</select></div>
-              <div class="ops-field"><label>Reassignment / Update Note</label><input type="text" name="reason" placeholder="Reason for reassignment or status update..."></div>
+              <div class="ops-field"><label>QA Reviewer / Team Leader</label><select name="qa_reviewer_user_id">${staffOpts(t.qa_reviewer_user_id)}</select></div>
+              <div class="ops-field" style="grid-column:1 / -1;"><label>Update / Reassignment Note (Optional)</label><input type="text" name="reason" placeholder="Add brief reason for reassignment or status change..."></div>
             </div>
-            <div style="margin-top:10px;display:flex;justify-content:flex-end;gap:8px;">
-              <button type="submit" class="ops-btn ops-btn-primary ops-btn-sm">Save &amp; Update Ticket</button>
+            <div style="margin-top:12px;display:flex;justify-content:flex-end;gap:8px;">
+              <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="document.getElementById('tktActToggleReassign')?.click()">Cancel</button>
+              <button type="submit" class="ops-btn ops-btn-primary ops-btn-sm">💾 Save &amp; Update Ticket</button>
             </div>
           </form>
         </div>

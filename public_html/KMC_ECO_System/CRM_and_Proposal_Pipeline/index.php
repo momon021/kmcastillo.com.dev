@@ -147,7 +147,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'company_name'        => $company,
                     'tin'                 => $tinClean ?: '000-000-000-000',
                     'rdo'                 => trim($_POST['rdo'] ?? 'RDO 026 - Malabon/Navotas'),
-                    'business_type'       => trim($_POST['business_type'] ?? 'Domestic Corporation (VAT)'),
+                    'business_type'       => trim($_POST['business_type'] ?? 'Domestic Corporation'),
+                    'vat_status'          => trim($_POST['vat_status'] ?? 'VAT'),
                     'source'              => trim($_POST['source'] ?? 'Walk-in (Office Visit)'),
                     'contract_type'       => $contractType,
                     'assigned_specialist' => $assignedSpec,
@@ -2659,13 +2660,25 @@ function kmc_mkt_status_badge(string $status): string {
                   <input type="text" id="inqCompanyNameInput" name="company_name" required placeholder="e.g. SNS Construction & Supply OPC">
                 </div>
                 <div class="f-group">
-                  <label>Business / Tax Classification</label>
+                  <label>Business Classification</label>
                   <select name="business_type">
-                    <option>Domestic Corporation (VAT)</option>
-                    <option>One Person Corporation (VAT)</option>
-                    <option>Sole Proprietorship (Non-VAT)</option>
-                    <option>Sole Proprietorship (VAT)</option>
-                    <option>Partnership / Professional</option>
+                    <option value="Individual/Professional">Individual/Professional</option>
+                    <option value="Sole Proprietorship">Sole Proprietorship</option>
+                    <option value="Domestic Corporation" selected>Domestic Corporation</option>
+                    <option value="One Person Corporation">One Person Corporation</option>
+                    <option value="Partnership">Partnership</option>
+                    <option value="Representative Office">Representative Office</option>
+                    <option value="Branch Office of Foreign Corporation">Branch Office of Foreign Corporation</option>
+                    <option value="Non Stock / Non Profit Corporation">Non Stock / Non Profit Corporation</option>
+                  </select>
+                </div>
+                <div class="f-group">
+                  <label>VAT Registered Status</label>
+                  <select name="vat_status">
+                    <option value="VAT">VAT</option>
+                    <option value="Non VAT">Non VAT</option>
+                    <option value="Not Yet Registered">Not Yet Registered</option>
+                    <option value="To Be Verified">To Be Verified</option>
                   </select>
                 </div>
                 <div class="f-group">
@@ -2775,6 +2788,8 @@ function kmc_mkt_status_badge(string $status): string {
                 }
                 $rInfo = $routingMap[$cTypeRaw] ?? ['specialist' => 'Kayla', 'nature' => $cNatureVal];
                 $bType = $c['business_type'] ?? 'Corporate Client';
+                $vStat = $c['vat_status'] ?? '';
+                $bTypeDisp = $vStat !== '' ? ($bType . ' · ' . $vStat) : $bType;
                 $cTin = $c['tin'] ?? 'N/A';
                 $cSrc = $c['source'] ?? $c['inquiry_source'] ?? 'Direct Referral';
                 $cSpec = $c['assigned_specialist'] ?? $c['specialist_assigned'] ?? $rInfo['specialist'];
@@ -2790,7 +2805,7 @@ function kmc_mkt_status_badge(string $status): string {
                   </td>
                   <td>
                     <a href="#" onclick="event.preventDefault();openMktClient360('<?= htmlspecialchars($c['id'] ?? '') ?>')" style="font-weight:800;color:#0f172a;font-size:13px;text-decoration:none;"><?= htmlspecialchars($c['company_name'] ?? '') ?></a><br>
-                    <small style="color:#64748b;"><?= htmlspecialchars($bType) ?> &bull; <?= htmlspecialchars($cTin) ?></small>
+                    <small style="color:#64748b;"><?= htmlspecialchars($bTypeDisp) ?> &bull; <?= htmlspecialchars($cTin) ?></small>
                   </td>
                   <td><span class="st-pill st-sent" style="white-space:nowrap;"><?= htmlspecialchars($cSrc) ?></span></td>
                   <td style="white-space:nowrap;">
@@ -2944,7 +2959,8 @@ function kmc_mkt_status_badge(string $status): string {
 
           var dispId     = (oc && oc.client_code) ? oc.client_code : (c.id || '—');
           var dispStatus = (oc && oc.status) ? oc.status : (c.inquiry_status || 'Active');
-          var dispClass  = (oc && oc.business_type) ? (oc.business_type + (oc.vat_status ? ' — ' + oc.vat_status : '')) : (c.business_type || 'Corporate Client');
+          var dispVat    = (oc && oc.vat_status) ? oc.vat_status : (c.vat_status || (String(c.business_type || '').indexOf('Non-VAT') !== -1 ? 'Non VAT' : 'VAT'));
+          var dispClass  = (oc && oc.business_type) ? (oc.business_type + (oc.vat_status ? ' — ' + oc.vat_status : '')) : ((c.business_type || 'Corporate Client') + (c.vat_status ? ' — ' + c.vat_status : ''));
           var dispTeam   = (oc && oc.tl_name && oc.tl_name !== 'Unassigned') ? oc.tl_name : sp;
           var dispTin    = (oc && oc.tin) ? oc.tin : (c.tin || '—');
           var dispRdo    = (oc && oc.rdo_code) ? oc.rdo_code : (c.rdo || '—');
@@ -2954,7 +2970,6 @@ function kmc_mkt_status_badge(string $status): string {
           var dispAcq    = (oc && oc.date_acquired) ? oc.date_acquired : (c.created_at || '—');
           var dispTrade  = (oc && oc.trade_name) ? oc.trade_name : '—';
           var dispSec    = (oc && oc.sec_dti_no) ? (oc.business_type + ' · ' + oc.sec_dti_no) : (c.business_type || '—');
-          var dispVat    = (oc && oc.vat_status) ? oc.vat_status : (String(c.business_type || '').indexOf('Non-VAT') !== -1 ? 'Non-VAT' : 'VAT Registered');
 
           sub.textContent = dispId + ' · ' + dispClass + ' · Live synced with KMC Operations & Billing';
 

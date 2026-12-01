@@ -1526,10 +1526,10 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
         <div class="ops-field"><label>Client Code</label><input type="text" name="client_code" placeholder="Auto-generated if blank"></div>
         <div class="ops-field"><label>Registered Business Name *</label><input type="text" name="name" required></div>
         <div class="ops-field"><label>Trade Name</label><input type="text" name="trade_name" placeholder="Optional DBA / Trade Name"></div>
-        <div class="ops-field"><label>VAT Status</label><select name="vat_status"><option>VAT Registered</option><option>Non-VAT</option><option>VAT Exempt</option><option>Percentage Tax</option></select></div>
+        <div class="ops-field"><label>VAT Registered Status</label><select name="vat_status"><option value="VAT">VAT</option><option value="Non VAT">Non VAT</option><option value="Not Yet Registered">Not Yet Registered</option><option value="To Be Verified">To Be Verified</option></select></div>
         <div class="ops-field"><label>TIN</label><input type="text" name="tin" placeholder="000-000-000-000"></div>
         <div class="ops-field"><label>BIR RDO Code</label><input type="text" name="rdo_code" placeholder="e.g. RDO 43"></div>
-        <div class="ops-field"><label>Business Type</label><select name="business_type"><option>Domestic Corporation</option><option>Corporation</option><option>Sole Proprietorship</option><option>Partnership</option><option>OPC</option><option>Non-Stock / NGO</option></select></div>
+        <div class="ops-field"><label>Business Classification</label><select name="business_type"><option value="Individual/Professional">Individual/Professional</option><option value="Sole Proprietorship">Sole Proprietorship</option><option value="Domestic Corporation">Domestic Corporation</option><option value="One Person Corporation">One Person Corporation</option><option value="Partnership">Partnership</option><option value="Representative Office">Representative Office</option><option value="Branch Office of Foreign Corporation">Branch Office of Foreign Corporation</option><option value="Non Stock / Non Profit Corporation">Non Stock / Non Profit Corporation</option></select></div>
         <div class="ops-field"><label>SEC / DTI Reg. No.</label><input type="text" name="sec_dti_no"></div>
         <div class="ops-field"><label>Date Acquired</label><input type="date" name="date_acquired"></div>
         <div class="ops-field"><label>Contact Person</label><input type="text" name="contact_person"></div>

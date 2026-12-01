@@ -474,8 +474,8 @@ try {
         $tradeName = trim((string)($_POST['trade_name'] ?? ''));
         $tin = trim((string)($_POST['tin'] ?? ''));
         $rdo = trim((string)($_POST['rdo_code'] ?? ''));
-        $bType = trim((string)($_POST['business_type'] ?? 'Corporation'));
-        $vatStatus = trim((string)($_POST['vat_status'] ?? 'VAT Registered'));
+        $bType = trim((string)($_POST['business_type'] ?? 'Domestic Corporation'));
+        $vatStatus = trim((string)($_POST['vat_status'] ?? 'VAT'));
         $secNo = trim((string)($_POST['sec_dti_no'] ?? ''));
         $cPerson = trim((string)($_POST['contact_person'] ?? ''));
         $cEmail = trim((string)($_POST['contact_email'] ?? ''));
@@ -572,8 +572,8 @@ try {
             }
             $trade  = $getCol($row, ['trade name', 'trade_name']);
             $rdo    = $getCol($row, ['rdo', 'rdo code', 'rdo_code']);
-            $bType  = $getCol($row, ['business type', 'classification', 'business_type']) ?: 'Domestic Corporation';
-            $vat    = $getCol($row, ['vat status', 'vat_status', 'vat']) ?: 'VAT Registered';
+            $bType  = $getCol($row, ['business classification', 'business type', 'classification', 'business_type']) ?: 'Domestic Corporation';
+            $vat    = $getCol($row, ['vat registered status', 'vat status', 'vat_status', 'vat']) ?: 'VAT';
             $sec    = $getCol($row, ['sec / dti', 'sec_dti_no', 'sec', 'dti']);
             $cp     = $getCol($row, ['primary contact', 'contact person', 'contact_person']);
             $ce     = $getCol($row, ['email', 'contact email', 'contact_email']);

@@ -304,13 +304,39 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
     $unassignedCnt = count(array_filter($dEngs, fn($e) => empty($e['assigned_user_id'])));
     $todayYmd = date('Y-m-d');
     $overdueCnt = count(array_filter($dEngs, fn($e) => (int)$e['stage_no'] < 12 && !empty($e['due_date']) && (string)$e['due_date'] < $todayYmd));
+
+    // Correct Ticket Queue Order: 1) Active Ops (Cleared, Stage 8-11) -> 2) Pre-Ops (Awaiting Billing) -> 3) Archived (Stage 12)
+    // Within each bucket: URGENT -> TO PASS -> NORMAL -> PARK, then soonest Due Date first
+    $prioRank = ['URGENT' => 1, 'TO PASS' => 2, 'NORMAL' => 3, 'PARK' => 4];
+    usort($dEngs, function ($a, $b) use ($prioRank) {
+        $sa = (int)$a['stage_no']; $sb = (int)$b['stage_no'];
+        $ca = ($sa >= 8 || !empty($a['dp_waived']));
+        $cb = ($sb >= 8 || !empty($b['dp_waived']));
+        $bucketA = ($sa >= 12) ? 3 : ($ca ? 1 : 2);
+        $bucketB = ($sb >= 12) ? 3 : ($cb ? 1 : 2);
+        if ($bucketA !== $bucketB) return $bucketA <=> $bucketB;
+        $pa = $prioRank[$a['priority_tag'] ?? 'NORMAL'] ?? 3;
+        $pb = $prioRank[$b['priority_tag'] ?? 'NORMAL'] ?? 3;
+        if ($pa !== $pb) return $pa <=> $pb;
+        return strcmp((string)($a['due_date'] ?: '9999-12-31'), (string)($b['due_date'] ?: '9999-12-31'));
+    });
+
+    // Unique assignees in this queue for quick filter dropdown
+    $deptAssignees = [];
+    foreach ($dEngs as $eItem) {
+        $aid = (int)($eItem['assigned_user_id'] ?? 0);
+        if ($aid > 0 && !isset($deptAssignees[$aid])) {
+            $deptAssignees[$aid] = (string)$eItem['assignee_name'];
+        }
+    }
+    asort($deptAssignees);
     ?>
     <section class="ops-view" id="<?=ops_e($viewId)?>">
       <div class="ops-kpi-grid">
-        <div class="ops-kpi"><div class="ops-kpi-label">Total <?=ops_e($deptName)?> Tickets</div><div class="ops-kpi-val"><?=count($dEngs)?></div><div class="ops-kpi-sub"><?=$clearedCnt?> active · <?=$unassignedCnt?> unassigned · <?=$overdueCnt?> overdue</div></div>
-        <div class="ops-kpi"><div class="ops-kpi-label">Preparing (Awaiting Billing)</div><div class="ops-kpi-val" style="color:#d97706;"><?=$prepCnt?></div><div class="ops-kpi-sub">Pre-Ops before Billing / Owner clearance</div></div>
+        <div class="ops-kpi"><div class="ops-kpi-label">Active <?=ops_e($deptName)?> Tickets</div><div class="ops-kpi-val" style="color:#1d4ed8;"><?=$clearedCnt?></div><div class="ops-kpi-sub"><?=count($dEngs)?> total · <?=$prepCnt?> pre-ops awaiting billing</div></div>
+        <div class="ops-kpi"><div class="ops-kpi-label">Unassigned / Needs Claim</div><div class="ops-kpi-val" style="color:<?=$unassignedCnt>0?'#d97706':'#15803d'?>;"><?=$unassignedCnt?></div><div class="ops-kpi-sub"><?=$overdueCnt?> overdue · <?=$mineCnt?> assigned to you</div></div>
         <div class="ops-kpi"><div class="ops-kpi-label">In Quality Review</div><div class="ops-kpi-val" style="color:#7c3aed;"><?=$qa?></div><div class="ops-kpi-sub">Awaiting Team Leader QA sign-off</div></div>
-        <div class="ops-kpi"><div class="ops-kpi-label">Resolved / Archived</div><div class="ops-kpi-val" style="color:#15803d;"><?=$done?></div><div class="ops-kpi-sub">Delivered &amp; permanently archived</div></div>
+        <div class="ops-kpi"><div class="ops-kpi-label">Delivered / Archived</div><div class="ops-kpi-val" style="color:#15803d;"><?=$done?></div><div class="ops-kpi-sub">Filed &amp; permanently archived</div></div>
       </div>
 
       <div class="ops-card">
@@ -321,18 +347,34 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;" class="dq-pills" data-view-id="<?=ops_e($viewId)?>">
             <button type="button" class="ops-btn ops-btn-primary ops-btn-sm dq-pill" data-filter="" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, '')">All (<?=count($dEngs)?>)</button>
+            <button type="button" class="ops-btn ops-btn-sec ops-btn-sm dq-pill" data-filter="CLEARED" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, 'CLEARED')">✓ Active Ops (<?=$clearedCnt?>)</button>
             <button type="button" class="ops-btn ops-btn-sec ops-btn-sm dq-pill" data-filter="MINE" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, 'MINE')">👤 My Tickets (<?=$mineCnt?>)</button>
             <button type="button" class="ops-btn ops-btn-sec ops-btn-sm dq-pill" data-filter="UNASSIGNED" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, 'UNASSIGNED')">📥 Unassigned (<?=$unassignedCnt?>)</button>
             <?php if ($overdueCnt > 0): ?>
-            <button type="button" class="ops-btn ops-btn-sec ops-btn-sm dq-pill" data-filter="OVERDUE" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, 'OVERDUE')" style="color:#DC2626;border-color:#FECACA;">🔴 SLA Overdue (<?=$overdueCnt?>)</button>
+            <button type="button" class="ops-btn ops-btn-sec ops-btn-sm dq-pill" data-filter="OVERDUE" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, 'OVERDUE')" style="color:#DC2626;border-color:#FECACA;">🔴 Overdue (<?=$overdueCnt?>)</button>
             <?php endif; ?>
-            <button type="button" class="ops-btn ops-btn-sec ops-btn-sm dq-pill" data-filter="CLEARED" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, 'CLEARED')">✓ Active Ops (<?=$clearedCnt?>)</button>
-            <button type="button" class="ops-btn ops-btn-sec ops-btn-sm dq-pill" data-filter="PREPARING" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, 'PREPARING')">🕒 Pre-Ops (<?=$prepCnt?>)</button>
             <button type="button" class="ops-btn ops-btn-sec ops-btn-sm dq-pill" data-filter="QA" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, 'QA')">QA Review (<?=$qa?>)</button>
+            <button type="button" class="ops-btn ops-btn-sec ops-btn-sm dq-pill" data-filter="PREPARING" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, 'PREPARING')">🕒 Pre-Ops (<?=$prepCnt?>)</button>
           </div>
         </div>
         <div style="padding:9px 18px;background:#f8fafc;border-bottom:1px solid #e2e8f0;display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:12px;color:#475569;">
-          <b style="color:#334155;">Date Received:</b>
+          <b style="color:#334155;">Priority:</b>
+          <select id="prio-<?=ops_e($viewId)?>" onchange="applyDeptFilters('<?=ops_e($viewId)?>')" style="padding:5px 8px;border-radius:7px;border:1px solid #cbd5e1;font-size:12px;font-weight:700;">
+            <option value="">All Priorities</option>
+            <option value="URGENT">URGENT</option>
+            <option value="TO PASS">TO PASS</option>
+            <option value="NORMAL">NORMAL</option>
+            <option value="PARK">PARK</option>
+          </select>
+          <b style="color:#334155;">Assignee:</b>
+          <select id="ass-<?=ops_e($viewId)?>" onchange="applyDeptFilters('<?=ops_e($viewId)?>')" style="padding:5px 8px;border-radius:7px;border:1px solid #cbd5e1;font-size:12px;font-weight:700;">
+            <option value="">All Staff</option>
+            <option value="0">Unassigned</option>
+            <?php foreach ($deptAssignees as $aUid => $aName): ?>
+              <option value="<?=$aUid?>"><?=ops_e($aName)?></option>
+            <?php endforeach; ?>
+          </select>
+          <b style="color:#334155;">Received:</b>
           <input type="date" id="from-<?=ops_e($viewId)?>" onchange="applyDeptFilters('<?=ops_e($viewId)?>')" style="padding:5px 7px;border-radius:7px;border:1px solid #cbd5e1;font-size:12px;">
           <span>to</span>
           <input type="date" id="to-<?=ops_e($viewId)?>" onchange="applyDeptFilters('<?=ops_e($viewId)?>')" style="padding:5px 7px;border-radius:7px;border:1px solid #cbd5e1;font-size:12px;">
@@ -385,6 +427,7 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
               ?>
                 <tr data-cleared="<?=$isCleared?'1':'0'?>"
                     data-stage="<?=$sn?>"
+                    data-priority="<?=ops_e($pTag)?>"
                     data-overdue="<?=$isOverdue?'1':'0'?>"
                     data-assignee-id="<?=(int)($eg['assigned_user_id'] ?? 0)?>"
                     data-qa-id="<?=(int)($eg['qa_reviewer_user_id'] ?? 0)?>"
@@ -452,50 +495,6 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
                       <?php endif; ?>
                       <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="openCommentsModal(<?=(int)$eg['id']?>)">💬<?=$cmtCnt>0?' ('.$cmtCnt.')':''?></button>
                     </div>
-                  </td>
-                </tr>
-              <?php endforeach; endif; ?>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="ops-card">
-        <div class="ops-card-head">
-          <div>
-            <h2 class="ops-card-title"><?=ops_e($deptName)?> — Task Checklist (<?=count($dTasks)?>)</h2>
-            <p class="ops-card-sub">Start a task, pass it to a teammate or Team Leader for review, or mark it Done</p>
-          </div>
-          <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="openOpsModal('taskModal')">+ Add Task</button>
-        </div>
-        <div class="ops-table-wrap">
-          <table class="ops-table">
-            <thead><tr><th>Deliverable Task</th><th>Client</th><th>Owner &amp; Due</th><th>Status</th><th>Action</th></tr></thead>
-            <tbody>
-              <?php if (empty($dTasks)): ?>
-                <tr><td colspan="5" style="text-align:center;padding:20px;color:#64748b;">No tasks in this department yet.</td></tr>
-              <?php else: foreach ($dTasks as $tk):
-                $tStatus = (string)$tk['status'];
-                $sPill = $tStatus==='Completed' ? 'pill-green' : ($tStatus==='For Review' ? 'pill-purple' : ($tStatus==='In Progress' ? 'pill-normal' : 'pill-topass'));
-              ?>
-                <tr data-search="<?=ops_e($tk['title'].' '.$tk['client_name'].' '.$tk['ref_no'].' '.$tk['assignee_name'].' '.$tStatus)?>">
-                  <td>
-                    <div style="<?=$tStatus==='Completed'?'text-decoration:line-through;color:#94a3b8;':'font-weight:700;color:#0f172a;'?>"><?=ops_e($tk['title'])?></div>
-                    <?php if (!empty($tk['remarks'])): ?><div style="font-size:11px;color:#0369a1;margin-top:2px;">💬 <?=ops_e($tk['remarks'])?></div><?php endif; ?>
-                  </td>
-                  <td><b><?=ops_e($tk['client_name'])?></b><br><small style="color:#64748b;"><?=ops_e($tk['ref_no'])?></small></td>
-                  <td style="white-space:nowrap;"><b><?=ops_e($tk['assignee_name'])?></b><br><small style="color:#64748b;">Due: <?=ops_e($tk['due_date'] ?: '—')?></small></td>
-                  <td><span class="pill <?=$sPill?>"><?=ops_e($tStatus)?></span></td>
-                  <td style="white-space:nowrap;">
-                    <?php if ($tStatus === 'Pending'): ?>
-                      <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="quickTaskStatus(<?=(int)$tk['id']?>, 'In Progress')">Start</button>
-                    <?php endif; ?>
-                    <?php if ($tStatus !== 'Completed'): ?>
-                      <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick='openPassTaskModal(<?=json_encode($tk, JSON_HEX_APOS|JSON_HEX_QUOT)?>)'>Pass →</button>
-                      <button type="button" class="ops-btn ops-btn-green ops-btn-sm" onclick="quickTaskStatus(<?=(int)$tk['id']?>, 'Completed')">✓ Done</button>
-                    <?php else: ?>
-                      <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="quickTaskStatus(<?=(int)$tk['id']?>, 'In Progress')">Reopen</button>
-                    <?php endif; ?>
                   </td>
                 </tr>
               <?php endforeach; endif; ?>

@@ -860,6 +860,8 @@
 
   window.applyDeptFilters = (viewId) => {
     const fKey  = deptActiveFilters[viewId] || '';
+    const prioF = (document.getElementById('prio-' + viewId)?.value || '').trim();
+    const assF  = (document.getElementById('ass-' + viewId)?.value || '').trim();
     const fromD = (document.getElementById('from-' + viewId)?.value || '').trim();
     const toD   = (document.getElementById('to-' + viewId)?.value || '').trim();
     const tbl   = document.getElementById('tbl-' + viewId);
@@ -872,6 +874,7 @@
       const rcv      = tr.getAttribute('data-received') || '';
       const assId    = Number(tr.getAttribute('data-assignee-id') || 0);
       const qaId     = Number(tr.getAttribute('data-qa-id') || 0);
+      const prio     = tr.getAttribute('data-priority') || 'NORMAL';
       const overdue  = tr.getAttribute('data-overdue') === '1';
       const myUid    = Number(CFG.userId || 0);
       let okF = true;
@@ -881,9 +884,11 @@
       else if (fKey === 'CLEARED') okF = cleared;
       else if (fKey === 'PREPARING') okF = !cleared;
       else if (fKey === 'QA') okF = (stage === 10);
+      const okPrio = !prioF || prio === prioF;
+      const okAss  = assF === '' || String(assId) === assF;
       const okFrom = !fromD || (rcv && rcv >= fromD);
       const okTo   = !toD || (rcv && rcv <= toD);
-      const vis = okF && okFrom && okTo && rowMatchesTokens(tr, tokens);
+      const vis = okF && okPrio && okAss && okFrom && okTo && rowMatchesTokens(tr, tokens);
       tr.style.display = vis ? '' : 'none';
       if (vis) shown++;
     });
@@ -900,6 +905,8 @@
         b.classList.toggle('ops-btn-sec', i !== 0);
       });
     }
+    const pSel = document.getElementById('prio-' + viewId); if (pSel) pSel.value = '';
+    const aSel = document.getElementById('ass-' + viewId); if (aSel) aSel.value = '';
     const f1 = document.getElementById('from-' + viewId); if (f1) f1.value = '';
     const f2 = document.getElementById('to-' + viewId); if (f2) f2.value = '';
     window.applyDeptFilters(viewId);

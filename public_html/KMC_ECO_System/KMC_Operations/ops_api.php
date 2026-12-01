@@ -178,7 +178,21 @@ try {
 
         // Preserve untouched fields on partial quick-actions (Claim, Escalate, Hold, Send to QA)
         if (!empty($_POST['claim_self'])) {
-            $newAssignee = (int)$me['id'] ?: null;
+            $claimId = (int)($me['id'] ?? 0);
+            if ($claimId <= 0 && !empty($me['email'])) {
+                $stMe = $pdo->prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1');
+                $stMe->execute([(string)$me['email']]);
+                $claimId = (int)$stMe->fetchColumn();
+            }
+            if ($claimId <= 0 && !empty($me['full_name'])) {
+                $stMe2 = $pdo->prepare('SELECT u.id FROM users u LEFT JOIN employees e ON e.user_id = u.id WHERE LOWER(e.full_name) = LOWER(?) LIMIT 1');
+                $stMe2->execute([(string)$me['full_name']]);
+                $claimId = (int)$stMe2->fetchColumn();
+            }
+            if ($claimId <= 0) {
+                ops_json_err('Unable to resolve your HRIS user ID for self-assignment. Please use Reassign / Update to select your name.', 422);
+            }
+            $newAssignee = $claimId;
         } elseif (array_key_exists('assigned_user_id', $_POST)) {
             $newAssignee = (int)$_POST['assigned_user_id'] ?: null;
         } else {

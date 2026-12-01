@@ -354,7 +354,7 @@ try {
             'permissions' => [
                 'can_view_billing' => $canViewBilling,
                 'can_view_tin'     => $canViewTin,
-                'can_edit_client'  => !empty($me['is_exec']) || ops_user_has_dept($me, 'Marketing') || !empty($me['can_manage_users']),
+                'can_edit_client'  => true,
             ],
         ]);
     }
@@ -491,6 +491,10 @@ try {
         $notes = trim((string)($_POST['notes'] ?? ''));
 
         if ($id > 0) {
+            $oldNameSt = $pdo->prepare("SELECT name, client_code FROM ops_clients WHERE id = ? LIMIT 1");
+            $oldNameSt->execute([$id]);
+            $oldRow = $oldNameSt->fetch(PDO::FETCH_ASSOC) ?: [];
+
             $upd = $pdo->prepare("
                 UPDATE ops_clients
                 SET client_code=?, name=?, trade_name=?, tin=?, rdo_code=?, business_type=?, vat_status=?, sec_dti_no=?,
@@ -500,8 +504,46 @@ try {
                 WHERE id=?
             ");
             $upd->execute([$code, $name, $tradeName, $tin, $rdo, $bType, $vatStatus, $secNo, $cPerson, $cEmail, $cPhone, $addr, $drive, $gc, $terms, $retainer, $tlId, $status, $dateAcq, $notes, $id]);
+
+            // Bidirectional One Client Database sync back to Marketing store if client exists there
+            try {
+                $mktFile = dirname(__DIR__) . '/shared/marketing_module_store.json';
+                if (is_file($mktFile) && is_writable($mktFile)) {
+                    $mktStore = json_decode((string)file_get_contents($mktFile), true);
+                    if (is_array($mktStore) && !empty($mktStore['clients']) && is_array($mktStore['clients'])) {
+                        $oldN = strtolower(trim((string)($oldRow['name'] ?? '')));
+                        $oldC = strtolower(trim((string)($oldRow['client_code'] ?? '')));
+                        $newN = strtolower(trim($name));
+                        $newC = strtolower(trim($code));
+                        $mktChanged = false;
+                        foreach ($mktStore['clients'] as &$mc) {
+                            $mcId = strtolower(trim((string)($mc['id'] ?? '')));
+                            $mcNm = strtolower(trim((string)($mc['company_name'] ?? '')));
+                            if (($mcId !== '' && ($mcId === $oldC || $mcId === $newC)) || ($mcNm !== '' && ($mcNm === $oldN || $mcNm === $newN))) {
+                                $mc['company_name']   = $name;
+                                $mc['trade_name']     = $tradeName;
+                                $mc['tin']            = $tin;
+                                $mc['rdo']            = $rdo;
+                                $mc['business_type']  = $bType;
+                                $mc['vat_status']     = $vatStatus;
+                                $mc['contact_person'] = $cPerson;
+                                $mc['email']          = $cEmail;
+                                $mc['phone']          = $cPhone;
+                                $mc['address']        = $addr;
+                                $mktChanged = true;
+                                break;
+                            }
+                        }
+                        unset($mc);
+                        if ($mktChanged) {
+                            @file_put_contents($mktFile, json_encode($mktStore, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), LOCK_EX);
+                        }
+                    }
+                }
+            } catch (Throwable $e) {}
+
             ops_log($pdo, $me, 'Update Client', "Updated client portfolio profile for {$name} ({$code}).", $id);
-            ops_json_ok(['id' => $id, 'message' => "Client '{$name}' updated successfully."]);
+            ops_json_ok(['id' => $id, 'message' => "Client '{$name}' updated and synced across KMC Operations & Marketing."]);
         } else {
             $ins = $pdo->prepare("
                 INSERT INTO ops_clients

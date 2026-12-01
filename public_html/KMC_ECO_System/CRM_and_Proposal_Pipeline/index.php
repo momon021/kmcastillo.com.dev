@@ -3683,7 +3683,7 @@ function kmc_mkt_status_badge(string $status): string {
                   <td style="white-space:nowrap;">
                     <div style="display:inline-flex;gap:5px;align-items:center;">
                       <?php if (!$isEngagedDone): ?>
-                        <button type="button" class="btn btn-sm" style="background:#0284c7;padding:5px 9px;font-size:11px;" onclick="openFollowupForProposal('<?= htmlspecialchars($p['ref_no'], ENT_QUOTES) ?>', '<?= htmlspecialchars($p['prepared_by'] ?? '', ENT_QUOTES) ?>', '<?= htmlspecialchars($p['status'] ?? '', ENT_QUOTES) ?>')">📝 Follow-up</button>
+                        <button type="button" class="btn btn-sm" style="background:#0284c7;padding:5px 10px;font-size:11px;" onclick="openProposalStatus360('<?= htmlspecialchars($p['ref_no'], ENT_QUOTES) ?>')">🔄 Update Status</button>
                       <?php endif; ?>
                       <a href="proposal_pdf.php?ref=<?= urlencode($p['ref_no']) ?>" target="_blank" class="btn btn-outline btn-sm" style="padding:5px 8px;font-size:11px;" title="View / Print Proposal PDF">📄 PDF</a>
                       <form method="post" style="display:inline;margin:0;" onsubmit="return confirm('Permanently delete proposal <?= htmlspecialchars(addslashes($p['ref_no']), ENT_QUOTES) ?> (<?= htmlspecialchars(addslashes($p['client_name']), ENT_QUOTES) ?>)?');">
@@ -3735,6 +3735,176 @@ function kmc_mkt_status_badge(string $status): string {
           </table>
         </div>
       </details>
+
+      <!-- Proposal 360° & Update Status Modal -->
+      <div id="mktProposalStatusModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.58);z-index:10000;align-items:center;justify-content:center;padding:18px;" onclick="if(event.target===this)closeProposalStatus360()">
+        <div style="background:#fff;border-radius:14px;width:100%;max-width:860px;max-height:90vh;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(15,23,42,.35);">
+          <div style="background:linear-gradient(135deg,#0f172a,#1e3a8a);color:#fff;padding:16px 22px;display:flex;justify-content:space-between;align-items:center;gap:12px;">
+            <div>
+              <h3 id="p360Title" style="margin:0;font-size:17px;color:#fff;">Proposal 360° — Update Status</h3>
+              <div id="p360Sub" style="font-size:12px;color:#bfdbfe;margin-top:3px;">Proposal overview, follow-up timeline &amp; live status update</div>
+            </div>
+            <button type="button" onclick="closeProposalStatus360()" style="background:rgba(255,255,255,.15);border:none;color:#fff;width:32px;height:32px;border-radius:8px;font-size:18px;cursor:pointer;line-height:1;">&times;</button>
+          </div>
+          <div style="padding:18px 22px;overflow-y:auto;flex:1;">
+            <!-- 4-Tile Summary Strip -->
+            <div id="p360Tiles" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px;"></div>
+
+            <!-- Proposal & Client Overview Card -->
+            <div id="p360Overview" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 15px;margin-bottom:16px;"></div>
+
+            <!-- Status Update Form -->
+            <div style="background:#fff;border:1.5px solid #bfdbfe;border-radius:10px;padding:15px 17px;margin-bottom:16px;">
+              <div style="font-weight:800;font-size:13.5px;color:#0f172a;margin-bottom:10px;">🔄 Update Proposal Status &amp; Follow-up</div>
+              <form method="post" id="p360StatusForm">
+                <input type="hidden" name="mkt_action" value="update_followup">
+                <input type="hidden" name="return_tab" value="view-proposal-monitoring">
+                <input type="hidden" name="ref_no" id="p360RefInput" value="">
+                <div class="form-grid" style="gap:10px;">
+                  <div class="f-group">
+                    <label>Client Outcome / Status *</label>
+                    <select name="new_status" id="p360StatusSelect" onchange="onP360StatusChange(this.value)" required>
+                      <option value="For Follow-up">For Follow-up (Pending Client Decision)</option>
+                      <option value="Pending Docs">Pending Docs (Waiting for COR / GIS)</option>
+                      <option value="Engaged" id="p360OptEngaged">Engaged (Auto-Turnover → Billing &amp; Operations)</option>
+                      <option value="Declined">Declined / Closed</option>
+                    </select>
+                  </div>
+                  <div class="f-group">
+                    <label>Assigned Specialist</label>
+                    <select name="assigned_to" id="p360SpecialistSelect">
+                      <?php foreach ($mktAccessStaff as $hs): ?>
+                        <option value="<?= htmlspecialchars($hs['full_name']) ?>"><?= htmlspecialchars($hs['full_name']) ?></option>
+                      <?php endforeach; ?>
+                    </select>
+                  </div>
+                  <div class="f-group" id="p360DueDateWrap">
+                    <label>Next Follow-up Date</label>
+                    <input type="date" name="due_date" id="p360DueDate" value="<?= date('Y-m-d', strtotime('+2 days')) ?>">
+                  </div>
+                  <div class="f-group" style="grid-column:1 / -1;">
+                    <label>Client Response / Update Remarks *</label>
+                    <input type="text" name="client_response" id="p360Remarks" required placeholder="e.g. Client signed proposal and confirmed engagement; ready for Billing &amp; Operations.">
+                  </div>
+                </div>
+                <div id="p360EngagedBanner" style="display:none;margin-top:8px;padding:9px 12px;border-radius:8px;background:#f0fdf4;border:1px solid #86efac;color:#166534;font-size:12px;font-weight:700;">
+                  ⚡ Automated Turnover: Saving as <b>Engaged</b> will immediately sync this single Engagement ID &amp; Client record to <b>Billing</b> (for SOA preparation) and <b>Operations</b> (for team assignment).
+                </div>
+                <div id="p360ApprovalWarn" style="display:none;margin-top:8px;padding:9px 12px;border-radius:8px;background:#fffbeb;border:1px solid #fcd34d;color:#92400e;font-size:12px;font-weight:700;">
+                  ⚠️ This proposal is still awaiting Admin approval. It must be approved in the Approval Center before it can be marked <b>Engaged</b>.
+                </div>
+                <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+                  <button type="button" class="btn btn-outline btn-sm" onclick="closeProposalStatus360()">Cancel</button>
+                  <button type="submit" class="btn btn-sm" id="p360SubmitBtn" style="background:#0284c7;">💾 Save Status Update</button>
+                </div>
+              </form>
+            </div>
+
+            <!-- Follow-up & Activity History for this Proposal -->
+            <div>
+              <div style="font-weight:800;font-size:13px;color:#0f172a;margin-bottom:8px;">📋 Follow-up &amp; Status History</div>
+              <div id="p360History"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <script>
+        window.__MKT_FOLLOWUPS_DATA = <?= json_encode(array_values($store['followups'] ?? []), JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?: '[]' ?>;
+
+        function onP360StatusChange(val) {
+          var isEng = (val === 'Engaged');
+          var isClosed = (val === 'Engaged' || val === 'Declined');
+          var dueWrap = document.getElementById('p360DueDateWrap');
+          var engBanner = document.getElementById('p360EngagedBanner');
+          var subBtn = document.getElementById('p360SubmitBtn');
+          if (dueWrap) dueWrap.style.display = isClosed ? 'none' : '';
+          if (engBanner) engBanner.style.display = isEng ? 'block' : 'none';
+          if (subBtn) {
+            subBtn.style.background = isEng ? '#16a34a' : '#0284c7';
+            subBtn.textContent = isEng ? '✓ Confirm Engaged & Auto-Turnover' : '💾 Save Status Update';
+          }
+        }
+
+        function openProposalStatus360(refNo) {
+          var props = window.__MKT_PROPOSALS_DATA || [];
+          var p = props.find(function(x) { return String(x.ref_no || '') === String(refNo); });
+          if (!p) {
+            openFollowupForProposal(refNo, '', '');
+            return;
+          }
+          var esc = function(s) {
+            return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+          };
+          var natRaw = String(p.nature || '');
+          var natClean = natRaw === 'Audit' ? 'Audit' : (natRaw === 'Monthly' ? 'Monthly Retainers' : 'Tax Department');
+          var feeFmt = '₱' + Number(p.final_pf || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          var stRaw = String(p.status || 'Approved');
+          var needsApproval = (stRaw === 'For Approval' || stRaw === 'Draft / For Revision');
+
+          document.getElementById('p360Title').textContent = (p.client_name || 'Client') + ' — ' + (p.ref_no || '');
+          document.getElementById('p360Sub').textContent = natClean + ' · ' + (p.contract_type || 'Proposal') + ' · Update status & track follow-ups';
+
+          document.getElementById('p360Tiles').innerHTML =
+            '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;"><div style="font-size:10px;font-weight:800;color:#64748b;text-transform:uppercase;">Proposal Ref. No.</div><div style="font-size:14px;font-weight:900;color:#0f172a;margin-top:3px;">' + esc(p.ref_no) + '</div></div>' +
+            '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;"><div style="font-size:10px;font-weight:800;color:#64748b;text-transform:uppercase;">Final Professional Fee</div><div style="font-size:14px;font-weight:900;color:#1e3a8a;margin-top:3px;">' + esc(feeFmt) + '</div></div>' +
+            '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;"><div style="font-size:10px;font-weight:800;color:#64748b;text-transform:uppercase;">Nature &amp; Type</div><div style="font-size:12.5px;font-weight:800;color:#0f172a;margin-top:3px;">' + esc(natClean) + '</div></div>' +
+            '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;"><div style="font-size:10px;font-weight:800;color:#64748b;text-transform:uppercase;">Current Status</div><div style="font-size:13px;font-weight:800;color:#15803d;margin-top:3px;">' + esc(stRaw) + '</div></div>';
+
+          document.getElementById('p360Overview').innerHTML =
+            '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">' +
+              '<div style="flex:1;min-width:220px;">' +
+                '<div style="font-size:12px;color:#475569;"><b>Client:</b> ' + esc(p.client_name) + ' &bull; <b>Specialist:</b> ' + esc(p.prepared_by || '—') + ' &bull; <b>Date:</b> ' + esc(p.created_at || '—') + '</div>' +
+                '<div style="font-size:12px;color:#334155;margin-top:5px;"><b>Contract Type:</b> ' + esc(p.contract_type || '—') + '</div>' +
+                '<div style="font-size:12px;color:#475569;margin-top:4px;"><b>Scope of Work:</b> ' + esc(p.scope_summary || '—') + '</div>' +
+              '</div>' +
+              '<a href="proposal_pdf.php?ref=' + encodeURIComponent(p.ref_no || '') + '" target="_blank" class="btn btn-outline btn-sm" style="white-space:nowrap;">📄 View / Print PDF</a>' +
+            '</div>';
+
+          document.getElementById('p360RefInput').value = p.ref_no || '';
+          var spSel = document.getElementById('p360SpecialistSelect');
+          if (spSel && p.prepared_by) {
+            for (var i = 0; i < spSel.options.length; i++) {
+              if (spSel.options[i].value.toLowerCase() === String(p.prepared_by).toLowerCase() || spSel.options[i].value.toLowerCase().indexOf(String(p.prepared_by).toLowerCase()) !== -1) {
+                spSel.value = spSel.options[i].value;
+                break;
+              }
+            }
+          }
+          var optEng = document.getElementById('p360OptEngaged');
+          var warnEl = document.getElementById('p360ApprovalWarn');
+          if (optEng) optEng.disabled = needsApproval;
+          if (warnEl) warnEl.style.display = needsApproval ? 'block' : 'none';
+
+          var stSel = document.getElementById('p360StatusSelect');
+          if (stSel) {
+            stSel.value = (!needsApproval && (stRaw === 'Approved' || stRaw === 'Sent')) ? 'Engaged' : (stRaw === 'Pending Docs' ? 'Pending Docs' : 'For Follow-up');
+            onP360StatusChange(stSel.value);
+          }
+          var remEl = document.getElementById('p360Remarks');
+          if (remEl) remEl.value = '';
+
+          // History for this proposal
+          var hist = (window.__MKT_FOLLOWUPS_DATA || []).filter(function(f) { return String(f.ref_no || '') === String(p.ref_no || ''); });
+          var histBox = document.getElementById('p360History');
+          if (hist.length) {
+            histBox.innerHTML = '<table class="mkt-table"><thead><tr><th>Date</th><th>Remarks &amp; Client Response</th><th>Specialist</th><th>Status</th></tr></thead><tbody>' +
+              hist.map(function(h) {
+                return '<tr><td style="white-space:nowrap;">📅 ' + esc(h.date_badge || h.due_date || '—') + '</td><td>' + esc(h.client_response || h.remarks || '—') + '</td><td style="white-space:nowrap;"><b>' + esc(h.assigned_to || '—') + '</b></td><td style="white-space:nowrap;"><span class="st-pill st-sent">' + esc(h.status || '—') + '</span></td></tr>';
+              }).join('') +
+            '</tbody></table>';
+          } else {
+            histBox.innerHTML = '<div style="padding:12px;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:8px;color:#64748b;font-size:12px;text-align:center;">No follow-up history logged for this proposal yet.</div>';
+          }
+
+          var m = document.getElementById('mktProposalStatusModal');
+          if (m) m.style.display = 'flex';
+        }
+
+        function closeProposalStatus360() {
+          var m = document.getElementById('mktProposalStatusModal');
+          if (m) m.style.display = 'none';
+        }
+      </script>
     </section>
 
     <!-- =====================================================================

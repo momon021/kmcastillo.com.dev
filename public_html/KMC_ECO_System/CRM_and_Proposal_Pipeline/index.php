@@ -4116,63 +4116,87 @@ function kmc_mkt_status_badge(string $status): string {
          TAB 9: MARKETING REPORTS & SPECIALIST PERFORMANCE
          ===================================================================== -->
     <section class="mkt-view <?= $activeTab === 'view-marketing-reports' ? 'active' : '' ?>" id="view-marketing-reports">
-      <div class="m-card" style="margin-bottom:18px;">
-        <div class="m-card-head">
-          <h3>Live Marketing Specialist Performance (Angel, Sheila, Beyonce &amp; Kayla)</h3>
-          <button type="button" class="btn btn-outline btn-sm" onclick="window.print()">&#128424; Print / Export Report</button>
-        </div>
-        <?php
-          $totProps = 0; $totVal = 0.0; $totEng = 0;
-          foreach ($metrics['team_performance'] as $tpRow) {
-              $totProps += (int)$tpRow['proposals'];
-              $totVal   += (float)$tpRow['value'];
-              $totEng   += (int)$tpRow['engaged'];
-          }
-          $totConv = $totProps > 0 ? round(($totEng / $totProps) * 100, 1) : 0.0;
-        ?>
-        <table class="mkt-table">
-          <thead>
-            <tr>
-              <th>Marketing Specialist</th>
-              <th>Employee Code</th>
-              <th>Assigned Contract / Proposal Focus</th>
-              <th>Official Nature</th>
-              <th style="text-align:right;">Proposals Prepared</th>
-              <th style="text-align:right;">Total Quotation Value</th>
-              <th style="text-align:right;">Engaged</th>
-              <th style="text-align:right;">Conversion %</th>
-            </tr>
-          </thead>
-          <tbody>
-            <?php foreach ($metrics['team_performance'] as $tp):
-              $spConv = ((int)$tp['proposals'] > 0) ? round(((int)$tp['engaged'] / (int)$tp['proposals']) * 100, 1) : 0.0;
-            ?>
-              <tr>
-                <td><b><?= htmlspecialchars($tp['name']) ?></b></td>
-                <td><code><?= htmlspecialchars($tp['code']) ?></code></td>
-                <td><b><?= htmlspecialchars($tp['role']) ?></b></td>
-                <td><?= htmlspecialchars($tp['nature']) ?></td>
-                <td style="text-align:right;font-weight:800;"><?= (int)$tp['proposals'] ?></td>
-                <td style="text-align:right;font-weight:800;color:#1e3a8a;">&#8369;<?= number_format((float)$tp['value'], 2) ?></td>
-                <td style="text-align:right;font-weight:800;color:#15803d;"><?= (int)$tp['engaged'] ?></td>
-                <td style="text-align:right;font-weight:800;color:#0f766e;"><?= number_format($spConv, 1) ?>%</td>
-              </tr>
-            <?php endforeach; ?>
-          </tbody>
-          <tfoot>
-            <tr style="background:#f1f5f9;font-weight:900;border-top:2px solid #0f172a;">
-              <td colspan="4" style="text-align:right;color:#0f172a;">TOTAL MARKETING PIPELINE:</td>
-              <td style="text-align:right;color:#0f172a;"><?= $totProps ?></td>
-              <td style="text-align:right;color:#1e3a8a;">&#8369;<?= number_format($totVal, 2) ?></td>
-              <td style="text-align:right;color:#15803d;"><?= $totEng ?></td>
-              <td style="text-align:right;color:#0f766e;"><?= number_format($totConv, 1) ?>%</td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-
       <?php
-        // MKT-G9: Lead Source Conversion Breakdown
+        // Live-computed Marketing Reports (100% dynamic — no hardcoded specialist-to-service locks)
+        $rptTotalProps   = 0;
+        $rptTotalVal     = 0.0;
+        $rptEngagedCnt   = 0;
+        $rptEngagedVal   = 0.0;
+
+        $natureReport = [
+            'Audit'             => ['proposals' => 0, 'engaged' => 0, 'value' => 0.0, 'engaged_val' => 0.0],
+            'Tax Department'    => ['proposals' => 0, 'engaged' => 0, 'value' => 0.0, 'engaged_val' => 0.0],
+            'Monthly Retainers' => ['proposals' => 0, 'engaged' => 0, 'value' => 0.0, 'engaged_val' => 0.0],
+        ];
+
+        // Map HRIS Marketing-access staff by lowercase full name & first name for clean canonical grouping
+        $specCanonMap = [];
+        $specCodeMap  = [];
+        $specStats    = [];
+        foreach ($mktAccessStaff as $hs) {
+            $fn = trim((string)($hs['full_name'] ?? ''));
+            if ($fn === '') continue;
+            $fnL = strtolower($fn);
+            $firstL = strtolower(explode(' ', $fn)[0]);
+            $specCanonMap[$fnL] = $fn;
+            if (!isset($specCanonMap[$firstL])) $specCanonMap[$firstL] = $fn;
+            $specCodeMap[$fn] = (string)($hs['code'] ?? '—');
+            $specStats[$fn] = ['name' => $fn, 'code' => $specCodeMap[$fn], 'proposals' => 0, 'engaged' => 0, 'value' => 0.0, 'engaged_val' => 0.0];
+        }
+
+        foreach ($store['proposals'] as $pr) {
+            $pf = (float)($pr['final_pf'] ?? 0);
+            $stL = strtolower(trim((string)($pr['status'] ?? '')));
+            $isEng = (strpos($stL, 'engaged') !== false || strpos($stL, 'turned over') !== false);
+
+            $rptTotalProps++;
+            $rptTotalVal += $pf;
+            if ($isEng) {
+                $rptEngagedCnt++;
+                $rptEngagedVal += $pf;
+            }
+
+            // Service Line bucket
+            $natR = strtolower(trim((string)($pr['nature'] ?? '')));
+            $natKey = (strpos($natR, 'audit') !== false)
+                ? 'Audit'
+                : ((strpos($natR, 'month') !== false) ? 'Monthly Retainers' : 'Tax Department');
+            $natureReport[$natKey]['proposals']++;
+            $natureReport[$natKey]['value'] += $pf;
+            if ($isEng) {
+                $natureReport[$natKey]['engaged']++;
+                $natureReport[$natKey]['engaged_val'] += $pf;
+            }
+
+            // Specialist bucket (normalize short names like "Angel"/"Kayla" to full HRIS name if matched)
+            $rawSp = trim((string)($pr['prepared_by'] ?? 'Unassigned'));
+            if ($rawSp === '') $rawSp = 'Unassigned';
+            $rawSpL = strtolower($rawSp);
+            $canonSp = $specCanonMap[$rawSpL] ?? null;
+            if (!$canonSp) {
+                foreach ($specCanonMap as $kL => $fullN) {
+                    if ($rawSpL !== '' && strpos($kL, $rawSpL) === 0) {
+                        $canonSp = $fullN;
+                        break;
+                    }
+                }
+            }
+            if (!$canonSp) $canonSp = $rawSp;
+            if (!isset($specStats[$canonSp])) {
+                $specStats[$canonSp] = ['name' => $canonSp, 'code' => $specCodeMap[$canonSp] ?? '—', 'proposals' => 0, 'engaged' => 0, 'value' => 0.0, 'engaged_val' => 0.0];
+            }
+            $specStats[$canonSp]['proposals']++;
+            $specStats[$canonSp]['value'] += $pf;
+            if ($isEng) {
+                $specStats[$canonSp]['engaged']++;
+                $specStats[$canonSp]['engaged_val'] += $pf;
+            }
+        }
+        // Keep active specialists with proposals or Marketing access; sort by proposals desc
+        uasort($specStats, fn($a, $b) => ($b['proposals'] <=> $a['proposals']) ?: ($b['value'] <=> $a['value']));
+        $rptConv = $rptTotalProps > 0 ? round(($rptEngagedCnt / $rptTotalProps) * 100, 1) : 0.0;
+
+        // Lead Source Conversion Breakdown
         $clientSourceMap = [];
         $sourceStats = [];
         foreach ($store['clients'] as $cl) {
@@ -4194,14 +4218,130 @@ function kmc_mkt_status_badge(string $status): string {
             }
             $sourceStats[$src]['proposals']++;
             $sourceStats[$src]['value'] += (float)($pr['final_pf'] ?? 0);
-            if (($pr['status'] ?? '') === 'Engaged') {
+            $stL = strtolower(trim((string)($pr['status'] ?? '')));
+            if (strpos($stL, 'engaged') !== false || strpos($stL, 'turned over') !== false) {
                 $sourceStats[$src]['engaged']++;
             }
         }
+        uasort($sourceStats, fn($a, $b) => ($b['proposals'] <=> $a['proposals']) ?: ($b['inquiries'] <=> $a['inquiries']));
       ?>
+
+      <!-- Executive Summary KPI Strip -->
+      <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px;">
+        <div class="m-card" style="padding:14px 16px;margin:0;border-left:4px solid #1d4ed8;">
+          <div style="font-size:11px;font-weight:800;color:#64748b;text-transform:uppercase;">Total Proposals</div>
+          <div style="font-size:24px;font-weight:900;color:#0f172a;margin-top:4px;"><?= number_format($rptTotalProps) ?></div>
+          <div style="font-size:11.5px;color:#64748b;margin-top:2px;"><?= count($store['clients']) ?> client inquiries</div>
+        </div>
+        <div class="m-card" style="padding:14px 16px;margin:0;border-left:4px solid #0284c7;">
+          <div style="font-size:11px;font-weight:800;color:#64748b;text-transform:uppercase;">Total Quotation Value</div>
+          <div style="font-size:22px;font-weight:900;color:#1e3a8a;margin-top:4px;">&#8369;<?= number_format($rptTotalVal, 0) ?></div>
+          <div style="font-size:11.5px;color:#64748b;margin-top:2px;">Across all service lines</div>
+        </div>
+        <div class="m-card" style="padding:14px 16px;margin:0;border-left:4px solid #16a34a;">
+          <div style="font-size:11px;font-weight:800;color:#64748b;text-transform:uppercase;">Engaged Deals</div>
+          <div style="font-size:24px;font-weight:900;color:#15803d;margin-top:4px;"><?= number_format($rptEngagedCnt) ?></div>
+          <div style="font-size:11.5px;color:#15803d;font-weight:700;margin-top:2px;">&#8369;<?= number_format($rptEngagedVal, 0) ?> closed value</div>
+        </div>
+        <div class="m-card" style="padding:14px 16px;margin:0;border-left:4px solid #0f766e;">
+          <div style="font-size:11px;font-weight:800;color:#64748b;text-transform:uppercase;">Conversion Rate</div>
+          <div style="font-size:24px;font-weight:900;color:#0f766e;margin-top:4px;"><?= number_format($rptConv, 1) ?>%</div>
+          <div style="font-size:11.5px;color:#64748b;margin-top:2px;">Engaged / Total Proposals</div>
+        </div>
+      </div>
+
+      <!-- 1. Service Line Performance -->
+      <div class="m-card" style="margin-bottom:16px;">
+        <div class="m-card-head">
+          <div>
+            <h3 style="margin:0;">Performance by Service Line</h3>
+            <div style="font-size:12px;color:#64748b;margin-top:2px;">Audit, Tax Department, and Monthly Retainers breakdown</div>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" onclick="window.print()">&#128424; Print / Export Report</button>
+        </div>
+        <table class="mkt-table">
+          <thead>
+            <tr>
+              <th>Service Line</th>
+              <th style="text-align:right;">Proposals</th>
+              <th style="text-align:right;">Total Quotation Value</th>
+              <th style="text-align:right;">Engaged</th>
+              <th style="text-align:right;">Engaged Value</th>
+              <th style="text-align:right;">Conversion %</th>
+            </tr>
+          </thead>
+          <tbody>
+            <?php foreach ($natureReport as $nLabel => $nr):
+              $nConv = $nr['proposals'] > 0 ? round(($nr['engaged'] / $nr['proposals']) * 100, 1) : 0.0;
+            ?>
+              <tr>
+                <td><b style="color:#0f172a;"><?= htmlspecialchars($nLabel) ?></b></td>
+                <td style="text-align:right;font-weight:800;"><?= (int)$nr['proposals'] ?></td>
+                <td style="text-align:right;font-weight:800;color:#1e3a8a;">&#8369;<?= number_format((float)$nr['value'], 2) ?></td>
+                <td style="text-align:right;font-weight:800;color:#15803d;"><?= (int)$nr['engaged'] ?></td>
+                <td style="text-align:right;font-weight:800;color:#15803d;">&#8369;<?= number_format((float)$nr['engaged_val'], 2) ?></td>
+                <td style="text-align:right;font-weight:800;color:#0f766e;"><?= number_format($nConv, 1) ?>%</td>
+              </tr>
+            <?php endforeach; ?>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- 2. Marketing Specialist Performance -->
+      <div class="m-card" style="margin-bottom:16px;">
+        <div class="m-card-head">
+          <div>
+            <h3 style="margin:0;">Marketing Specialist Performance</h3>
+            <div style="font-size:12px;color:#64748b;margin-top:2px;">Live proposal volume, pipeline value, and conversion per Marketing specialist</div>
+          </div>
+        </div>
+        <table class="mkt-table">
+          <thead>
+            <tr>
+              <th>Marketing Specialist</th>
+              <th>Employee Code</th>
+              <th style="text-align:right;">Proposals Prepared</th>
+              <th style="text-align:right;">Total Quotation Value</th>
+              <th style="text-align:right;">Engaged</th>
+              <th style="text-align:right;">Engaged Value</th>
+              <th style="text-align:right;">Conversion %</th>
+            </tr>
+          </thead>
+          <tbody>
+            <?php foreach ($specStats as $tp):
+              $spConv = ((int)$tp['proposals'] > 0) ? round(((int)$tp['engaged'] / (int)$tp['proposals']) * 100, 1) : 0.0;
+            ?>
+              <tr>
+                <td><b><?= htmlspecialchars($tp['name']) ?></b></td>
+                <td><code><?= htmlspecialchars($tp['code']) ?></code></td>
+                <td style="text-align:right;font-weight:800;"><?= (int)$tp['proposals'] ?></td>
+                <td style="text-align:right;font-weight:800;color:#1e3a8a;">&#8369;<?= number_format((float)$tp['value'], 2) ?></td>
+                <td style="text-align:right;font-weight:800;color:#15803d;"><?= (int)$tp['engaged'] ?></td>
+                <td style="text-align:right;font-weight:800;color:#15803d;">&#8369;<?= number_format((float)$tp['engaged_val'], 2) ?></td>
+                <td style="text-align:right;font-weight:800;color:#0f766e;"><?= number_format($spConv, 1) ?>%</td>
+              </tr>
+            <?php endforeach; ?>
+          </tbody>
+          <tfoot>
+            <tr style="background:#f1f5f9;font-weight:900;border-top:2px solid #0f172a;">
+              <td colspan="2" style="text-align:right;color:#0f172a;">TOTAL MARKETING PIPELINE:</td>
+              <td style="text-align:right;color:#0f172a;"><?= $rptTotalProps ?></td>
+              <td style="text-align:right;color:#1e3a8a;">&#8369;<?= number_format($rptTotalVal, 2) ?></td>
+              <td style="text-align:right;color:#15803d;"><?= $rptEngagedCnt ?></td>
+              <td style="text-align:right;color:#15803d;">&#8369;<?= number_format($rptEngagedVal, 2) ?></td>
+              <td style="text-align:right;color:#0f766e;"><?= number_format($rptConv, 1) ?>%</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      <!-- 3. Lead Source Conversion Breakdown -->
       <div class="m-card">
         <div class="m-card-head">
-          <h3>Lead Source Conversion Breakdown (Walk-in, Existing, Referral, Facebook &amp; Direct)</h3>
+          <div>
+            <h3 style="margin:0;">Lead Source Conversion Breakdown</h3>
+            <div style="font-size:12px;color:#64748b;margin-top:2px;">Inquiries, proposals issued, and closed engagements by acquisition channel</div>
+          </div>
         </div>
         <table class="mkt-table">
           <thead>

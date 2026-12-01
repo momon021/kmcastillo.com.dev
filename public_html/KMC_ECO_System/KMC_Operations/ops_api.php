@@ -163,10 +163,9 @@ try {
     }
 
     if ($action === 'reassign_ticket') {
+        ops_verify_csrf();
         $eid         = (int)($_POST['engagement_id'] ?? 0);
         $newQueue    = in_array($_POST['service_line'] ?? '', OPS_SERVICE_LINES, true) ? (string)$_POST['service_line'] : '';
-        $newAssignee = (int)($_POST['assigned_user_id'] ?? 0) ?: null;
-        $newQa       = (int)($_POST['qa_reviewer_user_id'] ?? 0) ?: null;
         $newStage    = (int)($_POST['stage_no'] ?? 0);
         $newPriority = in_array($_POST['priority_tag'] ?? '', OPS_PRIORITY_TAGS, true) ? (string)$_POST['priority_tag'] : '';
         $reason      = trim((string)($_POST['reason'] ?? ''));
@@ -176,6 +175,21 @@ try {
         $st->execute([$eid]);
         $eng = $st->fetch(PDO::FETCH_ASSOC);
         if (!$eng) ops_json_err('Ticket not found.', 404);
+
+        // Preserve untouched fields on partial quick-actions (Claim, Escalate, Hold, Send to QA)
+        if (!empty($_POST['claim_self'])) {
+            $newAssignee = (int)$me['id'] ?: null;
+        } elseif (array_key_exists('assigned_user_id', $_POST)) {
+            $newAssignee = (int)$_POST['assigned_user_id'] ?: null;
+        } else {
+            $newAssignee = !empty($eng['assigned_user_id']) ? (int)$eng['assigned_user_id'] : null;
+        }
+
+        if (array_key_exists('qa_reviewer_user_id', $_POST)) {
+            $newQa = (int)$_POST['qa_reviewer_user_id'] ?: null;
+        } else {
+            $newQa = !empty($eng['qa_reviewer_user_id']) ? (int)$eng['qa_reviewer_user_id'] : null;
+        }
 
         $finalQueue    = $newQueue !== '' ? $newQueue : (string)$eng['service_line'];
         $finalStage    = ($newStage >= 1 && $newStage <= 12) ? $newStage : (int)$eng['stage_no'];

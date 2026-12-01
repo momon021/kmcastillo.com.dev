@@ -393,7 +393,13 @@
 
   // Modal Helpers
   window.openOpsModal = (id) => document.getElementById(id)?.classList.add('open');
-  window.closeOpsModal = (id) => document.getElementById(id)?.classList.remove('open');
+  window.closeOpsModal = (id) => {
+    document.getElementById(id)?.classList.remove('open');
+    if (id === 'ticket360Modal' && window.__kmcTicketDirty) {
+      window.__kmcTicketDirty = false;
+      location.reload();
+    }
+  };
 
   // Client Modal (Add / Edit)
   window.openClientModal = (clientObj = null) => {
@@ -948,11 +954,10 @@
   // TICKET QUICK ACTIONS & SERVICE DELIVERY 360° TICKET VIEW
   // =========================================================================
   window.claimTicket = async function (engId) {
-    if (!CFG.userId) return;
     try {
       const r = await apiPost('reassign_ticket', {
         engagement_id: engId,
-        assigned_user_id: CFG.userId,
+        claim_self: 1,
         reason: 'Claimed ticket from queue (Self-Assigned)'
       });
       toast(r.message || 'Ticket assigned to you!');
@@ -960,13 +965,18 @@
     } catch (err) { toast(err.message, true); }
   };
 
-  window.quickTicketAction = async function (engId, payload, label) {
+  window.quickTicketAction = async function (engId, payload, label, btnEl) {
+    const origText = btnEl ? btnEl.textContent : '';
+    if (btnEl) { btnEl.disabled = true; btnEl.textContent = 'Updating...'; }
     try {
       const r = await apiPost('reassign_ticket', Object.assign({ engagement_id: engId }, payload));
       toast(r.message || (label + ' applied!'));
-      window.openTicket360(engId);
-      setTimeout(() => location.reload(), 850);
-    } catch (err) { toast(err.message, true); }
+      window.__kmcTicketDirty = true;
+      await window.openTicket360(engId);
+    } catch (err) {
+      toast(err.message || 'Failed to update ticket.', true);
+      if (btnEl) { btnEl.disabled = false; btnEl.textContent = origText; }
+    }
   };
 
   window.toggleTicketTask = async function (taskId, engId) {
@@ -1092,12 +1102,12 @@
       bodyEl.innerHTML = `
         <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin-bottom:12px;padding:10px 12px;background:#0F172A;border-radius:10px;">
           <span style="font-size:11px;font-weight:800;color:#94A3B8;text-transform:uppercase;letter-spacing:0.5px;margin-right:4px;">Ticket Actions:</span>
-          <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="quickTicketAction(${t.id}, {assigned_user_id:${CFG.userId}, reason:'Claimed ticket (Assigned to self)'}, 'Ticket claimed')">🙋 Claim</button>
-          <button type="button" class="ops-btn ops-btn-red ops-btn-sm" onclick="quickTicketAction(${t.id}, {priority_tag:'URGENT', reason:'Escalated priority to URGENT'}, 'Escalated to URGENT')">⚡ Escalate</button>
-          <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="quickTicketAction(${t.id}, {priority_tag:'PARK', reason:'Ticket placed On Hold (PARK)'}, 'Placed On Hold')">⏸️ Hold</button>
-          ${curSn >= 8 && curSn < 10 ? `<button type="button" class="ops-btn ops-btn-green ops-btn-sm" onclick="quickTicketAction(${t.id}, {stage_no:10, reason:'Submitted for Quality Review Sign-Off'}, 'Sent to QA Review')">✅ Send to QA</button>` : ''}
-          <button type="button" class="ops-btn ops-btn-primary ops-btn-sm" style="margin-left:auto;" onclick="var f=document.getElementById('ticketReassignWrap');if(f){var open=f.style.display==='none';f.style.display=open?'block':'none';this.textContent=open?'🔀 Hide Reassign ▲':'🔀 Reassign / Update ▾';}">🔀 Reassign / Update ▾</button>
-          <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="navigator.clipboard?.writeText('${esc(tktLabel)}');opsToast('Copied ${esc(tktLabel)}');">📋 Copy ID</button>
+          <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" id="tktActClaim">🙋 Claim</button>
+          <button type="button" class="ops-btn ops-btn-red ops-btn-sm" id="tktActEscalate">⚡ Escalate</button>
+          <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" id="tktActHold">⏸️ Hold</button>
+          ${curSn >= 8 && curSn < 10 ? `<button type="button" class="ops-btn ops-btn-green ops-btn-sm" id="tktActQa">✅ Send to QA</button>` : ''}
+          <button type="button" class="ops-btn ops-btn-primary ops-btn-sm" style="margin-left:auto;" id="tktActToggleReassign">🔀 Reassign / Update ▾</button>
+          <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" id="tktActCopy">📋 Copy ID</button>
         </div>
 
         ${stepperHtml}
@@ -1170,13 +1180,37 @@
         <div id="tktTabDocs" class="tkt-sub-pane" style="display:none;">${docsHtml}</div>
       `;
 
+      document.getElementById('tktActClaim')?.addEventListener('click', (ev) => {
+        window.quickTicketAction(t.id, { claim_self: 1, reason: 'Claimed ticket (Assigned to self)' }, 'Ticket claimed', ev.currentTarget);
+      });
+      document.getElementById('tktActEscalate')?.addEventListener('click', (ev) => {
+        window.quickTicketAction(t.id, { priority_tag: 'URGENT', reason: 'Escalated priority to URGENT' }, 'Escalated to URGENT', ev.currentTarget);
+      });
+      document.getElementById('tktActHold')?.addEventListener('click', (ev) => {
+        window.quickTicketAction(t.id, { priority_tag: 'PARK', reason: 'Ticket placed On Hold (PARK)' }, 'Placed On Hold', ev.currentTarget);
+      });
+      document.getElementById('tktActQa')?.addEventListener('click', (ev) => {
+        window.quickTicketAction(t.id, { stage_no: 10, reason: 'Submitted for Quality Review Sign-Off' }, 'Sent to QA Review', ev.currentTarget);
+      });
+      document.getElementById('tktActToggleReassign')?.addEventListener('click', (ev) => {
+        const wrap = document.getElementById('ticketReassignWrap');
+        if (!wrap) return;
+        const willOpen = wrap.style.display === 'none';
+        wrap.style.display = willOpen ? 'block' : 'none';
+        ev.currentTarget.textContent = willOpen ? '🔀 Hide Reassign ▲' : '🔀 Reassign / Update ▾';
+      });
+      document.getElementById('tktActCopy')?.addEventListener('click', () => {
+        if (navigator.clipboard) navigator.clipboard.writeText(tktLabel).catch(() => {});
+        toast('Copied ' + tktLabel);
+      });
+
       document.getElementById('ticketReassignForm')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         try {
           const r = await apiPost('reassign_ticket', new FormData(ev.target));
           toast(r.message || 'Ticket updated!');
-          window.openTicket360(t.id);
-          setTimeout(() => location.reload(), 900);
+          window.__kmcTicketDirty = true;
+          await window.openTicket360(t.id);
         } catch (err) { toast(err.message, true); }
       });
 

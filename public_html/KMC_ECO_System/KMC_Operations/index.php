@@ -301,27 +301,34 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
     $qa  = count(array_filter($dEngs, fn($e) => (int)$e['stage_no'] === 10));
     $done = count(array_filter($dEngs, fn($e) => (int)$e['stage_no'] >= 11));
     $mineCnt = count(array_filter($dEngs, fn($e) => $myUserId > 0 && ((int)($e['assigned_user_id'] ?? 0) === $myUserId || (int)($e['qa_reviewer_user_id'] ?? 0) === $myUserId)));
+    $unassignedCnt = count(array_filter($dEngs, fn($e) => empty($e['assigned_user_id'])));
+    $todayYmd = date('Y-m-d');
+    $overdueCnt = count(array_filter($dEngs, fn($e) => (int)$e['stage_no'] < 12 && !empty($e['due_date']) && (string)$e['due_date'] < $todayYmd));
     ?>
     <section class="ops-view" id="<?=ops_e($viewId)?>">
       <div class="ops-kpi-grid">
-        <div class="ops-kpi"><div class="ops-kpi-label">Total <?=ops_e($deptName)?> Queue</div><div class="ops-kpi-val"><?=count($dEngs)?></div><div class="ops-kpi-sub"><?=$clearedCnt?> cleared · <?=$prepCnt?> preparing (awaiting payment)</div></div>
-        <div class="ops-kpi"><div class="ops-kpi-label">Preparing (Engaged)</div><div class="ops-kpi-val" style="color:#d97706;"><?=$prepCnt?></div><div class="ops-kpi-sub">Early prep before Billing / Owner clearance</div></div>
-        <div class="ops-kpi"><div class="ops-kpi-label">In Quality Review</div><div class="ops-kpi-val" style="color:#7c3aed;"><?=$qa?></div><div class="ops-kpi-sub">Awaiting Team Leader sign-off</div></div>
-        <div class="ops-kpi"><div class="ops-kpi-label">Delivered / Archived</div><div class="ops-kpi-val" style="color:#15803d;"><?=$done?></div><div class="ops-kpi-sub">Filed &amp; permanently archived</div></div>
+        <div class="ops-kpi"><div class="ops-kpi-label">Total <?=ops_e($deptName)?> Tickets</div><div class="ops-kpi-val"><?=count($dEngs)?></div><div class="ops-kpi-sub"><?=$clearedCnt?> active · <?=$unassignedCnt?> unassigned · <?=$overdueCnt?> overdue</div></div>
+        <div class="ops-kpi"><div class="ops-kpi-label">Preparing (Awaiting Billing)</div><div class="ops-kpi-val" style="color:#d97706;"><?=$prepCnt?></div><div class="ops-kpi-sub">Pre-Ops before Billing / Owner clearance</div></div>
+        <div class="ops-kpi"><div class="ops-kpi-label">In Quality Review</div><div class="ops-kpi-val" style="color:#7c3aed;"><?=$qa?></div><div class="ops-kpi-sub">Awaiting Team Leader QA sign-off</div></div>
+        <div class="ops-kpi"><div class="ops-kpi-label">Resolved / Archived</div><div class="ops-kpi-val" style="color:#15803d;"><?=$done?></div><div class="ops-kpi-sub">Delivered &amp; permanently archived</div></div>
       </div>
 
       <div class="ops-card">
         <div class="ops-card-head">
           <div>
-            <h2 class="ops-card-title"><?=ops_e($deptName)?> Queue (<span id="cnt-<?=ops_e($viewId)?>"><?=count($dEngs)?></span>)</h2>
+            <h2 class="ops-card-title"><?=ops_e($deptName)?> Ticket Queue (<span id="cnt-<?=ops_e($viewId)?>"><?=count($dEngs)?></span>)</h2>
             <p class="ops-card-sub"><?=ops_e($subtitle)?></p>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;" class="dq-pills" data-view-id="<?=ops_e($viewId)?>">
             <button type="button" class="ops-btn ops-btn-primary ops-btn-sm dq-pill" data-filter="" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, '')">All (<?=count($dEngs)?>)</button>
-            <button type="button" class="ops-btn ops-btn-sec ops-btn-sm dq-pill" data-filter="MINE" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, 'MINE')">👤 Assigned to Me (<?=$mineCnt?>)</button>
-            <button type="button" class="ops-btn ops-btn-sec ops-btn-sm dq-pill" data-filter="CLEARED" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, 'CLEARED')">✓ Ready / In Progress (<?=$clearedCnt?>)</button>
-            <button type="button" class="ops-btn ops-btn-sec ops-btn-sm dq-pill" data-filter="PREPARING" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, 'PREPARING')">🕒 Preparing (<?=$prepCnt?>)</button>
-            <button type="button" class="ops-btn ops-btn-sec ops-btn-sm dq-pill" data-filter="QA" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, 'QA')">Quality Review (<?=$qa?>)</button>
+            <button type="button" class="ops-btn ops-btn-sec ops-btn-sm dq-pill" data-filter="MINE" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, 'MINE')">👤 My Tickets (<?=$mineCnt?>)</button>
+            <button type="button" class="ops-btn ops-btn-sec ops-btn-sm dq-pill" data-filter="UNASSIGNED" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, 'UNASSIGNED')">📥 Unassigned (<?=$unassignedCnt?>)</button>
+            <?php if ($overdueCnt > 0): ?>
+            <button type="button" class="ops-btn ops-btn-sec ops-btn-sm dq-pill" data-filter="OVERDUE" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, 'OVERDUE')" style="color:#DC2626;border-color:#FECACA;">🔴 SLA Overdue (<?=$overdueCnt?>)</button>
+            <?php endif; ?>
+            <button type="button" class="ops-btn ops-btn-sec ops-btn-sm dq-pill" data-filter="CLEARED" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, 'CLEARED')">✓ Active Ops (<?=$clearedCnt?>)</button>
+            <button type="button" class="ops-btn ops-btn-sec ops-btn-sm dq-pill" data-filter="PREPARING" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, 'PREPARING')">🕒 Pre-Ops (<?=$prepCnt?>)</button>
+            <button type="button" class="ops-btn ops-btn-sec ops-btn-sm dq-pill" data-filter="QA" onclick="setDeptFilter('<?=ops_e($viewId)?>', this, 'QA')">QA Review (<?=$qa?>)</button>
           </div>
         </div>
         <div style="padding:9px 18px;background:#f8fafc;border-bottom:1px solid #e2e8f0;display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:12px;color:#475569;">
@@ -334,11 +341,11 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
         <div class="ops-table-wrap">
           <table class="ops-table" id="tbl-<?=ops_e($viewId)?>">
             <thead>
-              <tr><th>Date Received</th><th>Client &amp; Availed Service</th><th>Current Status</th><th>Assigned Team</th><th>Next Action</th></tr>
+              <tr><th>Ticket ID</th><th>Date &amp; SLA</th><th>Client &amp; Service Request</th><th>Current Status</th><th>Assigned Team</th><th>Actions</th></tr>
             </thead>
             <tbody>
               <?php if (empty($dEngs)): ?>
-                <tr><td colspan="5" style="text-align:center;padding:24px;color:#64748b;">No engaged clients routed to <?=ops_e($deptName)?> yet.</td></tr>
+                <tr><td colspan="6" style="text-align:center;padding:24px;color:#64748b;">No tickets routed to <?=ops_e($deptName)?> yet.</td></tr>
               <?php else: foreach ($dEngs as $eg):
                 $sn = (int)$eg['stage_no'];
                 $isCleared = ($sn >= 8 || !empty($eg['dp_waived']));
@@ -354,24 +361,50 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
                 if (strlen($latestTxt) > 90) $latestTxt = substr($latestTxt, 0, 87) . '...';
                 $tp = $engTaskProg[(int)$eg['id']] ?? ['done' => 0, 'total' => 0];
                 $tpPct = $tp['total'] > 0 ? (int)round(($tp['done'] / $tp['total']) * 100) : 0;
+
+                // PDSM SLA Calculation
+                $dueYmd = (string)($eg['due_date'] ?? '');
+                $isOverdue = ($sn < 12 && $dueYmd !== '' && $dueYmd < $todayYmd);
+                $slaHtml = '<span style="font-size:10.5px;color:#94a3b8;">No SLA</span>';
+                if ($sn >= 12) {
+                    $slaHtml = '<span class="pill pill-green" style="font-size:10px;padding:1px 6px;">✓ Closed</span>';
+                } elseif ($dueYmd !== '') {
+                    $diffDays = (int)floor((strtotime($dueYmd) - strtotime($todayYmd)) / 86400);
+                    if ($diffDays < 0) {
+                        $slaHtml = '<span class="pill pill-urgent" style="font-size:10px;padding:1px 6px;">🔴 Overdue ' . abs($diffDays) . 'd</span>';
+                    } elseif ($diffDays === 0) {
+                        $slaHtml = '<span class="pill pill-topass" style="font-size:10px;padding:1px 6px;">🟡 Due Today</span>';
+                    } elseif ($diffDays <= 3) {
+                        $slaHtml = '<span class="pill pill-topass" style="font-size:10px;padding:1px 6px;">🟡 ' . $diffDays . 'd left</span>';
+                    } else {
+                        $slaHtml = '<span class="pill pill-green" style="font-size:10px;padding:1px 6px;">🟢 ' . $diffDays . 'd left</span>';
+                    }
+                }
+                $pTag = (string)($eg['priority_tag'] ?? 'NORMAL');
+                $pCls = $pTag==='URGENT' ? 'pill-urgent' : ($pTag==='TO PASS' ? 'pill-topass' : ($pTag==='PARK' ? 'pill-park' : 'pill-normal'));
               ?>
                 <tr data-cleared="<?=$isCleared?'1':'0'?>"
                     data-stage="<?=$sn?>"
+                    data-overdue="<?=$isOverdue?'1':'0'?>"
                     data-assignee-id="<?=(int)($eg['assigned_user_id'] ?? 0)?>"
                     data-qa-id="<?=(int)($eg['qa_reviewer_user_id'] ?? 0)?>"
                     data-received="<?=ops_e($rcvdYmd)?>"
-                    data-search="<?=ops_e(($eg['ops_ticket_no'] ?? '').' '.$eg['ref_no'].' '.$eg['client_name'].' '.$eg['title'].' '.$eg['assignee_name'].' '.$scopePreview.' '.$latestTxt)?>">
+                    data-search="<?=ops_e(($eg['ops_ticket_no'] ?? '').' '.$eg['ref_no'].' '.$eg['client_name'].' '.$eg['title'].' '.$eg['assignee_name'].' '.$pTag.' '.$scopePreview.' '.$latestTxt)?>">
                   <td style="white-space:nowrap;">
                     <?php if (!empty($eg['ops_ticket_no'])): ?>
-                      <a href="#" onclick="event.preventDefault();openTicket360(<?=(int)$eg['id']?>)" style="display:inline-block;background:#EFF6FF;color:#1D4ED8;border:1px solid #BFDBFE;font-size:11px;font-weight:800;padding:2px 7px;border-radius:6px;text-decoration:none;margin-bottom:4px;">🎫 <?=ops_e($eg['ops_ticket_no'])?></a>
+                      <a href="#" onclick="event.preventDefault();openTicket360(<?=(int)$eg['id']?>)" style="display:inline-block;background:#EFF6FF;color:#1D4ED8;border:1px solid #BFDBFE;font-size:11.5px;font-weight:800;padding:3px 8px;border-radius:6px;text-decoration:none;margin-bottom:4px;">🎫 <?=ops_e($eg['ops_ticket_no'])?></a>
                     <?php else: ?>
-                      <span style="display:inline-block;background:#F1F5F9;color:#64748B;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:6px;margin-bottom:4px;">Pre-Ops</span>
+                      <a href="#" onclick="event.preventDefault();openTicket360(<?=(int)$eg['id']?>)" style="display:inline-block;background:#F1F5F9;color:#475569;border:1px solid #CBD5E1;font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;text-decoration:none;margin-bottom:4px;">Pre-Ops</a>
                     <?php endif; ?>
-                    <div style="font-weight:800;color:#0f172a;font-size:12px;"><?=ops_e(date('M j, Y', strtotime((string)$eg['created_at'])))?></div>
-                    <div style="font-size:11px;color:#64748b;">Due: <?=ops_e($eg['due_date'] ? date('M j, Y', strtotime((string)$eg['due_date'])) : '—')?></div>
-                    <small style="color:#94a3b8;">Ref: <?=ops_e($eg['ref_no'])?></small>
+                    <div style="margin-bottom:3px;"><span class="pill <?=$pCls?>" style="font-size:10px;padding:1px 6px;"><?=ops_e($pTag)?></span></div>
+                    <small style="color:#94a3b8;font-size:10.5px;">Ref: <?=ops_e($eg['ref_no'])?></small>
                   </td>
-                  <td style="max-width:360px;">
+                  <td style="white-space:nowrap;">
+                    <div style="font-weight:800;color:#0f172a;font-size:12px;"><?=ops_e(date('M j, Y', strtotime((string)$eg['created_at'])))?></div>
+                    <div style="font-size:11px;color:#64748b;margin:2px 0;">Due: <?=ops_e($dueYmd ? date('M j, Y', strtotime($dueYmd)) : '—')?></div>
+                    <div><?=$slaHtml?></div>
+                  </td>
+                  <td style="max-width:340px;">
                     <a href="#" onclick="event.preventDefault();openClient360(<?=(int)$eg['client_id']?>)" style="font-weight:800;color:#1d4ed8;text-decoration:none;"><?=ops_e($eg['client_name'])?></a>
                     <div style="font-size:12.5px;font-weight:700;color:#0f172a;margin-top:1px;"><?=ops_e($eg['title'])?></div>
                     <?php if ($scopePreview !== ''): ?><div style="font-size:11.5px;color:#64748b;margin-top:2px;"><?=ops_e($scopePreview)?></div><?php endif; ?>
@@ -398,7 +431,15 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
                       </div>
                     <?php endif; ?>
                   </td>
-                  <td><b><?=ops_e($eg['assignee_name'])?></b><br><small style="color:#64748b;">QA: <?=ops_e($eg['qa_name'])?></small></td>
+                  <td style="white-space:nowrap;">
+                    <b><?=ops_e($eg['assignee_name'])?></b><br>
+                    <small style="color:#64748b;">QA: <?=ops_e($eg['qa_name'])?></small>
+                    <?php if ($myUserId > 0 && (int)($eg['assigned_user_id'] ?? 0) !== $myUserId): ?>
+                      <div style="margin-top:4px;">
+                        <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" style="padding:2px 7px;font-size:10.5px;" onclick="claimTicket(<?=(int)$eg['id']?>)">🙋 Claim</button>
+                      </div>
+                    <?php endif; ?>
+                  </td>
                   <td style="white-space:nowrap;">
                     <div style="display:flex;gap:6px;flex-wrap:wrap;">
                       <button type="button" class="ops-btn ops-btn-primary ops-btn-sm" onclick="openTicket360(<?=(int)$eg['id']?>)">🎫 Ticket 360°</button>

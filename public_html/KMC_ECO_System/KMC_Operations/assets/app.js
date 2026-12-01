@@ -866,9 +866,12 @@
       const rcv      = tr.getAttribute('data-received') || '';
       const assId    = Number(tr.getAttribute('data-assignee-id') || 0);
       const qaId     = Number(tr.getAttribute('data-qa-id') || 0);
+      const overdue  = tr.getAttribute('data-overdue') === '1';
       const myUid    = Number(CFG.userId || 0);
       let okF = true;
       if (fKey === 'MINE') okF = (myUid > 0 && (assId === myUid || qaId === myUid));
+      else if (fKey === 'UNASSIGNED') okF = (assId === 0);
+      else if (fKey === 'OVERDUE') okF = overdue;
       else if (fKey === 'CLEARED') okF = cleared;
       else if (fKey === 'PREPARING') okF = !cleared;
       else if (fKey === 'QA') okF = (stage === 10);
@@ -942,8 +945,30 @@
   });
 
   // =========================================================================
-  // SERVICE DELIVERY 360° TICKET VIEW & QUEUE REASSIGNMENT
+  // PDSM / ITSM QUICK ACTIONS & SERVICE DELIVERY 360° TICKET VIEW
   // =========================================================================
+  window.claimTicket = async function (engId) {
+    if (!CFG.userId) return;
+    try {
+      const r = await apiPost('reassign_ticket', {
+        engagement_id: engId,
+        assigned_user_id: CFG.userId,
+        reason: 'Claimed ticket from queue (Self-Assigned)'
+      });
+      toast(r.message || 'Ticket assigned to you!');
+      setTimeout(() => location.reload(), 650);
+    } catch (err) { toast(err.message, true); }
+  };
+
+  window.quickPdsmAction = async function (engId, payload, label) {
+    try {
+      const r = await apiPost('reassign_ticket', Object.assign({ engagement_id: engId }, payload));
+      toast(r.message || (label + ' applied!'));
+      window.openTicket360(engId);
+      setTimeout(() => location.reload(), 850);
+    } catch (err) { toast(err.message, true); }
+  };
+
   window.openTicket360 = async function (engId) {
     const titleEl = document.getElementById('tkt360Title');
     const subEl = document.getElementById('tkt360Sub');
@@ -1009,6 +1034,13 @@
         : '<div style="color:#64748B;text-align:center;padding:18px;">No archived documents for this client yet.</div>';
 
       bodyEl.innerHTML = `
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;padding:10px 12px;background:#0F172A;border-radius:10px;">
+          <span style="font-size:11px;font-weight:800;color:#94A3B8;text-transform:uppercase;letter-spacing:0.5px;margin-right:4px;">PDSM Quick Actions:</span>
+          <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="quickPdsmAction(${t.id}, {assigned_user_id:${CFG.userId}, reason:'Claimed ticket (Assigned to self)'}, 'Ticket claimed')">🙋 Claim Ticket</button>
+          <button type="button" class="ops-btn ops-btn-red ops-btn-sm" onclick="quickPdsmAction(${t.id}, {priority_tag:'URGENT', reason:'Escalated priority to URGENT'}, 'Escalated to URGENT')">⚡ Escalate (URGENT)</button>
+          <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="quickPdsmAction(${t.id}, {priority_tag:'PARK', reason:'Ticket placed On Hold (PARK)'}, 'Placed On Hold')">⏸️ Hold (PARK)</button>
+          ${Number(t.stage_no) >= 8 && Number(t.stage_no) < 10 ? `<button type="button" class="ops-btn ops-btn-green ops-btn-sm" onclick="quickPdsmAction(${t.id}, {stage_no:10, reason:'Submitted for Quality Review Sign-Off'}, 'Sent to QA Review')">✅ Send to QA</button>` : ''}
+        </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;margin-bottom:14px;">
           <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;"><small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Ops Ticket ID</small><div style="font-weight:800;color:#1D4ED8;font-size:14px;margin-top:2px;">${esc(t.ops_ticket_no || 'Pending Billing')}</div></div>
           <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;"><small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Billing / Payment</small><div style="font-weight:800;color:#15803D;font-size:13px;margin-top:2px;">${esc(t.billing_status || t.payment_status || 'Pending')}</div></div>

@@ -157,4 +157,44 @@
     },
     { passive: true }
   );
+
+  // Sentry-style client-side JavaScript error & unhandled promise rejection capture
+  let jsErrCount = 0;
+  window.addEventListener('error', function (e) {
+    if (jsErrCount >= 5) return;
+    jsErrCount++;
+    const msg = (e && e.message ? e.message : 'Script error') + (e && e.lineno ? ' (L' + e.lineno + ')' : '');
+    sendEvent('js_error', msg.slice(0, 160), {
+      file: e && e.filename ? String(e.filename).slice(-120) : '',
+      line: e && e.lineno ? e.lineno : 0,
+      col: e && e.colno ? e.colno : 0,
+    });
+  });
+
+  window.addEventListener('unhandledrejection', function (e) {
+    if (jsErrCount >= 5) return;
+    jsErrCount++;
+    const reason = e && e.reason ? (e.reason.message || String(e.reason)) : 'Unhandled Promise Rejection';
+    sendEvent('js_error', ('Promise: ' + reason).slice(0, 160));
+  });
+
+  // Real-User Page Load Performance (RUM / Navigation Timing)
+  window.addEventListener('load', function () {
+    setTimeout(function () {
+      try {
+        const nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+        if (!nav) return;
+        const loadMs = Math.round(nav.loadEventEnd || nav.duration || 0);
+        const ttfbMs = Math.round(nav.responseStart - nav.requestStart);
+        const domMs = Math.round(nav.domContentLoadedEventEnd || 0);
+        if (loadMs > 0 && loadMs < 60000) {
+          sendEvent('page_perf', window.location.pathname, {
+            load_ms: loadMs,
+            ttfb_ms: Math.max(0, ttfbMs),
+            dom_ms: Math.max(0, domMs),
+          });
+        }
+      } catch (err) {}
+    }, 300);
+  });
 })();

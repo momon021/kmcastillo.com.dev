@@ -100,7 +100,7 @@ try {
 
 // Global view / range / app filters
 $activeTab = (string)($_GET['tab'] ?? 'analytics');
-$validTabs = ['analytics', 'live', 'funnels', 'profiles', 'logs', 'health', 'security', 'maintenance', 'openpanel'];
+$validTabs = ['analytics', 'live', 'funnels', 'profiles', 'apm', 'logs', 'health', 'security', 'maintenance', 'openpanel'];
 if (!in_array($activeTab, $validTabs, true)) {
     $activeTab = 'analytics';
 }
@@ -147,6 +147,51 @@ if (!empty($_GET['ajax']) && $_GET['ajax'] === 'live') {
         ")->fetchAll(PDO::FETCH_ASSOC);
     } catch (Throwable $e) {}
     echo json_encode(['ok' => true, 'online' => $onlineNow, 'events' => $events, 'server_time' => date('g:i:s A')]);
+    exit;
+}
+
+// Live UptimeRobot-style Endpoint Probe (AJAX)
+if (!empty($_GET['ajax']) && $_GET['ajax'] === 'probe_endpoints') {
+    header('Content-Type: application/json; charset=UTF-8');
+    $scheme = ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['SERVER_PORT'] ?? '') == 443)) ? 'https' : 'http';
+    $host   = $_SERVER['HTTP_HOST'] ?? 'localhost';
+    // Resolve base path up to public_html root
+    $scriptPath = str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? '');
+    $basePrefix = preg_replace('#/KMC_ECO_System/.*$#', '', $scriptPath);
+    $origin = $scheme . '://' . $host . rtrim((string)$basePrefix, '/');
+
+    $targets = [
+        ['name' => 'KMC Public Website',      'path' => '/'],
+        ['name' => 'Unified Portal Login',    'path' => '/login.php'],
+        ['name' => 'Download Apps Page',      'path' => '/KMC%20Website/download_page/index.php'],
+        ['name' => 'HRIS Portal',             'path' => '/KMC_ECO_System/Human%20Resources%20Information%20System/login.php'],
+        ['name' => 'KMC Payroll',             'path' => '/KMC_ECO_System/KMC_Payroll/index.php'],
+        ['name' => 'KMC Operations',          'path' => '/KMC_ECO_System/KMC_Operations/index.php'],
+        ['name' => 'KMC Billing',             'path' => '/KMC_ECO_System/KMC_Billing/index.php'],
+        ['name' => 'CRM & Proposals',         'path' => '/KMC_ECO_System/CRM_and_Proposal_Pipeline/index.php'],
+        ['name' => 'Tire Inventory',          'path' => '/Inventory%20System/Tire_Inventory/login.php'],
+        ['name' => 'MainSource Inventory',    'path' => '/Inventory%20System/MainSource_Inventory/index.php'],
+    ];
+
+    $ctx = stream_context_create([
+        'http' => ['method' => 'GET', 'timeout' => 4, 'follow_location' => 0, 'ignore_errors' => true, 'header' => "User-Agent: KMC-UptimeProbe/1.0\r\n"],
+        'ssl'  => ['verify_peer' => false, 'verify_peer_name' => false],
+    ]);
+
+    $results = [];
+    foreach ($targets as $t) {
+        $url = $origin . $t['path'];
+        $t0 = microtime(true);
+        $raw = @file_get_contents($url, false, $ctx);
+        $ms = round((microtime(true) - $t0) * 1000, 1);
+        $code = 0;
+        if (!empty($http_response_header[0]) && preg_match('/\s(\d{3})\s/', $http_response_header[0], $m)) {
+            $code = (int)$m[1];
+        }
+        $up = ($code >= 200 && $code < 400);
+        $results[] = ['name' => $t['name'], 'path' => $t['path'], 'status' => $code, 'ms' => $ms, 'up' => $up];
+    }
+    echo json_encode(['ok' => true, 'checked_at' => date('g:i:s A'), 'results' => $results]);
     exit;
 }
 
@@ -670,6 +715,104 @@ $healthyDbs = count(array_filter($dbProbes, fn($d) => $d['ok']));
 $passedSec  = count(array_filter($securityChecks, fn($c) => $c['ok']));
 $healthScore = (int)round((($healthyDbs / max(1, count($dbProbes))) * 50) + (($passedSec / max(1, count($securityChecks))) * 50));
 
+// 5. APM: Sentry-style JS Errors & Real-User Page Load Performance (RUM)
+$jsErrors24h = 0;
+$jsErrorsList = [];
+$perfSummary = ['samples' => 0, 'avg_load' => 0, 'avg_ttfb' => 0, 'slow_count' => 0];
+$perfByPage = [];
+try {
+    $jsErrors24h = (int)$pdo->query("SELECT COUNT(*) FROM kmc_analytics_events WHERE event_name = 'js_error' AND created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)")->fetchColumn();
+    $stJs = $pdo->prepare("
+        SELECT element_label AS message, app_key, page_path, user_name, device_type, browser, meta_json, created_at
+        FROM kmc_analytics_events
+        WHERE event_name = 'js_error' AND created_at >= DATE_SUB(NOW(), INTERVAL {$rangeDays} DAY) {$appSql}
+        ORDER BY id DESC LIMIT 40
+    ");
+    $stJs->execute($bindApp);
+    $jsErrorsList = $stJs->fetchAll(PDO::FETCH_ASSOC);
+
+    $stPerf = $pdo->prepare("
+        SELECT page_path, app_key, meta_json
+        FROM kmc_analytics_events
+        WHERE event_name = 'page_perf' AND created_at >= DATE_SUB(NOW(), INTERVAL {$rangeDays} DAY) {$appSql}
+        ORDER BY id DESC LIMIT 400
+    ");
+    $stPerf->execute($bindApp);
+    $pageBuckets = [];
+    $sumLoad = 0; $sumTtfb = 0; $cntPerf = 0; $slowCnt = 0;
+    foreach ($stPerf->fetchAll(PDO::FETCH_ASSOC) as $pr) {
+        $m = json_decode((string)$pr['meta_json'], true);
+        if (!is_array($m)) continue;
+        $l = (int)($m['load_ms'] ?? 0);
+        $t = (int)($m['ttfb_ms'] ?? 0);
+        if ($l <= 0) continue;
+        $cntPerf++;
+        $sumLoad += $l;
+        $sumTtfb += $t;
+        if ($l >= 2500) $slowCnt++;
+        $pk = (string)$pr['page_path'];
+        if (!isset($pageBuckets[$pk])) {
+            $pageBuckets[$pk] = ['path' => $pk, 'app' => (string)$pr['app_key'], 'sum_load' => 0, 'sum_ttfb' => 0, 'max_load' => 0, 'cnt' => 0];
+        }
+        $pageBuckets[$pk]['sum_load'] += $l;
+        $pageBuckets[$pk]['sum_ttfb'] += $t;
+        $pageBuckets[$pk]['max_load'] = max($pageBuckets[$pk]['max_load'], $l);
+        $pageBuckets[$pk]['cnt']++;
+    }
+    if ($cntPerf > 0) {
+        $perfSummary = [
+            'samples'    => $cntPerf,
+            'avg_load'   => (int)round($sumLoad / $cntPerf),
+            'avg_ttfb'   => (int)round($sumTtfb / $cntPerf),
+            'slow_count' => $slowCnt,
+        ];
+        foreach ($pageBuckets as $b) {
+            $perfByPage[] = [
+                'path'     => $b['path'],
+                'app'      => $b['app'],
+                'samples'  => $b['cnt'],
+                'avg_load' => (int)round($b['sum_load'] / $b['cnt']),
+                'avg_ttfb' => (int)round($b['sum_ttfb'] / $b['cnt']),
+                'max_load' => $b['max_load'],
+            ];
+        }
+        usort($perfByPage, fn($a, $b) => $b['avg_load'] <=> $a['avg_load']);
+        $perfByPage = array_slice($perfByPage, 0, 12);
+    }
+} catch (Throwable $e) {}
+
+// Active Tire Inventory Sessions (from Tire DB current_session_id)
+$activeTireSessions = [];
+if ($dbTire['ok'] && $dbTire['pdo'] instanceof PDO) {
+    try {
+        $activeTireSessions = $dbTire['pdo']->query("
+            SELECT u.id, u.username, u.name, u.role, u.access_type, c.name AS company_name, b.name AS branch_name
+            FROM users u
+            LEFT JOIN companies c ON c.id = u.company_id
+            LEFT JOIN branches b ON b.id = u.branch_id
+            WHERE u.current_session_id IS NOT NULL AND u.current_session_id <> ''
+            ORDER BY u.id ASC LIMIT 20
+        ")->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {}
+}
+
+// Proactive System Alerts
+$systemAlerts = [];
+foreach ($dbProbes as $dbP) {
+    if (!$dbP['ok']) {
+        $systemAlerts[] = ['level' => 'err', 'msg' => "Database Offline: {$dbP['label']} ({$dbP['error']})", 'tab' => 'health'];
+    }
+}
+if ($activeLockouts > 0) {
+    $systemAlerts[] = ['level' => 'warn', 'msg' => "{$activeLockouts} active brute-force login lockout(s) detected.", 'tab' => 'security'];
+}
+if ($jsErrors24h > 0) {
+    $systemAlerts[] = ['level' => 'warn', 'msg' => "{$jsErrors24h} client-side JavaScript error(s) captured in the last 24 hours.", 'tab' => 'apm'];
+}
+if ($diskUsedPct >= 85) {
+    $systemAlerts[] = ['level' => 'err', 'msg' => "High disk usage: {$diskUsedPct}% used on server volume.", 'tab' => 'health'];
+}
+
 $ecoTables = [];
 try {
     $dbCur = (string)$pdo->query('SELECT DATABASE()')->fetchColumn();
@@ -1005,6 +1148,11 @@ function mon_url(array $override = []): string {
       </a>
 
       <div class="rail-group">System Monitoring</div>
+      <a class="rail-link <?= $activeTab === 'apm' ? 'active' : '' ?>" href="<?= e(mon_url(['tab' => 'apm'])) ?>">
+        <svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+        <span>Errors &amp; Speed</span>
+        <?php if ($jsErrors24h > 0): ?><span class="rail-count alert"><?= $jsErrors24h ?></span><?php endif; ?>
+      </a>
       <a class="rail-link <?= $activeTab === 'logs' ? 'active' : '' ?>" href="<?= e(mon_url(['tab' => 'logs'])) ?>">
         <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
         <span>Per-App Logs</span>
@@ -1047,8 +1195,9 @@ function mon_url(array $override = []): string {
       <div class="header-left">
         <h1><?= [
           'analytics' => 'Analytics Overview', 'live' => 'Live Event Stream', 'funnels' => 'Conversion Funnels',
-          'profiles' => 'User Profiles', 'logs' => 'Per-App Action Logs', 'health' => 'System Health & DBs',
-          'security' => 'Security & Rate Limits', 'maintenance' => 'Maintenance & Error Logs', 'openpanel' => 'OpenPanel Integration',
+          'profiles' => 'User Profiles', 'apm' => 'Errors & Speed (APM)', 'logs' => 'Per-App Action Logs',
+          'health' => 'System Health & Uptime', 'security' => 'Security & Rate Limits',
+          'maintenance' => 'Maintenance & Error Logs', 'openpanel' => 'OpenPanel Integration',
         ][$activeTab] ?></h1>
         <span class="live-pill" id="headerOnlinePill"><span class="live-dot"></span> <span id="headerOnlineNum"><?= $onlineNow ?></span> online</span>
       </div>
@@ -1078,6 +1227,17 @@ function mon_url(array $override = []): string {
     <div class="content">
       <?php if ($flashMsg !== ''): ?>
         <div class="flash <?= $flashType === 'err' ? 'err' : '' ?>"><?= e($flashMsg) ?></div>
+      <?php endif; ?>
+
+      <?php if (!empty($systemAlerts)): ?>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px;">
+          <?php foreach ($systemAlerts as $al): ?>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 14px;border-radius:9px;font-size:12.5px;font-weight:500;background:<?= $al['level']==='err'?'var(--red-soft)':'var(--amber-soft)' ?>;border:1px solid <?= $al['level']==='err'?'rgba(239,68,68,0.3)':'rgba(245,158,11,0.3)' ?>;color:<?= $al['level']==='err'?'#FCA5A5':'#FCD34D' ?>;">
+              <span><?= $al['level']==='err'?'CRITICAL':'ALERT' ?> &mdash; <?= e($al['msg']) ?></span>
+              <a class="btn" style="padding:3px 9px;font-size:11.5px;" href="<?= e(mon_url(['tab' => $al['tab']])) ?>">Inspect &rarr;</a>
+            </div>
+          <?php endforeach; ?>
+        </div>
       <?php endif; ?>
 
       <?php if ($activeTab === 'analytics'): ?>
@@ -1302,6 +1462,81 @@ function mon_url(array $override = []): string {
           </div>
         </div>
 
+      <?php elseif ($activeTab === 'apm'): ?>
+        <section class="op-metrics" style="grid-template-columns:repeat(4,1fr);">
+          <div class="op-metric">
+            <label>Avg Page Load</label>
+            <div class="num-row"><span class="num" style="color:<?= $perfSummary['avg_load'] > 2500 ? '#F87171' : ($perfSummary['avg_load'] > 1200 ? '#F59E0B' : '#10B981') ?>;"><?= $perfSummary['avg_load'] > 0 ? number_format($perfSummary['avg_load']) . ' ms' : '—' ?></span></div>
+          </div>
+          <div class="op-metric">
+            <label>Avg Server TTFB</label>
+            <div class="num-row"><span class="num"><?= $perfSummary['avg_ttfb'] > 0 ? number_format($perfSummary['avg_ttfb']) . ' ms' : '—' ?></span></div>
+          </div>
+          <div class="op-metric">
+            <label>Slow Loads (&ge;2.5s)</label>
+            <div class="num-row"><span class="num" style="color:<?= $perfSummary['slow_count'] > 0 ? '#F59E0B' : '#10B981' ?>;"><?= number_format($perfSummary['slow_count']) ?></span></div>
+          </div>
+          <div class="op-metric">
+            <label>JS Errors (24h)</label>
+            <div class="num-row"><span class="num" style="color:<?= $jsErrors24h > 0 ? '#F87171' : '#10B981' ?>;"><?= number_format($jsErrors24h) ?></span></div>
+          </div>
+        </section>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Real-User Page Load Performance (Slowest First)</h2>
+            <span class="pill"><?= number_format($perfSummary['samples']) ?> samples</span>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>Page Path</th><th>App</th><th>Avg Load</th><th>Avg TTFB</th><th>Peak Load</th><th>Samples</th><th>Rating</th></tr></thead>
+              <tbody>
+                <?php if (empty($perfByPage)): ?>
+                  <tr><td colspan="7" style="text-align:center;color:var(--subtle);padding:24px;">No performance samples yet. Browse KMC Website or Portal Hub to record real load times.</td></tr>
+                <?php else: foreach ($perfByPage as $pp):
+                  $rateCls = $pp['avg_load'] < 1000 ? 'ok' : ($pp['avg_load'] < 2500 ? 'warn' : 'err');
+                  $rateLbl = $pp['avg_load'] < 1000 ? 'Fast' : ($pp['avg_load'] < 2500 ? 'Moderate' : 'Slow');
+                ?>
+                  <tr>
+                    <td class="mono"><?= e($pp['path']) ?></td>
+                    <td><?= e($appMeta[$pp['app']]['label'] ?? $pp['app']) ?></td>
+                    <td class="mono"><b><?= number_format($pp['avg_load']) ?> ms</b></td>
+                    <td class="mono" style="color:var(--muted);"><?= number_format($pp['avg_ttfb']) ?> ms</td>
+                    <td class="mono" style="color:var(--muted);"><?= number_format($pp['max_load']) ?> ms</td>
+                    <td><?= number_format($pp['samples']) ?></td>
+                    <td><span class="pill <?= $rateCls ?>"><?= $rateLbl ?></span></td>
+                  </tr>
+                <?php endforeach; endif; ?>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Client-Side JavaScript Error Tracker (Sentry-Style)</h2>
+            <span class="pill <?= count($jsErrorsList) > 0 ? 'err' : 'ok' ?>"><?= count($jsErrorsList) ?> error(s) in <?= e($range) ?></span>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>Time</th><th>Error Message</th><th>App / Page</th><th>User</th><th>Device / Browser</th></tr></thead>
+              <tbody>
+                <?php if (empty($jsErrorsList)): ?>
+                  <tr><td colspan="5" style="text-align:center;color:var(--subtle);padding:24px;">Zero uncaught JavaScript crashes recorded in this period.</td></tr>
+                <?php else: foreach ($jsErrorsList as $je): ?>
+                  <tr>
+                    <td class="mono" style="color:var(--muted);white-space:nowrap;"><?= e($je['created_at']) ?></td>
+                    <td style="color:#FCA5A5;font-weight:600;max-width:340px;word-break:break-word;"><?= e($je['message']) ?></td>
+                    <td class="mono" style="font-size:11.5px;"><?= e(($appMeta[$je['app_key']]['label'] ?? $je['app_key']) . ' · ' . $je['page_path']) ?></td>
+                    <td><?= e($je['user_name'] ?: 'Visitor') ?></td>
+                    <td style="color:var(--muted);"><?= e($je['device_type'] . ' · ' . $je['browser']) ?></td>
+                  </tr>
+                <?php endforeach; endif; ?>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
       <?php elseif ($activeTab === 'logs'): ?>
         <div class="card">
           <div class="card-head">
@@ -1392,6 +1627,24 @@ function mon_url(array $override = []): string {
           </div>
         </div>
 
+        <div class="card">
+          <div class="card-head">
+            <h2>Live Application Endpoint Uptime Probe (10 Apps)</h2>
+            <div style="display:flex;align-items:center;gap:10px;">
+              <span class="pill" id="probeCheckedAt">Click to run live HTTP check</span>
+              <button class="btn btn-primary" type="button" id="runProbeBtn" onclick="runEndpointProbe()">Run Live Check</button>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>Application</th><th>Endpoint Path</th><th>HTTP Status</th><th>Response Time</th><th>Uptime</th></tr></thead>
+              <tbody id="probeTableBody">
+                <tr><td colspan="5" style="text-align:center;color:var(--subtle);padding:20px;">Click <b>Run Live Check</b> to actively probe all 10 KMC endpoints and measure response latency.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
       <?php elseif ($activeTab === 'security'): ?>
         <div class="grid-2">
           <div class="card">
@@ -1447,6 +1700,31 @@ function mon_url(array $override = []): string {
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Active Tire Inventory Authenticated Sessions</h2>
+            <span class="pill"><?= count($activeTireSessions) ?> active token(s)</span>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>User</th><th>Role / Access</th><th>Company</th><th>Branch</th><th>Status</th></tr></thead>
+              <tbody>
+                <?php if (empty($activeTireSessions)): ?>
+                  <tr><td colspan="5" style="text-align:center;color:var(--subtle);padding:20px;">No active Tire Inventory session tokens found.</td></tr>
+                <?php else: foreach ($activeTireSessions as $ts): ?>
+                  <tr>
+                    <td><b><?= e($ts['name'] ?: $ts['username']) ?></b> <small class="mono" style="color:var(--subtle);">(<?= e($ts['username']) ?>)</small></td>
+                    <td><span class="pill"><?= e(($ts['role'] ?? 'User') . ' · ' . ($ts['access_type'] ?? '')) ?></span></td>
+                    <td><?= e($ts['company_name'] ?: 'All Companies') ?></td>
+                    <td><?= e($ts['branch_name'] ?: 'All Branches') ?></td>
+                    <td><span class="pill ok">Active Session</span></td>
+                  </tr>
+                <?php endforeach; endif; ?>
+              </tbody>
+            </table>
           </div>
         </div>
 
@@ -1686,6 +1964,39 @@ function mon_url(array $override = []): string {
       .catch(function () {});
   }
   setInterval(refreshLiveEvents, 15000);
+
+  // Live Application Endpoint Uptime Probe
+  function runEndpointProbe() {
+    var btn = document.getElementById('runProbeBtn');
+    var tbody = document.getElementById('probeTableBody');
+    var badge = document.getElementById('probeCheckedAt');
+    if (btn) { btn.disabled = true; btn.textContent = 'Probing 10 apps...'; }
+    if (tbody) tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#A1A1AA;padding:20px;">Checking endpoints...</td></tr>';
+
+    fetch('?ajax=probe_endpoints', { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d || !d.ok || !Array.isArray(d.results)) throw new Error('Probe failed');
+        if (badge) badge.textContent = 'Checked at ' + d.checked_at;
+        tbody.innerHTML = d.results.map(function (row) {
+          var statusCls = row.up ? 'ok' : 'err';
+          var latColor = row.ms < 400 ? '#6EE7B7' : (row.ms < 1200 ? '#FCD34D' : '#FCA5A5');
+          return '<tr>' +
+            '<td><b>' + escHtml(row.name) + '</b></td>' +
+            '<td class="mono" style="color:#A1A1AA;">' + escHtml(row.path) + '</td>' +
+            '<td class="mono">' + (row.status || 'ERR') + '</td>' +
+            '<td class="mono" style="color:' + latColor + ';"><b>' + row.ms + ' ms</b></td>' +
+            '<td><span class="pill ' + statusCls + '">' + (row.up ? 'UP' : 'DOWN') + '</span></td>' +
+          '</tr>';
+        }).join('');
+      })
+      .catch(function () {
+        if (tbody) tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#FCA5A5;padding:20px;">Failed to run endpoint probe.</td></tr>';
+      })
+      .finally(function () {
+        if (btn) { btn.disabled = false; btn.textContent = 'Run Live Check'; }
+      });
+  }
 </script>
 <script defer src="../shared/kmc_telemetry.js"></script>
 </body>

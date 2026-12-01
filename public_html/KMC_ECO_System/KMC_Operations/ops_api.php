@@ -270,16 +270,33 @@ try {
 
     if ($action === 'get_client_360') {
         $cid = (int)($_GET['client_id'] ?? 0);
-        if ($cid <= 0) ops_json_err('Invalid client ID.');
-        $st = $pdo->prepare("
-            SELECT c.*, COALESCE(et.full_name, ut.email, 'Unassigned') AS tl_name
-            FROM ops_clients c
-            LEFT JOIN users ut ON ut.id = c.assigned_tl_user_id
-            LEFT JOIN employees et ON et.user_id = ut.id
-            WHERE c.id = ? LIMIT 1
-        ");
-        $st->execute([$cid]);
-        $client = $st->fetch(PDO::FETCH_ASSOC);
+        $qCode = trim((string)($_GET['client_code'] ?? ''));
+        $qName = trim((string)($_GET['company_name'] ?? ''));
+        $client = null;
+        if ($cid > 0) {
+            $st = $pdo->prepare("
+                SELECT c.*, COALESCE(et.full_name, ut.email, 'Unassigned') AS tl_name
+                FROM ops_clients c
+                LEFT JOIN users ut ON ut.id = c.assigned_tl_user_id
+                LEFT JOIN employees et ON et.user_id = ut.id
+                WHERE c.id = ? LIMIT 1
+            ");
+            $st->execute([$cid]);
+            $client = $st->fetch(PDO::FETCH_ASSOC);
+        } elseif ($qCode !== '' || $qName !== '') {
+            $st = $pdo->prepare("
+                SELECT c.*, COALESCE(et.full_name, ut.email, 'Unassigned') AS tl_name
+                FROM ops_clients c
+                LEFT JOIN users ut ON ut.id = c.assigned_tl_user_id
+                LEFT JOIN employees et ON et.user_id = ut.id
+                WHERE (? <> '' AND LOWER(c.client_code) = LOWER(?))
+                   OR (? <> '' AND LOWER(c.name) = LOWER(?))
+                LIMIT 1
+            ");
+            $st->execute([$qCode, $qCode, $qName, $qName]);
+            $client = $st->fetch(PDO::FETCH_ASSOC);
+            if ($client) $cid = (int)$client['id'];
+        }
         if (!$client) ops_json_err('Client not found.', 404);
 
         $stE = $pdo->prepare("

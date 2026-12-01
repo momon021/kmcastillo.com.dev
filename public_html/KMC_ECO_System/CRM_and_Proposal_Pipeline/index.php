@@ -2907,7 +2907,14 @@ function kmc_mkt_status_badge(string $status): string {
               '</div>';
           }
         }
-        function openMktClient360(clientId) {
+        function switchMktC360Tab(paneId, btn) {
+          document.querySelectorAll('.mc360-pane').forEach(function(p) { p.style.display = (p.id === paneId) ? 'block' : 'none'; });
+          document.querySelectorAll('.mc360-tab').forEach(function(b) {
+            b.style.background = '#f1f5f9'; b.style.color = '#334155';
+          });
+          if (btn) { btn.style.background = '#1d4ed8'; btn.style.color = '#ffffff'; }
+        }
+        async function openMktClient360(clientId) {
           var c = (window.__MKT_CLIENTS_DATA || []).find(function(x) { return String(x.id) === String(clientId); });
           if (!c) return;
           var ov = document.getElementById('mktClient360Overlay');
@@ -2916,42 +2923,157 @@ function kmc_mkt_status_badge(string $status): string {
           var body = document.getElementById('mktC360Body');
           var si = normSvcInfo(c.contract_type);
           var sp = c.assigned_specialist || c.specialist_assigned || 'Kayla';
-          var props = (window.__MKT_PROPOSALS_DATA || []).filter(function(p) {
+          title.textContent = 'Client Dashboard — ' + (c.company_name || '');
+          sub.textContent = 'Loading live 360° profile across Marketing, Billing & Operations...';
+          body.innerHTML = '<div style="padding:28px;text-align:center;color:#64748b;">Loading full 6-tab Individual Client Dashboard...</div>';
+          ov.style.display = 'flex';
+
+          // Fetch live Operations / Billing / Collection / Documents data (same source as KMC Ops Client 360°)
+          var opsData = null;
+          try {
+            var q = 'action=get_client_360&client_code=' + encodeURIComponent(c.id || '') + '&company_name=' + encodeURIComponent(c.company_name || '');
+            var res = await fetch('../KMC_Operations/ops_api.php?' + q, { credentials: 'same-origin' });
+            var j = await res.json();
+            if (j && j.ok) opsData = j;
+          } catch (e) {}
+
+          var oc = (opsData && opsData.client) ? opsData.client : null;
+          var perms = (opsData && opsData.permissions) ? opsData.permissions : { can_view_billing: true };
+          var totals = (opsData && opsData.totals) ? opsData.totals : { billed: 0, collected: 0, outstanding: 0 };
+          var fmtMoney = function(v) { return '₱' + Number(v || 0).toLocaleString('en-PH', { minimumFractionDigits: 0, maximumFractionDigits: 2 }); };
+
+          var dispId     = (oc && oc.client_code) ? oc.client_code : (c.id || '—');
+          var dispStatus = (oc && oc.status) ? oc.status : (c.inquiry_status || 'Active');
+          var dispClass  = (oc && oc.business_type) ? (oc.business_type + (oc.vat_status ? ' — ' + oc.vat_status : '')) : (c.business_type || 'Corporate Client');
+          var dispTeam   = (oc && oc.tl_name && oc.tl_name !== 'Unassigned') ? oc.tl_name : sp;
+          var dispTin    = (oc && oc.tin) ? oc.tin : (c.tin || '—');
+          var dispRdo    = (oc && oc.rdo_code) ? oc.rdo_code : (c.rdo || '—');
+          var dispAddr   = (oc && oc.address) ? oc.address : (c.address || '—');
+          var dispContact = (oc && oc.contact_person) ? oc.contact_person : (c.contact_person || '—');
+          var dispChannels = [(oc && oc.contact_email) || c.email, (oc && oc.contact_phone) || c.phone, (oc && oc.client_gc_link) || ''].filter(Boolean).join(' · ') || '—';
+          var dispAcq    = (oc && oc.date_acquired) ? oc.date_acquired : (c.created_at || '—');
+          var dispTrade  = (oc && oc.trade_name) ? oc.trade_name : '—';
+          var dispSec    = (oc && oc.sec_dti_no) ? (oc.business_type + ' · ' + oc.sec_dti_no) : (c.business_type || '—');
+          var dispVat    = (oc && oc.vat_status) ? oc.vat_status : (String(c.business_type || '').indexOf('Non-VAT') !== -1 ? 'Non-VAT' : 'VAT Registered');
+
+          sub.textContent = dispId + ' · ' + dispClass + ' · Live synced with KMC Operations & Billing';
+
+          // Engagements: prefer live KMC Ops engagements, fallback to Marketing proposals
+          var opsEngs = (opsData && Array.isArray(opsData.engagements) && opsData.engagements.length) ? opsData.engagements : [];
+          var mktProps = (window.__MKT_PROPOSALS_DATA || []).filter(function(p) {
             return String(p.client_id || '') === String(c.id) || String(p.client_name || '').toLowerCase() === String(c.company_name || '').toLowerCase();
           });
-          title.textContent = c.company_name + ' — Company Profile 360°';
-          sub.textContent = (c.id || '') + ' · ' + (c.business_type || 'Client') + ' · Status: ' + (c.inquiry_status || 'New');
 
-          var propRows = props.length
-            ? props.map(function(p) {
-                return '<tr><td><b>' + mktEsc(p.ref_no || '') + '</b></td><td>' + mktEsc(p.scope_summary || p.contract_type || '') + '</td><td><b>₱' + Number(p.total_fee || 0).toLocaleString('en-PH') + '</b></td><td><span class="st-pill st-sent">' + mktEsc(p.status || 'Draft') + '</span></td><td>' + mktEsc(p.prepared_by || sp) + '</td></tr>';
+          var stageNames = {1:'Inquiry',2:'Assessment',3:'Proposal Review',4:'Follow-Up',5:'Engaged',6:'Billing & SOA',7:'Payment Verification',8:'Onboarding',9:'Service Execution',10:'Quality Review',11:'Delivery & Filing',12:'Archived'};
+
+          var engRows = '';
+          if (opsEngs.length) {
+            engRows = opsEngs.map(function(e) {
+              var feeLbl = fmtMoney(e.contract_fee) + (e.engagement_type === 'Monthly Retainer' || e.service_line === 'Monthly' ? '/month' : ' project');
+              return '<tr><td><b>' + mktEsc(e.ref_no) + '</b>' + (e.ops_ticket_no ? '<br><small style="color:#1d4ed8;font-weight:700;">🎫 ' + mktEsc(e.ops_ticket_no) + '</small>' : '') + '</td><td><b>' + mktEsc(e.title) + '</b><br><small style="color:#64748b;">' + mktEsc(e.service_line) + '</small></td><td><b>' + mktEsc(feeLbl) + '</b></td><td><span class="st-pill st-sent">' + mktEsc(stageNames[e.stage_no] || 'Active') + '</span></td></tr>';
+            }).join('');
+          } else if (mktProps.length) {
+            engRows = mktProps.map(function(p) {
+              return '<tr><td><b>' + mktEsc(p.ref_no || '') + '</b></td><td><b>' + mktEsc(p.scope_summary || p.contract_type || '') + '</b></td><td><b>' + fmtMoney(p.total_fee) + '</b></td><td><span class="st-pill st-sent">' + mktEsc(p.status || 'Proposal') + '</span></td></tr>';
+            }).join('');
+          } else {
+            engRows = '<tr><td colspan="4" style="text-align:center;color:#64748b;padding:18px;">No engagements or proposals recorded yet.</td></tr>';
+          }
+
+          var billingList = (opsData && Array.isArray(opsData.billing)) ? opsData.billing : [];
+          var billRows = billingList.length
+            ? billingList.map(function(b) {
+                return '<tr><td><b>' + mktEsc(b.soa_no) + '</b></td><td>' + mktEsc(b.description) + '</td><td>' + mktEsc(String(b.created_at || '').slice(0, 10)) + '</td><td><b>' + fmtMoney(b.total_fee) + '</b></td><td><span class="st-pill st-sent">' + mktEsc(b.payment_status || 'Unpaid') + '</span></td></tr>';
               }).join('')
-            : '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:16px;">No proposals generated for this company yet.</td></tr>';
+            : '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:18px;">No billing records yet.</td></tr>';
 
+          var colRows = billingList.length
+            ? billingList.map(function(b) {
+                var paid = Number(b.amount_paid || 0);
+                var bal = Math.max(0, Number(b.total_fee || 0) - paid);
+                return '<tr><td><b>' + mktEsc(b.or_reference || '—') + '</b></td><td>' + mktEsc(b.soa_no) + '</td><td>' + (b.paid_at ? mktEsc(String(b.paid_at).slice(0, 10)) : '<span style="color:#d97706;font-weight:700;">Pending</span>') + '</td><td style="color:#15803d;font-weight:700;">' + fmtMoney(paid) + '</td><td style="color:' + (bal > 0 ? '#dc2626' : '#64748b') + ';font-weight:700;">' + fmtMoney(bal) + '</td></tr>';
+              }).join('')
+            : '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:18px;">No collection records yet.</td></tr>';
+
+          var opsRows = opsEngs.length
+            ? opsEngs.map(function(e) {
+                var stLbl = stageNames[e.stage_no] || 'Active';
+                var nextAct = e.next_task_title || (Number(e.stage_no) < 8 ? 'Awaiting Billing Clearance' : (Number(e.stage_no) >= 12 ? 'Completed & Archived' : stLbl));
+                return '<tr><td><b>' + mktEsc(e.title) + '</b>' + (e.ops_ticket_no ? '<br><small style="color:#1d4ed8;font-weight:700;">🎫 ' + mktEsc(e.ops_ticket_no) + '</small>' : '') + '</td><td><b>' + mktEsc(e.service_line) + '</b><br><small style="color:#64748b;">' + mktEsc(e.assignee_name || 'Unassigned') + '</small></td><td>' + mktEsc(nextAct) + '</td><td><span class="st-pill st-sent">' + mktEsc(stLbl) + '</span></td></tr>';
+              }).join('')
+            : '<tr><td colspan="4" style="text-align:center;color:#64748b;padding:18px;">No active operations assigned yet.</td></tr>';
+
+          var docsList = (opsData && Array.isArray(opsData.documents)) ? opsData.documents : [];
+          var docRows = docsList.length
+            ? docsList.map(function(doc) {
+                var href = doc.url || doc.file_path || doc.external_url || '#';
+                return '<tr><td><b>' + mktEsc(doc.title) + '</b><br><small style="color:#64748b;">' + mktEsc(doc.category || '') + '</small></td><td>' + mktEsc(doc.service_line || 'Client Master') + '<br><small style="color:#64748b;">' + mktEsc(doc.source || 'Vault') + '</small></td><td>' + mktEsc(String(doc.created_at || 'Uploaded').slice(0, 10)) + '<br><small style="color:#64748b;">By: ' + mktEsc(doc.uploaded_by || 'System') + '</small></td><td><a class="btn btn-sm" style="background:#0284c7;" href="' + mktEsc(href) + '" target="_blank">Open ↗</a></td></tr>';
+              }).join('')
+            : '<tr><td colspan="4" style="text-align:center;color:#64748b;padding:18px;">No archived documents found for this client yet.</td></tr>';
+
+          var tabBtnStyle = 'padding:6px 11px;border-radius:7px;border:none;font-size:12px;font-weight:700;cursor:pointer;';
           body.innerHTML =
-            '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;background:#0f172a;color:#f8fafc;padding:12px 14px;border-radius:10px;margin-bottom:14px;">' +
-              '<div><small style="color:#94a3b8;font-size:10px;font-weight:800;">CLIENT ID</small><div style="font-weight:800;color:#60a5fa;">' + mktEsc(c.id || '—') + '</div></div>' +
-              '<div><small style="color:#94a3b8;font-size:10px;font-weight:800;">SERVICE TYPE</small><div style="font-weight:700;">' + mktEsc(si.disp) + '</div></div>' +
-              '<div><small style="color:#94a3b8;font-size:10px;font-weight:800;">SPECIALIST</small><div style="font-weight:700;color:#6ee7b7;">' + mktEsc(sp) + '</div></div>' +
-              '<div><small style="color:#94a3b8;font-size:10px;font-weight:800;">INQUIRY STATUS</small><div style="font-weight:700;">' + mktEsc(c.inquiry_status || 'New') + '</div></div>' +
+            '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;background:#0f172a;color:#f8fafc;padding:14px 16px;border-radius:12px;margin-bottom:14px;">' +
+              '<div><small style="color:#94a3b8;font-size:10px;font-weight:800;">CLIENT ID</small><div style="font-size:15px;font-weight:800;color:#60a5fa;margin-top:2px;">' + mktEsc(dispId) + '</div></div>' +
+              '<div><small style="color:#94a3b8;font-size:10px;font-weight:800;">STATUS</small><div style="margin-top:3px;"><span class="st-pill st-approved">' + mktEsc(String(dispStatus).toUpperCase()) + '</span></div></div>' +
+              '<div><small style="color:#94a3b8;font-size:10px;font-weight:800;">CLASSIFICATION</small><div style="font-size:12.5px;font-weight:700;margin-top:2px;">' + mktEsc(dispClass) + '</div></div>' +
+              '<div><small style="color:#94a3b8;font-size:10px;font-weight:800;">ASSIGNED TEAM</small><div style="font-size:13px;font-weight:700;color:#6ee7b7;margin-top:2px;">' + mktEsc(dispTeam) + '</div></div>' +
             '</div>' +
-            '<h4 style="margin:0 0 8px;font-size:13px;font-weight:800;color:#0f172a;">Company Profile</h4>' +
-            '<table class="mkt-table" style="margin-bottom:16px;"><tbody>' +
-              '<tr><td style="width:32%;font-weight:700;color:#475569;">Registered Business Name</td><td><b>' + mktEsc(c.company_name || '—') + '</b></td></tr>' +
-              '<tr><td style="font-weight:700;color:#475569;">Classification</td><td>' + mktEsc(c.business_type || '—') + '</td></tr>' +
-              '<tr><td style="font-weight:700;color:#475569;">TIN / RDO</td><td><b>' + mktEsc(c.tin || '—') + '</b> · ' + mktEsc(c.rdo || '—') + '</td></tr>' +
-              '<tr><td style="font-weight:700;color:#475569;">Primary Contact</td><td><b>' + mktEsc(c.contact_person || '—') + '</b></td></tr>' +
-              '<tr><td style="font-weight:700;color:#475569;">Email / Phone</td><td>' + mktEsc(c.email || '—') + ' · ' + mktEsc(c.phone || '—') + '</td></tr>' +
-              '<tr><td style="font-weight:700;color:#475569;">Business Address</td><td>' + mktEsc(c.address || '—') + '</td></tr>' +
-              '<tr><td style="font-weight:700;color:#475569;">Inquiry Source &amp; Date</td><td>' + mktEsc(c.source || '—') + ' · ' + mktEsc(c.created_at || '—') + '</td></tr>' +
-            '</tbody></table>' +
-            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:8px;">' +
-              '<h4 style="margin:0;font-size:13px;font-weight:800;color:#0f172a;">Proposals &amp; Engagements (' + props.length + ')</h4>' +
-              '<button type="button" class="btn btn-sm" onclick="closeMktClient360();launchProposalForClient(\'' + mktEsc(c.id) + '\',\'' + mktEsc(si.nature) + '\',\'' + mktEsc(si.disp) + '\',\'' + mktEsc(sp) + '\')">⚡ Generate New Proposal</button>' +
-            '</div>' +
-            '<table class="mkt-table"><thead><tr><th>Ref No</th><th>Scope / Service</th><th>Fee</th><th>Status</th><th>Specialist</th></tr></thead><tbody>' + propRows + '</tbody></table>';
 
-          ov.style.display = 'flex';
+            '<div style="display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid #e2e8f0;padding-bottom:10px;margin-bottom:14px;">' +
+              '<button type="button" class="mc360-tab" style="' + tabBtnStyle + 'background:#1d4ed8;color:#ffffff;" onclick="switchMktC360Tab(\'mc360Profile\',this)">Company Profile</button>' +
+              '<button type="button" class="mc360-tab" style="' + tabBtnStyle + 'background:#f1f5f9;color:#334155;" onclick="switchMktC360Tab(\'mc360Eng\',this)">Engagements (' + (opsEngs.length || mktProps.length) + ')</button>' +
+              (perms.can_view_billing ? '<button type="button" class="mc360-tab" style="' + tabBtnStyle + 'background:#f1f5f9;color:#334155;" onclick="switchMktC360Tab(\'mc360Bill\',this)">Billing History (' + billingList.length + ')</button>' : '') +
+              (perms.can_view_billing ? '<button type="button" class="mc360-tab" style="' + tabBtnStyle + 'background:#f1f5f9;color:#334155;" onclick="switchMktC360Tab(\'mc360Col\',this)">Collection History</button>' : '') +
+              '<button type="button" class="mc360-tab" style="' + tabBtnStyle + 'background:#f1f5f9;color:#334155;" onclick="switchMktC360Tab(\'mc360Ops\',this)">Operations &amp; Assignments</button>' +
+              '<button type="button" class="mc360-tab" style="' + tabBtnStyle + 'background:#f1f5f9;color:#334155;" onclick="switchMktC360Tab(\'mc360Docs\',this)">Client Documents (' + docsList.length + ')</button>' +
+            '</div>' +
+
+            '<div id="mc360Profile" class="mc360-pane">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:8px;">' +
+                '<h4 style="margin:0;font-size:13.5px;font-weight:800;color:#0f172a;">Company Profile</h4>' +
+                '<button type="button" class="btn btn-sm" onclick="closeMktClient360();launchProposalForClient(\'' + mktEsc(c.id) + '\',\'' + mktEsc(si.nature) + '\',\'' + mktEsc(si.disp) + '\',\'' + mktEsc(sp) + '\')">⚡ Generate New Proposal</button>' +
+              '</div>' +
+              '<table class="mkt-table"><thead><tr><th style="width:34%;">Field</th><th>Details</th></tr></thead><tbody>' +
+                '<tr><td style="font-weight:700;color:#475569;">Registered Business Name</td><td><b>' + mktEsc(c.company_name || '—') + '</b></td></tr>' +
+                '<tr><td style="font-weight:700;color:#475569;">Trade Name</td><td>' + mktEsc(dispTrade) + '</td></tr>' +
+                '<tr><td style="font-weight:700;color:#475569;">TIN / RDO</td><td><b>' + mktEsc(dispTin) + '</b> · ' + mktEsc(dispRdo) + '</td></tr>' +
+                '<tr><td style="font-weight:700;color:#475569;">SEC / DTI Registration</td><td>' + mktEsc(dispSec) + '</td></tr>' +
+                '<tr><td style="font-weight:700;color:#475569;">VAT Status</td><td>' + mktEsc(dispVat) + '</td></tr>' +
+                '<tr><td style="font-weight:700;color:#475569;">Business Address</td><td>' + mktEsc(dispAddr) + '</td></tr>' +
+                '<tr><td style="font-weight:700;color:#475569;">Primary Contact</td><td><b>' + mktEsc(dispContact) + '</b></td></tr>' +
+                '<tr><td style="font-weight:700;color:#475569;">Contact Channels</td><td>' + mktEsc(dispChannels) + '</td></tr>' +
+                '<tr><td style="font-weight:700;color:#475569;">Date Acquired</td><td>' + mktEsc(dispAcq) + '</td></tr>' +
+                '<tr><td style="font-weight:700;color:#475569;">Account Manager / Specialist</td><td><b>' + mktEsc(dispTeam) + '</b></td></tr>' +
+              '</tbody></table>' +
+            '</div>' +
+
+            '<div id="mc360Eng" class="mc360-pane" style="display:none;">' +
+              '<h4 style="margin:0 0 8px;font-size:13.5px;font-weight:800;">Engagements</h4>' +
+              '<table class="mkt-table"><thead><tr><th>Engagement ID</th><th>Service</th><th>Professional Fee</th><th>Status</th></tr></thead><tbody>' + engRows + '</tbody></table>' +
+            '</div>' +
+
+            '<div id="mc360Bill" class="mc360-pane" style="display:none;">' +
+              '<h4 style="margin:0 0 8px;font-size:13.5px;font-weight:800;">Billing History</h4>' +
+              '<table class="mkt-table"><thead><tr><th>Billing Ref.</th><th>Engagement</th><th>Date Billed</th><th>Amount</th><th>Status</th></tr></thead><tbody>' + billRows + '</tbody></table>' +
+              '<div style="margin-top:10px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:12px;"><b>Total Billed: ' + fmtMoney(totals.billed) + '</b> &bull; <span style="color:#64748b;">Live from Billing System.</span></div>' +
+            '</div>' +
+
+            '<div id="mc360Col" class="mc360-pane" style="display:none;">' +
+              '<h4 style="margin:0 0 8px;font-size:13.5px;font-weight:800;">Collection History</h4>' +
+              '<table class="mkt-table"><thead><tr><th>Receipt Ref.</th><th>Related Billing</th><th>Date Received</th><th>Payment</th><th>Balance</th></tr></thead><tbody>' + colRows + '</tbody></table>' +
+              '<div style="margin-top:10px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:12px;"><b style="color:#15803d;">Total Collected: ' + fmtMoney(totals.collected) + '</b> &bull; <b style="color:' + (totals.outstanding > 0 ? '#dc2626' : '#64748b') + ';">Outstanding: ' + fmtMoney(totals.outstanding) + '</b></div>' +
+            '</div>' +
+
+            '<div id="mc360Ops" class="mc360-pane" style="display:none;">' +
+              '<h4 style="margin:0 0 8px;font-size:13.5px;font-weight:800;">Operations &amp; Assignments</h4>' +
+              '<table class="mkt-table"><thead><tr><th>Engagement</th><th>Assigned Unit</th><th>Next Action</th><th>Progress</th></tr></thead><tbody>' + opsRows + '</tbody></table>' +
+            '</div>' +
+
+            '<div id="mc360Docs" class="mc360-pane" style="display:none;">' +
+              '<h4 style="margin:0 0 8px;font-size:13.5px;font-weight:800;">Client Documents</h4>' +
+              '<table class="mkt-table"><thead><tr><th>Document</th><th>Linked To</th><th>Status / Date</th><th>Action</th></tr></thead><tbody>' + docRows + '</tbody></table>' +
+            '</div>';
         }
         function closeMktClient360() {
           var ov = document.getElementById('mktClient360Overlay');

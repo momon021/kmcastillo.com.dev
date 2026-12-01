@@ -479,13 +479,13 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
       <img src="../../KMC%20Website/assets/images/KenLogo_white.png" alt="KMC">
       <div>
         <div class="ops-brand-title">KMC OPERATIONS</div>
-        <div class="ops-brand-sub">Accounting Practice Suite</div>
+        <div class="ops-brand-sub">Enterprise Operations Suite</div>
       </div>
       <button type="button" class="ops-sidebar-close" onclick="event.stopPropagation();closeOpsSidebar()">&times;</button>
     </a>
 
     <nav class="ops-nav">
-      <div class="ops-nav-group">Practice Overview</div>
+      <div class="ops-nav-group">Executive Overview</div>
       <button type="button" class="ops-nav-item active" data-view="view-dashboard" data-title="Operations Dashboard" data-sub="Customizable Department View · Client Lifecycle Pipeline">
         <span class="ops-nav-left"><span>📊</span><span>Dashboard</span></span>
       </button>
@@ -495,9 +495,6 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
       </button>
       <button type="button" class="ops-nav-item" data-view="view-clients" data-title="Client Portfolio (360°)" data-sub="Master Client Registry, Availed Services, Billing &amp; Transaction History">
         <span class="ops-nav-left"><span>🏢</span><span>Client Portfolio</span></span>
-      </button>
-      <button type="button" class="ops-nav-item" data-view="view-documents" data-title="Client Documents Vault" data-sub="Consolidated Files from Operations, Marketing, Billing &amp; Permanent Archive">
-        <span class="ops-nav-left"><span>📁</span><span>Client Documents</span></span>
       </button>
 
       <div class="ops-nav-group">Acquisition &amp; Billing</div>
@@ -534,6 +531,9 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
           <span class="ops-nav-badge" style="background:#334155;"><?=$deptCounts['Monthly']?></span>
         </button>
       <?php endif; ?>
+      <button type="button" class="ops-nav-item" data-view="view-documents" data-title="Document Archiving" data-sub="Consolidated Files from Operations, Marketing, Billing &amp; Permanent Archive">
+        <span class="ops-nav-left"><span>🗃️</span><span>Document Archiving</span></span>
+      </button>
 
       <div class="ops-nav-group">Governance &amp; Admin</div>
       <button type="button" class="ops-nav-item" data-view="view-reports" data-title="Reports &amp; Audit Trail" data-sub="Department KPIs, Collection Aging, HRIS Activity Log &amp; CSV Exports">
@@ -639,7 +639,7 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
         <div class="ops-hero-bar">
           <div>
             <h2>Welcome back, <?=ops_e($firstName)?></h2>
-            <p><?=date('l, F j, Y')?> · Practice Operations Overview across Marketing, Billing &amp; Service Delivery</p>
+            <p><?=date('l, F j, Y')?> · Enterprise Operations Overview across Marketing, Billing &amp; Service Delivery</p>
           </div>
           <div class="ops-hero-pills">
             <span class="ops-hero-pill">✅ <?=$clearedDeliveryCnt?> Cleared in Delivery</span>
@@ -1019,7 +1019,7 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
         <div class="ops-card">
           <div class="ops-card-head">
             <div>
-              <h2 class="ops-card-title">Consolidated Client Documents Vault (<?=count($documents)?> Files Across All Portals)</h2>
+              <h2 class="ops-card-title">Document Archiving Vault (<?=count($documents)?> Files Across All Portals)</h2>
               <p class="ops-card-sub">Unified archive pulling from Operations Vault, Marketing Portal (Contracts &amp; Proposals), Billing &amp; SOA (Invoices, ORs &amp; Dispatched SOAs), and Service Delivery</p>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">

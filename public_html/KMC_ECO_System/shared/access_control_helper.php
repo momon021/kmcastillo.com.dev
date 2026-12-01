@@ -13,7 +13,7 @@ if (!function_exists('kmc_ac_apps_catalog')) {
                 'key'   => 'operations',
                 'title' => 'KMC Operations',
                 'short' => 'Operations',
-                'line1' => 'Accounting Practice Management',
+                'line1' => 'Enterprise Operations Management',
                 'line2' => 'Audit, Tax, Monthly, Billing & Approvals',
                 'btn'   => 'Access Operations',
                 'url'   => '../KMC_Operations/index.php',

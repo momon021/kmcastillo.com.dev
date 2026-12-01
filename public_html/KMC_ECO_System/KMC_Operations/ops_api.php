@@ -793,7 +793,7 @@ try {
         ")->execute([$clientId, $engId, $serviceLine, $category, $title, $savedRelPath, $extUrl ?: null, $fileSize, $taxPeriod, $notes, (int)$me['id'], (string)$me['full_name']]);
 
         ops_log($pdo, $me, 'Upload Document', "Saved '{$title}' ({$category}, {$taxPeriod}) to Client Documents vault.", $clientId, $engId);
-        ops_json_ok(['message' => "Document '{$title}' archived in Client Documents."]);
+        ops_json_ok(['message' => "Document '{$title}' archived in Document Archiving."]);
     }
 
     if ($action === 'delete_document') {

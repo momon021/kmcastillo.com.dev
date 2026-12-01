@@ -161,7 +161,7 @@
       titleEl.textContent = activeBtn.getAttribute('data-title') || 'KMC Operations';
     }
     if (activeBtn && subEl) {
-      subEl.textContent = activeBtn.getAttribute('data-sub') || 'K.M. Castillo Tax & Accounting Services — Practice Management';
+      subEl.textContent = activeBtn.getAttribute('data-sub') || 'K.M. Castillo Tax & Accounting Services — Operations Management';
     }
     const sInp = document.getElementById('opsGlobalSearch');
     if (sInp) {
@@ -804,7 +804,7 @@
   });
 
   window.deleteOpsDoc = async (docId) => {
-    if (!confirm('Delete this document from Client Documents?')) return;
+    if (!confirm('Delete this document from Document Archiving?')) return;
     try {
       const data = await apiPost('delete_document', { doc_id: docId });
       toast(data.message);

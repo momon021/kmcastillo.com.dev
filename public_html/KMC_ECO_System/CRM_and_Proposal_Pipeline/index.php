@@ -191,7 +191,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     elseif ($act === 'create_proposal') {
         $clientId = trim($_POST['client_id'] ?? '');
         $nature = trim($_POST['nature'] ?? 'Tax Department (includes LOA and SEC)');
-        $contractType = trim($_POST['contract_type'] ?? 'Tax Department Proposal');
+        $rawContractTypes = $_POST['contract_types'] ?? [];
+        if (is_array($rawContractTypes) && !empty($rawContractTypes)) {
+            $cleanTypes = array_values(array_filter(array_map('trim', $rawContractTypes), fn($v) => $v !== ''));
+            $contractType = !empty($cleanTypes) ? implode(', ', $cleanTypes) : trim($_POST['contract_type'] ?? 'BIR Services');
+        } else {
+            $contractType = trim($_POST['contract_type'] ?? 'BIR Services');
+        }
         $codes = $_POST['service_codes'] ?? [];
         if (!is_array($codes) || empty($codes)) {
             $codes = ['PF-TAX-001'];
@@ -3113,7 +3119,7 @@ function kmc_mkt_status_badge(string $status): string {
       <div class="m-card">
         <div class="m-card-head">
           <h3>Automated Proposal Generator (Select Nature &amp; Scope &rarr; Auto PF &rarr; Official Proposal)</h3>
-          <span style="font-size:12px;color:#1e3a8a;font-weight:700;">Angel (Audit) &bull; Sheila (Monthly) &bull; Beyonce (SEC) &bull; Kayla (Tax/LOA)</span>
+          <span style="font-size:12px;color:#1e3a8a;font-weight:700;">Audit &bull; Tax Department &bull; Monthly Retainers</span>
         </div>
 
         <form method="post" id="proposalGenForm">
@@ -3122,12 +3128,10 @@ function kmc_mkt_status_badge(string $status): string {
 
           <div class="form-grid">
             <div class="f-group">
-              <label>1. Select Client from Inquiry Database *</label>
+              <label>1. Select Client *</label>
               <select name="client_id" id="genClientId" required>
                 <?php foreach ($store['clients'] as $c): ?>
-                  <option value="<?= htmlspecialchars($c['id'] ?? '') ?>">
-                    <?= htmlspecialchars($c['company_name'] ?? '') ?> — [<?= htmlspecialchars($c['source'] ?? $c['inquiry_source'] ?? 'Direct Referral') ?> &rarr; <?= htmlspecialchars($c['assigned_specialist'] ?? $c['specialist_assigned'] ?? 'Sheila') ?>]
-                  </option>
+                  <option value="<?= htmlspecialchars($c['id'] ?? '') ?>"><?= htmlspecialchars($c['company_name'] ?? '') ?></option>
                 <?php endforeach; ?>
               </select>
             </div>
@@ -3135,18 +3139,9 @@ function kmc_mkt_status_badge(string $status): string {
             <div class="f-group">
               <label>2. Nature of Proposal *</label>
               <select name="nature" id="genNature" required onchange="onNatureChange(this.value)">
-                <option value="Audit">Audit Contract</option>
-                <option value="Monthly">Monthly Retainers</option>
+                <option value="Audit">Audit</option>
                 <option value="Tax Department (includes LOA and SEC)" selected>Tax Department</option>
-              </select>
-            </div>
-
-            <div class="f-group">
-              <label>3. Service / Contract Type *</label>
-              <select name="contract_type" id="genContractType" onchange="onContractTypeChange(this.value)">
-                <option value="Audit Contract">Audit Contract</option>
-                <option value="Monthly Retainers">Monthly Retainers</option>
-                <option value="Tax Department" selected>Tax Department</option>
+                <option value="Monthly">Monthly Retainers</option>
               </select>
             </div>
 
@@ -3178,6 +3173,15 @@ function kmc_mkt_status_badge(string $status): string {
                 ?>
               </select>
             </div>
+
+            <div class="f-group" style="grid-column: 1 / -1;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                <label style="margin:0;">3. Specific Contract / Proposal Type * <span style="font-weight:500;color:#64748b;text-transform:none;">(Select one or multiple — options depend on Nature of Proposal)</span></label>
+                <span id="genContractTypeCount" style="font-size:11px;font-weight:700;color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe;padding:2px 9px;border-radius:999px;">1 selected</span>
+              </div>
+              <input type="hidden" name="contract_type" id="genContractType" value="BIR Services">
+              <div id="genContractTypesBox" style="display:flex;flex-wrap:wrap;gap:8px;padding:10px 12px;background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:10px;"></div>
+            </div>
           </div>
 
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
@@ -3203,9 +3207,9 @@ function kmc_mkt_status_badge(string $status): string {
               <button type="button" class="nature-pill-btn" id="btnFilterDisabled" onclick="filterScopeCards('DISABLED')" style="border-color:#f59e0b;color:#b45309;">Show All Disabled (<?= $cntDisabled ?>)</button>
               <input type="text" id="scopeCardSearch" placeholder="🔍 Search Service Code, Description or Price..." oninput="filterScopeCardsSearch(this.value)" style="padding:6px 12px;font-size:12px;border:1.5px solid #cbd5e1;border-radius:6px;width:265px;">
               <button type="button" class="nature-pill-btn active" id="btnFilterAll" onclick="filterScopeCards('ALL')">Show All Services (<?= $cntActiveAll ?>)</button>
-              <button type="button" class="nature-pill-btn" id="btnFilterAudit" onclick="filterScopeCards('Audit')">1. Audit (Angel) (<?= $cntAudit ?>)</button>
-              <button type="button" class="nature-pill-btn" id="btnFilterTax" onclick="filterScopeCards('Tax Department (includes LOA and SEC)')">2. Tax Dept / LOA / SEC (Kayla &amp; Beyonce) (<?= $cntTax ?>)</button>
-              <button type="button" class="nature-pill-btn" id="btnFilterMonthly" onclick="filterScopeCards('Monthly')">3. Monthly (Sheila) (<?= $cntMon ?>)</button>
+              <button type="button" class="nature-pill-btn" id="btnFilterAudit" onclick="filterScopeCards('Audit')">Audit (<?= $cntAudit ?>)</button>
+              <button type="button" class="nature-pill-btn" id="btnFilterTax" onclick="filterScopeCards('Tax Department (includes LOA and SEC)')">Tax Department (<?= $cntTax ?>)</button>
+              <button type="button" class="nature-pill-btn" id="btnFilterMonthly" onclick="filterScopeCards('Monthly')">Monthly Retainers (<?= $cntMon ?>)</button>
             </div>
           </div>
 
@@ -3234,7 +3238,10 @@ function kmc_mkt_status_badge(string $status): string {
                   <div style="font-size:11.5px;color:#475569;margin-top:3px;"><?= htmlspecialchars($pf['scope_of_work']) ?></div>
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;">
                     <div style="font-size:10.5px;color:#2563eb;font-weight:700;">
-                      Nature: <?= htmlspecialchars($pf['category']) ?> &bull; Specialist: <?= htmlspecialchars($pf['default_specialist'] ?? 'Marketing') ?> &bull; <?= htmlspecialchars($pf['billing_frequency']) ?>
+                      <?php
+                        $catClean = ($pf['category'] === 'Audit') ? 'Audit' : (($pf['category'] === 'Monthly') ? 'Monthly Retainers' : 'Tax Department');
+                      ?>
+                      Nature: <?= htmlspecialchars($catClean) ?> &bull; <?= htmlspecialchars($pf['billing_frequency']) ?>
                     </div>
                     <div style="display:flex;gap:5px;flex-shrink:0;">
                       <button type="button"
@@ -3409,9 +3416,9 @@ function kmc_mkt_status_badge(string $status): string {
           <h3>Proposal Monitoring Registry (3 Official Natures: Audit, Tax Department [LOA &amp; SEC], Monthly)</h3>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button type="button" class="nature-pill-btn active" onclick="filterMonitoringTable('ALL', this)">All Proposals (<?= count($store['proposals']) ?>)</button>
-            <button type="button" class="nature-pill-btn" onclick="filterMonitoringTable('Audit', this)">1. Audit (Angel)</button>
-            <button type="button" class="nature-pill-btn" onclick="filterMonitoringTable('Tax Department', this)">2. Tax Dept / LOA &amp; SEC (Kayla &amp; Beyonce)</button>
-            <button type="button" class="nature-pill-btn" onclick="filterMonitoringTable('Monthly', this)">3. Monthly (Sheila)</button>
+            <button type="button" class="nature-pill-btn" onclick="filterMonitoringTable('Audit', this)">Audit</button>
+            <button type="button" class="nature-pill-btn" onclick="filterMonitoringTable('Tax Department', this)">Tax Department</button>
+            <button type="button" class="nature-pill-btn" onclick="filterMonitoringTable('Monthly', this)">Monthly Retainers</button>
             <?php
               // MKT-G8: Dynamically extract available proposal years
               $availYears = [];
@@ -3506,10 +3513,10 @@ function kmc_mkt_status_badge(string $status): string {
             <div class="f-group">
               <label>Assigned Marketing Specialist</label>
               <select name="assigned_to">
-                <option value="Angel">Angel (Audit Contract)</option>
-                <option value="Sheila">Sheila (Monthly Retainers Contract)</option>
-                <option value="Beyonce">Beyonce (SEC Proposal)</option>
-                <option value="Kayla">Kayla (Tax Department Proposal)</option>
+                <option value="Angel">Angel</option>
+                <option value="Sheila">Sheila</option>
+                <option value="Beyonce">Beyonce</option>
+                <option value="Kayla">Kayla</option>
               </select>
             </div>
             <div class="f-group">
@@ -3949,10 +3956,10 @@ function kmc_mkt_status_badge(string $status): string {
               <div class="f-group">
                 <label>Contract / Proposal Sub-Type</label>
                 <select name="pf_sub_type">
-                  <option value="Audit Contract">Audit Contract (Angel)</option>
-                  <option value="Tax Department Proposal" selected>Tax Department Proposal (Kayla)</option>
-                  <option value="SEC Proposal">SEC Proposal (Beyonce)</option>
-                  <option value="Monthly Retainers Contract">Monthly Retainers Contract (Sheila)</option>
+                  <option value="Audit Contract">Audit Contract</option>
+                  <option value="Tax Department Proposal" selected>Tax Department Proposal</option>
+                  <option value="SEC Proposal">SEC Proposal</option>
+                  <option value="Monthly Retainers Contract">Monthly Retainers Contract</option>
                 </select>
               </div>
               <div class="f-group">
@@ -4330,19 +4337,92 @@ function applyScopeFilter() {
   if (cntEl) cntEl.textContent = visible;
 }
 
-function onNatureChange(natureVal) {
-  const cTypeSel = document.getElementById('genContractType');
-  const prepSel = document.getElementById('genPreparedBy');
-  if (natureVal === 'Audit') {
-    cTypeSel.value = 'Audit Contract';
-    prepSel.value = 'Angel';
-  } else if (natureVal === 'Monthly') {
-    cTypeSel.value = 'Monthly Retainers Contract';
-    prepSel.value = 'Sheila';
-  } else {
-    cTypeSel.value = 'Tax Department Proposal';
-    prepSel.value = 'Kayla';
+const KMC_CONTRACT_TYPES_BY_NATURE = {
+  'Audit': [
+    'Audit of Financial Statements',
+    'Audit and Annual ITR',
+    'Special Audit Engagement'
+  ],
+  'Tax Department (includes LOA and SEC)': [
+    'BIR Services',
+    'SEC Services',
+    'City Hall Services',
+    'DTI Services',
+    'LOA / Tax Assessment',
+    'Other Government Agencies'
+  ],
+  'Monthly': [
+    'Bookkeeping Only',
+    'Bookkeeping and Tax Compliance',
+    'Bookkeeping with Audit and ITR',
+    'Monthly Consultancy',
+    'Payroll Services'
+  ]
+};
+
+function renderContractTypesForNature(natureVal, preselectedList) {
+  const box = document.getElementById('genContractTypesBox');
+  if (!box) return;
+  const key = KMC_CONTRACT_TYPES_BY_NATURE[natureVal] ? natureVal : 'Tax Department (includes LOA and SEC)';
+  const opts = KMC_CONTRACT_TYPES_BY_NATURE[key];
+  let selSet = new Set();
+  if (Array.isArray(preselectedList) && preselectedList.length) {
+    preselectedList.forEach(s => { if (s) selSet.add(String(s).trim()); });
   }
+  const hasMatch = opts.some(o => selSet.has(o));
+  if (!hasMatch && opts.length) selSet = new Set([opts[0]]);
+
+  box.innerHTML = opts.map(opt => {
+    const isChk = selSet.has(opt);
+    const bg = isChk ? '#eff6ff' : '#ffffff';
+    const bdr = isChk ? '#2563eb' : '#cbd5e1';
+    const col = isChk ? '#1e3a8a' : '#334155';
+    return '<label class="ct-multi-pill" style="display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border-radius:8px;border:1.5px solid ' + bdr + ';background:' + bg + ';color:' + col + ';font-size:12.5px;font-weight:700;cursor:pointer;user-select:none;transition:all .15s;">'
+      + '<input type="checkbox" name="contract_types[]" value="' + opt.replace(/"/g, '&quot;') + '" ' + (isChk ? 'checked' : '') + ' onchange="syncSelectedContractTypes()" style="width:15px;height:15px;accent-color:#1d4ed8;margin:0;cursor:pointer;">'
+      + '<span>' + opt + '</span>'
+      + '</label>';
+  }).join('');
+  syncSelectedContractTypes();
+}
+
+function syncSelectedContractTypes() {
+  const box = document.getElementById('genContractTypesBox');
+  const hid = document.getElementById('genContractType');
+  const badge = document.getElementById('genContractTypeCount');
+  if (!box) return;
+  const checkedVals = [];
+  box.querySelectorAll('label.ct-multi-pill').forEach(lbl => {
+    const inp = lbl.querySelector('input[type="checkbox"]');
+    if (!inp) return;
+    if (inp.checked) {
+      checkedVals.push(inp.value);
+      lbl.style.background = '#eff6ff';
+      lbl.style.borderColor = '#2563eb';
+      lbl.style.color = '#1e3a8a';
+    } else {
+      lbl.style.background = '#ffffff';
+      lbl.style.borderColor = '#cbd5e1';
+      lbl.style.color = '#334155';
+    }
+  });
+  if (hid) hid.value = checkedVals.join(', ');
+  if (badge) {
+    badge.textContent = checkedVals.length + ' selected';
+    badge.style.background = checkedVals.length ? '#eff6ff' : '#fef2f2';
+    badge.style.color = checkedVals.length ? '#1d4ed8' : '#b91c1c';
+    badge.style.borderColor = checkedVals.length ? '#bfdbfe' : '#fecaca';
+  }
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+  const natSel = document.getElementById('genNature');
+  if (natSel) {
+    renderContractTypesForNature(natSel.value);
+  }
+});
+
+function onNatureChange(natureVal) {
+  renderContractTypesForNature(natureVal);
   filterScopeCards(natureVal);
   // Auto-check first matching active service in that Nature if none checked
   let anyChecked = document.querySelectorAll('#scopeCardsContainer .pf-service-chk:checked').length > 0;
@@ -4362,32 +4442,17 @@ function onNatureChange(natureVal) {
 
 function onContractTypeChange(contractType) {
   const natSel = document.getElementById('genNature');
-  const prepSel = document.getElementById('genPreparedBy');
-  if (contractType === 'Audit Contract') {
+  const ctLow = String(contractType || '').toLowerCase();
+  if (ctLow.includes('audit')) {
     natSel.value = 'Audit';
-    prepSel.value = 'Angel';
-  } else if (contractType === 'Monthly Retainers Contract') {
+  } else if (ctLow.includes('month') || ctLow.includes('bookkeeping') || ctLow.includes('payroll')) {
     natSel.value = 'Monthly';
-    prepSel.value = 'Sheila';
-  } else if (contractType === 'SEC Proposal') {
-    natSel.value = 'Tax Department (includes LOA and SEC)';
-    prepSel.value = 'Beyonce';
   } else {
     natSel.value = 'Tax Department (includes LOA and SEC)';
-    prepSel.value = 'Kayla';
   }
+  const parts = String(contractType || '').split(',').map(s => s.trim()).filter(Boolean);
+  renderContractTypesForNature(natSel.value, parts);
   filterScopeCards(natSel.value);
-  let checkedOne = false;
-  document.querySelectorAll('#scopeCardsContainer .service-chk-card').forEach(card => {
-    const chk = card.querySelector('.pf-service-chk');
-    const isDis = card.getAttribute('data-disabled') === '1';
-    if (!isDis && !chk.disabled && card.getAttribute('data-subtype') === contractType && !checkedOne) {
-      chk.checked = true;
-      checkedOne = true;
-    } else {
-      chk.checked = false;
-    }
-  });
   recalcProposalPF();
 }
 
@@ -4395,9 +4460,24 @@ function launchProposalForClient(clientId, natureVal, contractType, specialist) 
   switchMktTab('view-create-proposal');
   const cliSel = document.getElementById('genClientId');
   if (cliSel) cliSel.value = clientId;
-  onContractTypeChange(contractType);
+  const natSel = document.getElementById('genNature');
+  if (natSel && natureVal) {
+    natSel.value = natureVal;
+    const parts = String(contractType || '').split(',').map(s => s.trim()).filter(Boolean);
+    renderContractTypesForNature(natureVal, parts);
+    filterScopeCards(natureVal);
+  } else {
+    onContractTypeChange(contractType);
+  }
   const prepSel = document.getElementById('genPreparedBy');
-  if (prepSel && specialist) prepSel.value = specialist;
+  if (prepSel && specialist) {
+    for (const opt of prepSel.options) {
+      if (opt.value.toLowerCase() === String(specialist).toLowerCase() || opt.text.toLowerCase().includes(String(specialist).toLowerCase())) {
+        prepSel.value = opt.value;
+        break;
+      }
+    }
+  }
 }
 
 function filterMonitoringTable(natureSubstr, btnEl) {
@@ -5251,9 +5331,11 @@ window.prefillProposalForEdit = function(refNo) {
   }
   const natEl = document.getElementById('genNature') || document.querySelector('select[name="nature"]');
   if (natEl && rec.nature) natEl.value = rec.nature;
-  const ctEl = document.getElementById('genContractType') || document.querySelector('select[name="contract_type"]');
-  if (ctEl && rec.contract_type) ctEl.value = rec.contract_type;
-  const spEl = document.getElementById('genSpecialist') || document.querySelector('select[name="prepared_by"]');
+  if (typeof renderContractTypesForNature === 'function') {
+    const parts = String(rec.contract_type || '').split(',').map(s => s.trim()).filter(Boolean);
+    renderContractTypesForNature((natEl && natEl.value) || rec.nature || 'Tax Department (includes LOA and SEC)', parts);
+  }
+  const spEl = document.getElementById('genPreparedBy') || document.querySelector('select[name="prepared_by"]');
   if (spEl && rec.prepared_by) spEl.value = rec.prepared_by;
 
   const codeSet = new Set(rec.service_codes || []);

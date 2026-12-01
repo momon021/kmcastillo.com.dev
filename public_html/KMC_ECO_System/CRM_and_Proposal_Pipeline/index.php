@@ -127,8 +127,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
 
-                $contractType = trim($_POST['contract_type'] ?? 'Monthly Retainers Contract');
-                $routeInfo = $routingMap[$contractType] ?? $routingMap['Monthly Retainers Contract'];
+                $contractType = trim($_POST['contract_type'] ?? 'Monthly Retainers');
+                $contractNatureMap = [
+                    'Audit Contract'             => 'Audit',
+                    'Monthly Retainers'          => 'Monthly',
+                    'Monthly Retainers Contract' => 'Monthly',
+                    'Tax Department'             => 'Tax Department (includes LOA and SEC)',
+                    'Tax Department Proposal'    => 'Tax Department (includes LOA and SEC)',
+                    'SEC Proposal'               => 'Tax Department (includes LOA and SEC)',
+                ];
+                $assignedSpec = trim($_POST['assigned_specialist'] ?? 'Kayla');
+                $allowedSpecs = ['Kayla', 'Angel', 'Sheila', 'Beyonce'];
+                if (!in_array($assignedSpec, $allowedSpecs, true)) {
+                    $assignedSpec = 'Kayla';
+                }
 
                 $newClient = [
                     'id'                  => 'CLI-' . date('Y') . '-' . str_pad((string)(count($store['clients']) + 1), 3, '0', STR_PAD_LEFT),
@@ -138,7 +150,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'business_type'       => trim($_POST['business_type'] ?? 'Domestic Corporation (VAT)'),
                     'source'              => trim($_POST['source'] ?? 'Walk-in (Office Visit)'),
                     'contract_type'       => $contractType,
-                    'assigned_specialist' => $routeInfo['specialist'],
+                    'assigned_specialist' => $assignedSpec,
                     'contact_person'      => trim($_POST['contact_person'] ?? $company),
                     'email'               => trim($_POST['email'] ?? 'client@company.ph'),
                     'phone'               => trim($_POST['phone'] ?? '+63 917 000 0000'),
@@ -151,7 +163,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ];
                 array_unshift($store['clients'], $newClient);
                 kmc_mkt_save($store);
-                $flash = "Inquiry for [{$company}] ({$newClient['source']}) recorded and routed directly to [{$routeInfo['specialist']} — {$contractType}]!";
+                $flash = "Inquiry for [{$company}] ({$contractType}) recorded and assigned to [{$assignedSpec}]!";
             }
         }
     }
@@ -1716,7 +1728,112 @@ function kmc_mkt_status_badge(string $status): string {
         display: none;
       }
     }
-    /* COMPACT CLIENT INQUIRY FORM */
+    /* PROFESSIONAL CLIENT INQUIRY FORM & DIRECTORY */
+    .inq-kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .inq-kpi-box {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 14px 16px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    }
+    .inq-kpi-box small {
+      display: block;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #64748b;
+    }
+    .inq-kpi-box b {
+      display: block;
+      font-size: 24px;
+      font-weight: 800;
+      color: #0f172a;
+      margin-top: 4px;
+      line-height: 1.1;
+    }
+    .inq-pro-section {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 11px;
+      padding: 14px 16px;
+      margin-bottom: 14px;
+    }
+    .inq-pro-title {
+      font-size: 11.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #1e3a8a;
+      margin: 0 0 11px;
+      padding-bottom: 7px;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    .inq-pro-grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px 14px;
+    }
+    .inq-pro-grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px 14px;
+    }
+    .inq-pro-section .f-group label {
+      display: block;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #334155;
+      margin-bottom: 5px;
+    }
+    .inq-pro-section .f-group input[type="text"],
+    .inq-pro-section .f-group input[type="email"],
+    .inq-pro-section .f-group select {
+      width: 100%;
+      height: 38px;
+      padding: 0 11px;
+      border-radius: 8px;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      font-size: 13px;
+      color: #0f172a;
+      box-sizing: border-box;
+    }
+    .inq-pro-section .f-group input[type="file"] {
+      width: 100%;
+      font-size: 12px;
+      padding: 6px 8px;
+      border: 1px dashed #cbd5e1;
+      border-radius: 8px;
+      background: #ffffff;
+      box-sizing: border-box;
+    }
+    .inq-filter-bar {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .inq-filter-bar select {
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid #cbd5e1;
+      font-size: 12px;
+      font-weight: 700;
+      color: #0f172a;
+      background: #ffffff;
+    }
+    @media (max-width: 960px) {
+      .inq-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .inq-pro-grid-3, .inq-pro-grid-2 { grid-template-columns: 1fr; }
+    }
     .inq-compact-grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -2446,175 +2563,279 @@ function kmc_mkt_status_badge(string $status): string {
     </section>
 
     <!-- =====================================================================
-         TAB 2: CLIENT INQUIRIES (4 SOURCES -> DIRECT MARKETING SPECIALIST ROUTING)
+         TAB 2: CLIENT INQUIRIES (EXECUTIVE INTAKE & SPECIALIST ASSIGNMENT)
          ===================================================================== -->
+    <?php
+      $inqTotal = count($store['clients']);
+      $inqNewCnt = 0; $inqQualCnt = 0; $inqAuditCnt = 0; $inqMonthCnt = 0; $inqTaxCnt = 0;
+      foreach ($store['clients'] as $ic) {
+          $iqSt = $ic['inquiry_status'] ?? 'New';
+          if ($iqSt === 'Qualified') $inqQualCnt++; elseif ($iqSt === 'New') $inqNewCnt++;
+          $ict = strtolower((string)($ic['contract_type'] ?? ''));
+          if (strpos($ict, 'audit') !== false) $inqAuditCnt++;
+          elseif (strpos($ict, 'month') !== false) $inqMonthCnt++;
+          else $inqTaxCnt++;
+      }
+    ?>
     <section class="mkt-view <?= $activeTab === 'view-inquiries' ? 'active' : '' ?>" id="view-inquiries">
-      <div class="m-card" style="margin-bottom:18px;">
-        <div class="m-card-head">
-          <h3>Record Client Inquiry &amp; Auto-Route to Marketing Specialist</h3>
-          <span style="font-size:12px;color:#1e3a8a;font-weight:700;">Angel (Audit) &bull; Sheila (Monthly Retainers) &bull; Beyonce (SEC) &bull; Kayla (Tax Dept / LOA)</span>
+      <div class="inq-kpi-strip">
+        <div class="inq-kpi-box">
+          <small>Total Client Inquiries</small>
+          <b><?= $inqTotal ?></b>
         </div>
+        <div class="inq-kpi-box">
+          <small>New / For Qualification</small>
+          <b style="color:#1d4ed8;"><?= $inqNewCnt ?></b>
+        </div>
+        <div class="inq-kpi-box">
+          <small>Qualified Leads</small>
+          <b style="color:#15803d;"><?= $inqQualCnt ?></b>
+        </div>
+        <div class="inq-kpi-box">
+          <small>By Service Category</small>
+          <div style="font-size:12px;font-weight:700;color:#334155;margin-top:6px;">
+            Audit: <b style="display:inline;font-size:13px;color:#1d4ed8;"><?= $inqAuditCnt ?></b> &bull;
+            Monthly: <b style="display:inline;font-size:13px;color:#0f766e;"><?= $inqMonthCnt ?></b> &bull;
+            Tax: <b style="display:inline;font-size:13px;color:#b45309;"><?= $inqTaxCnt ?></b>
+          </div>
+        </div>
+      </div>
+
+      <div class="m-card" style="margin-bottom:20px;">
+        <div class="m-card-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div>
+            <h3 style="margin:0;">Record Client Inquiry</h3>
+            <div style="font-size:12px;color:#64748b;margin-top:2px;">Encode client details once and assign to any available Marketing Specialist</div>
+          </div>
+          <span style="font-size:11.5px;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;padding:4px 10px;border-radius:999px;font-weight:700;">Audit Contract &bull; Monthly Retainers &bull; Tax Department</span>
+        </div>
+
         <form method="post" enctype="multipart/form-data">
           <input type="hidden" name="mkt_action" value="add_client_inquiry">
           <input type="hidden" name="return_tab" value="view-inquiries">
 
-          <div class="inq-compact-grid">
-            <div class="f-group">
-              <label>Inquiry Source *</label>
-              <select name="source" required>
-                <option value="Walk-in (Office Visit)">Walk-in (Office Visit)</option>
-                <option value="Existing Client (Additional Service)">Existing Client (Additional Service)</option>
-                <option value="Client Referral">Client Referral</option>
-                <option value="Facebook Page / Social Media">Facebook Page / Social Media</option>
-              </select>
-            </div>
-            <div class="f-group">
-              <label>Contract / Proposal Routing *</label>
-              <select name="contract_type" required>
-                <option value="Audit Contract">Audit Contract &rarr; ANGEL</option>
-                <option value="Monthly Retainers Contract">Monthly Retainers &rarr; SHEILA</option>
-                <option value="SEC Proposal">SEC Proposal &rarr; BEYONCE</option>
-                <option value="Tax Department Proposal">Tax Dept / LOA &rarr; KAYLA</option>
-              </select>
-            </div>
-            <div class="f-group">
-              <label>Client / Company Name *</label>
-              <input type="text" name="company_name" required placeholder="e.g. SNS Construction & Supply OPC">
-            </div>
-            <div class="f-group">
-              <label>Business / Tax Classification</label>
-              <select name="business_type">
-                <option>Domestic Corporation (VAT)</option>
-                <option>One Person Corporation (VAT)</option>
-                <option>Sole Proprietorship (Non-VAT)</option>
-                <option>Sole Proprietorship (VAT)</option>
-                <option>Partnership / Professional</option>
-              </select>
-            </div>
-
-            <div class="f-group">
-              <label>BIR TIN</label>
-              <input type="text" name="tin" placeholder="000-000-000-000">
-            </div>
-            <div class="f-group">
-              <label>BIR RDO Code / Jurisdiction</label>
-              <input type="text" name="rdo" value="RDO 026 - Malabon/Navotas">
-            </div>
-            <div class="f-group">
-              <label>Contact Person</label>
-              <input type="text" name="contact_person" placeholder="Authorized Representative">
-            </div>
-            <div class="f-group">
-              <label>Client Email *</label>
-              <input type="email" name="email" required placeholder="client@company.com">
-            </div>
-
-            <div class="f-group">
-              <label>Phone / Viber Number</label>
-              <input type="text" name="phone" placeholder="+63 917 000 0000">
-            </div>
-            <div class="f-group">
-              <label>Registered Business Address</label>
-              <input type="text" name="address" placeholder="Street, Barangay, City">
-            </div>
-            <div class="f-group">
-              <label>Upload BIR COR (Form 2303)</label>
-              <input type="file" name="cor_file" accept=".pdf,.jpg,.jpeg,.png">
-            </div>
-            <div class="f-group">
-              <label>Upload SEC / Supporting Docs</label>
-              <input type="file" name="other_docs" accept=".pdf,.jpg,.jpeg,.png">
+          <!-- Section 1: Inquiry Routing & Specialist Assignment -->
+          <div class="inq-pro-section">
+            <div class="inq-pro-title">1. Inquiry Classification &amp; Specialist Assignment</div>
+            <div class="inq-pro-grid-3">
+              <div class="f-group">
+                <label>Inquiry Source *</label>
+                <select name="source" required>
+                  <option value="Walk-in (Office Visit)">Walk-in (Office Visit)</option>
+                  <option value="Existing Client (Additional Service)">Existing Client (Additional Service)</option>
+                  <option value="Client Referral">Client Referral</option>
+                  <option value="Facebook Page / Social Media">Facebook Page / Social Media</option>
+                </select>
+              </div>
+              <div class="f-group">
+                <label>Service / Contract Type *</label>
+                <select name="contract_type" required>
+                  <option value="Audit Contract">Audit Contract</option>
+                  <option value="Monthly Retainers">Monthly Retainers</option>
+                  <option value="Tax Department">Tax Department</option>
+                </select>
+              </div>
+              <div class="f-group">
+                <label>Marketing Specialist Assigned *</label>
+                <select name="assigned_specialist" required>
+                  <option value="Kayla">Kayla</option>
+                  <option value="Angel">Angel</option>
+                  <option value="Sheila">Sheila</option>
+                  <option value="Beyonce">Beyonce</option>
+                </select>
+              </div>
             </div>
           </div>
 
-          <div class="inq-actions">
-            <span style="font-size:11.5px;color:#64748b;">Fields marked <b>*</b> are required.</span>
-            <button type="submit" class="btn" style="padding:8px 16px;font-size:12.5px;">&#10010; Save Inquiry &amp; Route to Specialist</button>
+          <!-- Section 2: Company Profile -->
+          <div class="inq-pro-section">
+            <div class="inq-pro-title">2. Company / Client Profile</div>
+            <div class="inq-pro-grid-3">
+              <div class="f-group" style="grid-column: span 2;">
+                <label>Client / Company Name *</label>
+                <input type="text" name="company_name" required placeholder="e.g. SNS Construction & Supply OPC">
+              </div>
+              <div class="f-group">
+                <label>Business / Tax Classification</label>
+                <select name="business_type">
+                  <option>Domestic Corporation (VAT)</option>
+                  <option>One Person Corporation (VAT)</option>
+                  <option>Sole Proprietorship (Non-VAT)</option>
+                  <option>Sole Proprietorship (VAT)</option>
+                  <option>Partnership / Professional</option>
+                </select>
+              </div>
+              <div class="f-group">
+                <label>BIR TIN</label>
+                <input type="text" name="tin" placeholder="000-000-000-000">
+              </div>
+              <div class="f-group">
+                <label>BIR RDO Code / Jurisdiction</label>
+                <input type="text" name="rdo" value="RDO 026 - Malabon/Navotas">
+              </div>
+              <div class="f-group">
+                <label>Registered Business Address</label>
+                <input type="text" name="address" placeholder="Street, Barangay, City">
+              </div>
+            </div>
+          </div>
+
+          <!-- Section 3: Contact & Supporting Documents -->
+          <div class="inq-pro-section">
+            <div class="inq-pro-title">3. Contact Details &amp; Initial Documents</div>
+            <div class="inq-pro-grid-3" style="margin-bottom:12px;">
+              <div class="f-group">
+                <label>Contact Person</label>
+                <input type="text" name="contact_person" placeholder="Authorized Representative">
+              </div>
+              <div class="f-group">
+                <label>Client Email *</label>
+                <input type="email" name="email" required placeholder="client@company.com">
+              </div>
+              <div class="f-group">
+                <label>Phone / Viber Number</label>
+                <input type="text" name="phone" placeholder="+63 917 000 0000">
+              </div>
+            </div>
+            <div class="inq-pro-grid-2">
+              <div class="f-group">
+                <label>Upload BIR COR (Form 2303)</label>
+                <input type="file" name="cor_file" accept=".pdf,.jpg,.jpeg,.png">
+              </div>
+              <div class="f-group">
+                <label>Upload SEC / Supporting Docs</label>
+                <input type="file" name="other_docs" accept=".pdf,.jpg,.jpeg,.png">
+              </div>
+            </div>
+          </div>
+
+          <div class="inq-actions" style="display:flex;justify-content:space-between;align-items:center;padding-top:4px;">
+            <span style="font-size:12px;color:#64748b;">Fields marked <b>*</b> are required. Duplicate company names or TINs are automatically blocked.</span>
+            <button type="submit" class="btn" style="padding:10px 20px;font-size:13px;font-weight:700;">&#10010; Save Client Inquiry</button>
           </div>
         </form>
       </div>
 
       <div class="m-card">
-        <div class="m-card-head">
-          <h3>Active Client Inquiries &amp; Direct Specialist Routing (<?= count($store['clients']) ?> Clients)</h3>
+        <div class="m-card-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+          <div>
+            <h3 style="margin:0;">Active Client Inquiries (<?= count($store['clients']) ?> Clients)</h3>
+            <div style="font-size:12px;color:#64748b;margin-top:2px;">Filter by service category or assigned marketing specialist</div>
+          </div>
+          <div class="inq-filter-bar">
+            <select id="inqFilterService" onchange="filterInquiriesTable()">
+              <option value="">All Services</option>
+              <option value="audit">Audit Contract</option>
+              <option value="monthly">Monthly Retainers</option>
+              <option value="tax">Tax Department</option>
+            </select>
+            <select id="inqFilterSpec" onchange="filterInquiriesTable()">
+              <option value="">All Specialists</option>
+              <option value="kayla">Kayla</option>
+              <option value="angel">Angel</option>
+              <option value="sheila">Sheila</option>
+              <option value="beyonce">Beyonce</option>
+            </select>
+          </div>
         </div>
-        <table class="mkt-table searchable-table">
-          <thead>
-            <tr>
-              <th>Client ID</th>
-              <th>Company / Client Name</th>
-              <th>Inquiry Source</th>
-              <th>Assigned Contract &amp; Specialist</th>
-              <th>Contact &amp; Email</th>
-              <th>COR &amp; Docs</th>
-              <th>Next Step</th>
-            </tr>
-          </thead>
-          <tbody>
-            <?php foreach ($store['clients'] as $c):
-              $cType = $c['contract_type'] ?? 'Monthly Retainers Contract';
-              $rInfo = $routingMap[$cType] ?? $routingMap['Monthly Retainers Contract'];
-              $bType = $c['business_type'] ?? 'Corporate Client';
-              $cTin = $c['tin'] ?? 'N/A';
-              $cSrc = $c['source'] ?? $c['inquiry_source'] ?? 'Direct Referral';
-              $cSpec = $c['assigned_specialist'] ?? $c['specialist_assigned'] ?? $rInfo['specialist'];
-              $cPerson = $c['contact_person'] ?? $c['company_name'];
-              $cMail = $c['email'] ?? 'client@kmc.com';
-              $cCor = $c['cor_file'] ?? 'COR.pdf';
-              $cDocs = $c['other_docs'] ?? 'N/A';
-            ?>
+        <div style="overflow-x:auto;">
+          <table class="mkt-table searchable-table" id="activeInquiriesTable">
+            <thead>
               <tr>
-                <td><b><?= htmlspecialchars($c['id'] ?? '') ?></b></td>
-                <td>
-                  <b><?= htmlspecialchars($c['company_name'] ?? '') ?></b><br>
-                  <small style="color:#64748b;"><?= htmlspecialchars($bType) ?> &bull; <?= htmlspecialchars($cTin) ?></small>
-                </td>
-                <td><span class="st-pill st-sent"><?= htmlspecialchars($cSrc) ?></span></td>
-                <td>
-                  <b style="color:#1e3a8a;"><?= htmlspecialchars($cType) ?></b><br>
-                  <span style="font-size:11.5px;color:#15803d;font-weight:700;">👤 Assigned: <?= htmlspecialchars($cSpec) ?></span>
-                </td>
-                <td><?= htmlspecialchars($cPerson) ?><br><small style="color:#2563eb;"><?= htmlspecialchars($cMail) ?></small></td>
-                <td>
-                  <?php
-                    $cCorExists = ($cCor !== '' && $cCor !== 'COR.pdf' && is_file(KMC_MKT_UPLOAD_DIR . '/' . basename($cCor)));
-                    $cDocExists = ($cDocs !== '' && $cDocs !== 'N/A' && is_file(KMC_MKT_UPLOAD_DIR . '/' . basename($cDocs)));
-                  ?>
-                  <?php if ($cCorExists): ?>
-                    <a href="download_doc.php?file=<?= urlencode(basename($cCor)) ?>" target="_blank" style="font-size:11.5px;color:#15803d;font-weight:700;text-decoration:underline;">📄 <?= htmlspecialchars($cCor) ?></a>
-                  <?php else: ?>
-                    <span style="font-size:11px;color:#b45309;font-weight:700;">⏳ COR Pending Upload</span>
-                  <?php endif; ?>
-                  <br>
-                  <?php if ($cDocExists): ?>
-                    <a href="download_doc.php?file=<?= urlencode(basename($cDocs)) ?>" target="_blank" style="font-size:11px;color:#1d4ed8;text-decoration:underline;">📎 <?= htmlspecialchars($cDocs) ?></a>
-                  <?php else: ?>
-                    <small style="color:#64748b;">📎 No extra docs</small>
-                  <?php endif; ?>
-                </td>
-                <td>
-                  <div style="display:flex;flex-direction:column;gap:5px;">
-                    <button type="button" class="btn btn-sm" onclick="launchProposalForClient('<?= htmlspecialchars($c['id'] ?? '') ?>', '<?= htmlspecialchars($rInfo['nature']) ?>', '<?= htmlspecialchars($cType) ?>', '<?= htmlspecialchars($cSpec) ?>')">
-                      &#9889; Auto-Generate Proposal
-                    </button>
-                    <form method="post" style="display:flex;gap:4px;align-items:center;margin:0;">
-                      <input type="hidden" name="mkt_action" value="update_inquiry_status">
-                      <input type="hidden" name="return_tab" value="view-inquiries">
-                      <input type="hidden" name="client_id" value="<?= htmlspecialchars($c['id'] ?? '') ?>">
-                      <?php $qSt = $c['inquiry_status'] ?? 'New'; ?>
-                      <select name="inquiry_status" onchange="this.form.submit()" style="font-size:11px;padding:3px 6px;border-radius:5px;border:1px solid #cbd5e1;font-weight:700;background:<?= $qSt === 'Qualified' ? '#dcfce7' : ($qSt === 'Disqualified' ? '#fee2e2' : '#f8fafc') ?>;">
-                        <option value="New" <?= $qSt === 'New' ? 'selected' : '' ?>>Status: New</option>
-                        <option value="Qualified" <?= $qSt === 'Qualified' ? 'selected' : '' ?>>✓ Qualified</option>
-                        <option value="Disqualified" <?= $qSt === 'Disqualified' ? 'selected' : '' ?>>✕ Disqualified</option>
-                      </select>
-                    </form>
-                  </div>
-                </td>
+                <th style="white-space:nowrap;">Client ID</th>
+                <th>Company / Client</th>
+                <th>Inquiry Source</th>
+                <th>Service &amp; Specialist</th>
+                <th>Contact &amp; Email</th>
+                <th>COR &amp; Docs</th>
+                <th>Next Step</th>
               </tr>
-            <?php endforeach; ?>
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              <?php foreach ($store['clients'] as $c):
+                $cTypeRaw = $c['contract_type'] ?? 'Monthly Retainers';
+                $cTypeLow = strtolower((string)$cTypeRaw);
+                if (strpos($cTypeLow, 'audit') !== false) {
+                    $cTypeDisp = 'Audit Contract'; $cSvcKey = 'audit'; $cNatureVal = 'Audit';
+                } elseif (strpos($cTypeLow, 'month') !== false) {
+                    $cTypeDisp = 'Monthly Retainers'; $cSvcKey = 'monthly'; $cNatureVal = 'Monthly';
+                } else {
+                    $cTypeDisp = 'Tax Department'; $cSvcKey = 'tax'; $cNatureVal = 'Tax Department (includes LOA and SEC)';
+                }
+                $rInfo = $routingMap[$cTypeRaw] ?? ['specialist' => 'Kayla', 'nature' => $cNatureVal];
+                $bType = $c['business_type'] ?? 'Corporate Client';
+                $cTin = $c['tin'] ?? 'N/A';
+                $cSrc = $c['source'] ?? $c['inquiry_source'] ?? 'Direct Referral';
+                $cSpec = $c['assigned_specialist'] ?? $c['specialist_assigned'] ?? $rInfo['specialist'];
+                $cPerson = $c['contact_person'] ?? $c['company_name'];
+                $cMail = $c['email'] ?? 'client@kmc.com';
+                $cCor = $c['cor_file'] ?? '';
+                $cDocs = $c['other_docs'] ?? '';
+              ?>
+                <tr data-svc="<?= htmlspecialchars($cSvcKey) ?>" data-spec="<?= htmlspecialchars(strtolower((string)$cSpec)) ?>">
+                  <td style="white-space:nowrap;"><b style="color:#0f172a;"><?= htmlspecialchars($c['id'] ?? '') ?></b><br><small style="color:#94a3b8;"><?= htmlspecialchars($c['created_at'] ?? '') ?></small></td>
+                  <td>
+                    <b style="color:#0f172a;font-size:13px;"><?= htmlspecialchars($c['company_name'] ?? '') ?></b><br>
+                    <small style="color:#64748b;"><?= htmlspecialchars($bType) ?> &bull; <?= htmlspecialchars($cTin) ?></small>
+                  </td>
+                  <td><span class="st-pill st-sent" style="white-space:nowrap;"><?= htmlspecialchars($cSrc) ?></span></td>
+                  <td style="white-space:nowrap;">
+                    <b style="color:#1e3a8a;"><?= htmlspecialchars($cTypeDisp) ?></b><br>
+                    <span style="display:inline-block;margin-top:3px;font-size:11px;background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;padding:1px 8px;border-radius:999px;font-weight:700;">👤 <?= htmlspecialchars($cSpec) ?></span>
+                  </td>
+                  <td><b><?= htmlspecialchars($cPerson) ?></b><br><small style="color:#2563eb;"><?= htmlspecialchars($cMail) ?></small></td>
+                  <td style="white-space:nowrap;">
+                    <?php
+                      $cCorExists = ($cCor !== '' && $cCor !== 'COR.pdf' && is_file(KMC_MKT_UPLOAD_DIR . '/' . basename($cCor)));
+                      $cDocExists = ($cDocs !== '' && $cDocs !== 'N/A' && is_file(KMC_MKT_UPLOAD_DIR . '/' . basename($cDocs)));
+                    ?>
+                    <?php if ($cCorExists): ?>
+                      <a href="download_doc.php?file=<?= urlencode(basename($cCor)) ?>" target="_blank" style="font-size:11.5px;color:#15803d;font-weight:700;text-decoration:underline;">📄 COR Uploaded</a>
+                    <?php else: ?>
+                      <span style="font-size:11px;color:#b45309;font-weight:700;">⏳ COR Pending</span>
+                    <?php endif; ?>
+                    <br>
+                    <?php if ($cDocExists): ?>
+                      <a href="download_doc.php?file=<?= urlencode(basename($cDocs)) ?>" target="_blank" style="font-size:11px;color:#1d4ed8;text-decoration:underline;">📎 Supporting Doc</a>
+                    <?php else: ?>
+                      <small style="color:#94a3b8;">📎 No extra docs</small>
+                    <?php endif; ?>
+                  </td>
+                  <td style="white-space:nowrap;">
+                    <div style="display:flex;flex-direction:column;gap:5px;min-width:145px;">
+                      <button type="button" class="btn btn-sm" onclick="launchProposalForClient('<?= htmlspecialchars($c['id'] ?? '') ?>', '<?= htmlspecialchars($cNatureVal) ?>', '<?= htmlspecialchars($cTypeDisp) ?>', '<?= htmlspecialchars($cSpec) ?>')">
+                        &#9889; Generate Proposal
+                      </button>
+                      <form method="post" style="display:flex;gap:4px;align-items:center;margin:0;">
+                        <input type="hidden" name="mkt_action" value="update_inquiry_status">
+                        <input type="hidden" name="return_tab" value="view-inquiries">
+                        <input type="hidden" name="client_id" value="<?= htmlspecialchars($c['id'] ?? '') ?>">
+                        <?php $qSt = $c['inquiry_status'] ?? 'New'; ?>
+                        <select name="inquiry_status" onchange="this.form.submit()" style="width:100%;font-size:11px;padding:4px 6px;border-radius:6px;border:1px solid #cbd5e1;font-weight:700;background:<?= $qSt === 'Qualified' ? '#dcfce7' : ($qSt === 'Disqualified' ? '#fee2e2' : '#f8fafc') ?>;">
+                          <option value="New" <?= $qSt === 'New' ? 'selected' : '' ?>>Status: New</option>
+                          <option value="Qualified" <?= $qSt === 'Qualified' ? 'selected' : '' ?>>✓ Qualified</option>
+                          <option value="Disqualified" <?= $qSt === 'Disqualified' ? 'selected' : '' ?>>✕ Disqualified</option>
+                        </select>
+                      </form>
+                    </div>
+                  </td>
+                </tr>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        </div>
       </div>
+      <script>
+        function filterInquiriesTable() {
+          var svc = (document.getElementById('inqFilterService')?.value || '').toLowerCase();
+          var spc = (document.getElementById('inqFilterSpec')?.value || '').toLowerCase();
+          document.querySelectorAll('#activeInquiriesTable tbody tr').forEach(function(tr) {
+            var okSvc = !svc || (tr.getAttribute('data-svc') || '') === svc;
+            var okSpc = !spc || (tr.getAttribute('data-spec') || '').indexOf(spc) !== -1;
+            tr.style.display = (okSvc && okSpc) ? '' : 'none';
+          });
+        }
+      </script>
     </section>
 
     <!-- =====================================================================
@@ -2644,33 +2865,32 @@ function kmc_mkt_status_badge(string $status): string {
             </div>
 
             <div class="f-group">
-              <label>2. Nature of Proposal (3 Official Sources) *</label>
+              <label>2. Nature of Proposal *</label>
               <select name="nature" id="genNature" required onchange="onNatureChange(this.value)">
-                <option value="Audit">1. Audit (Angel — Audit Contract)</option>
-                <option value="Tax Department (includes LOA and SEC)" selected>2. Tax Department (includes LOA and SEC) (Kayla &amp; Beyonce)</option>
-                <option value="Monthly">3. Monthly (Sheila — Monthly Retainers Contract)</option>
+                <option value="Audit">Audit Contract</option>
+                <option value="Monthly">Monthly Retainers</option>
+                <option value="Tax Department (includes LOA and SEC)" selected>Tax Department</option>
               </select>
             </div>
 
             <div class="f-group">
-              <label>3. Specific Contract / Proposal Type *</label>
+              <label>3. Service / Contract Type *</label>
               <select name="contract_type" id="genContractType" onchange="onContractTypeChange(this.value)">
-                <option value="Audit Contract">Audit Contract (Angel)</option>
-                <option value="Tax Department Proposal" selected>Tax Department Proposal / LOA (Kayla)</option>
-                <option value="SEC Proposal">SEC Proposal (Beyonce)</option>
-                <option value="Monthly Retainers Contract">Monthly Retainers Contract (Sheila)</option>
+                <option value="Audit Contract">Audit Contract</option>
+                <option value="Monthly Retainers">Monthly Retainers</option>
+                <option value="Tax Department" selected>Tax Department</option>
               </select>
             </div>
 
             <div class="f-group">
-              <label>4. Assigned Marketing Specialist (HRIS-Linked)</label>
+              <label>4. Marketing Specialist Assigned</label>
               <select name="prepared_by" id="genPreparedBy">
                 <?php
                   $defaultSpecs = [
-                    'Angel'   => 'Angel — Audit Contract Specialist',
-                    'Sheila'  => 'Sheila — Monthly Retainers Specialist',
-                    'Beyonce' => 'Beyonce — SEC Proposal Specialist',
-                    'Kayla'   => 'Kayla — Tax Department Proposal Specialist',
+                    'Kayla'   => 'Kayla',
+                    'Angel'   => 'Angel',
+                    'Sheila'  => 'Sheila',
+                    'Beyonce' => 'Beyonce',
                   ];
                   $listedNames = [];
                   foreach ($hrisStaffList as $hs) {

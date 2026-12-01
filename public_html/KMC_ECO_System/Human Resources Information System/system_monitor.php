@@ -813,6 +813,176 @@ if ($diskUsedPct >= 85) {
     $systemAlerts[] = ['level' => 'err', 'msg' => "High disk usage: {$diskUsedPct}% used on server volume.", 'tab' => 'health'];
 }
 
+// 6. Per-User Support & Incident Investigation Directory + Timeline
+$selectedUser = trim((string)($_GET['user'] ?? ''));
+$userSearchQ  = trim((string)($_GET['uq'] ?? ''));
+$userTypeFlt  = (string)($_GET['utype'] ?? 'all');
+if (!in_array($userTypeFlt, ['all', 'audit', 'errors', 'telemetry'], true)) {
+    $userTypeFlt = 'all';
+}
+
+$userDirectory = [];
+$addDirUser = function (string $key, array $info) use (&$userDirectory): void {
+    $norm = strtolower(trim($key));
+    if ($norm === '' || $norm === 'system' || $norm === 'visitor') return;
+    if (!isset($userDirectory[$norm])) {
+        $userDirectory[$norm] = [
+            'name'        => $info['name'] ?? $key,
+            'identifier'  => $info['identifier'] ?? $key,
+            'role'        => $info['role'] ?? 'User',
+            'source'      => $info['source'] ?? 'Portal',
+            'audit_cnt'   => 0,
+            'event_cnt'   => 0,
+            'error_cnt'   => 0,
+            'apps'        => [],
+            'last_seen'   => $info['last_seen'] ?? '',
+            'device'      => $info['device'] ?? '-',
+        ];
+    } else {
+        if (!empty($info['role']) && $userDirectory[$norm]['role'] === 'User') $userDirectory[$norm]['role'] = $info['role'];
+        if (!empty($info['last_seen']) && $info['last_seen'] > $userDirectory[$norm]['last_seen']) $userDirectory[$norm]['last_seen'] = $info['last_seen'];
+        if (!empty($info['device']) && $userDirectory[$norm]['device'] === '-') $userDirectory[$norm]['device'] = $info['device'];
+    }
+};
+
+// Seed directory from Ecosystem users
+try {
+    foreach ($pdo->query("SELECT u.email, u.role, u.last_login_at, COALESCE(e.full_name, u.email) AS full_name FROM users u LEFT JOIN employees e ON e.user_id = u.id ORDER BY u.last_login_at DESC LIMIT 120")->fetchAll(PDO::FETCH_ASSOC) as $eu) {
+        $addDirUser((string)$eu['full_name'], [
+            'name' => (string)$eu['full_name'], 'identifier' => (string)$eu['email'],
+            'role' => strtoupper((string)$eu['role']), 'source' => 'Ecosystem', 'last_seen' => (string)($eu['last_login_at'] ?? ''),
+        ]);
+    }
+} catch (Throwable $e) {}
+
+// Seed directory from Tire Inventory users
+if ($dbTire['ok'] && $dbTire['pdo'] instanceof PDO) {
+    try {
+        foreach ($dbTire['pdo']->query("SELECT username, name, role, access_type FROM users ORDER BY id ASC LIMIT 120")->fetchAll(PDO::FETCH_ASSOC) as $tuRow) {
+            $nm = trim((string)($tuRow['name'] ?: $tuRow['username']));
+            $addDirUser($nm, [
+                'name' => $nm, 'identifier' => (string)$tuRow['username'],
+                'role' => (string)($tuRow['access_type'] ?: $tuRow['role']), 'source' => 'Tire Inventory',
+            ]);
+        }
+    } catch (Throwable $e) {}
+}
+
+// Aggregate audit counts & apps from unifiedLogs
+foreach ($unifiedLogs as $lg) {
+    $actor = trim((string)$lg['actor']);
+    if ($actor === '' || $actor === 'System' || $actor === 'Visitor') continue;
+    $addDirUser($actor, ['name' => $actor, 'identifier' => $actor, 'last_seen' => $lg['ts']]);
+    $nk = strtolower($actor);
+    if (isset($userDirectory[$nk])) {
+        $userDirectory[$nk]['audit_cnt']++;
+        $userDirectory[$nk]['apps'][$lg['app']] = true;
+        if ($lg['ts'] > $userDirectory[$nk]['last_seen']) $userDirectory[$nk]['last_seen'] = $lg['ts'];
+    }
+}
+
+// Aggregate telemetry counts & JS error counts per user
+try {
+    $stUserTel = $pdo->query("
+        SELECT user_name,
+               COUNT(*) AS ev_cnt,
+               SUM(CASE WHEN event_name = 'js_error' THEN 1 ELSE 0 END) AS err_cnt,
+               GROUP_CONCAT(DISTINCT app_key SEPARATOR ',') AS apps,
+               MAX(CONCAT(device_type, ' · ', browser)) AS dev,
+               MAX(created_at) AS last_ts
+        FROM kmc_analytics_events
+        WHERE user_name IS NOT NULL AND user_name <> ''
+        GROUP BY user_name
+        ORDER BY last_ts DESC LIMIT 120
+    ");
+    foreach ($stUserTel ? $stUserTel->fetchAll(PDO::FETCH_ASSOC) : [] as $ut) {
+        $un = trim((string)$ut['user_name']);
+        $addDirUser($un, ['name' => $un, 'identifier' => $un, 'last_seen' => (string)$ut['last_ts'], 'device' => (string)$ut['dev']]);
+        $nk = strtolower($un);
+        if (isset($userDirectory[$nk])) {
+            $userDirectory[$nk]['event_cnt'] += (int)$ut['ev_cnt'];
+            $userDirectory[$nk]['error_cnt'] += (int)$ut['err_cnt'];
+            foreach (explode(',', (string)$ut['apps']) as $ak) {
+                if ($ak !== '') $userDirectory[$nk]['apps'][$ak] = true;
+            }
+            if ((string)$ut['last_ts'] > $userDirectory[$nk]['last_seen']) $userDirectory[$nk]['last_seen'] = (string)$ut['last_ts'];
+            if (!empty($ut['dev'])) $userDirectory[$nk]['device'] = (string)$ut['dev'];
+        }
+    }
+} catch (Throwable $e) {}
+
+$userDirList = array_values($userDirectory);
+usort($userDirList, fn($a, $b) => strcmp($b['last_seen'], $a['last_seen']));
+
+if ($userSearchQ !== '') {
+    $uqLow = strtolower($userSearchQ);
+    $userDirList = array_values(array_filter($userDirList, function ($row) use ($uqLow) {
+        return strpos(strtolower($row['name'] . ' ' . $row['identifier'] . ' ' . $row['role'] . ' ' . $row['source']), $uqLow) !== false;
+    }));
+}
+
+// Build selected user's full chronological investigation timeline
+$userTimeline = [];
+$userStats = ['total' => 0, 'audit' => 0, 'errors' => 0, 'telemetry' => 0, 'last_ip' => '-', 'last_device' => '-', 'last_seen' => '-'];
+if ($selectedUser !== '') {
+    $selLow = strtolower($selectedUser);
+    foreach ($unifiedLogs as $lg) {
+        if (strpos(strtolower($lg['actor']), $selLow) !== false || strpos(strtolower($lg['details']), $selLow) !== false) {
+            $userTimeline[] = [
+                'ts' => $lg['ts'], 'kind' => 'audit', 'app' => $lg['app'],
+                'event' => $lg['action'], 'details' => $lg['details'],
+                'ip' => $lg['ip'], 'device' => $lg['source'],
+            ];
+            $userStats['audit']++;
+            if ($userStats['last_ip'] === '-' && $lg['ip'] !== '' && $lg['ip'] !== '-') $userStats['last_ip'] = $lg['ip'];
+        }
+    }
+    try {
+        $stUT = $pdo->prepare("
+            SELECT event_name, app_key, page_path, element_label, device_type, browser, ip_address, meta_json, created_at
+            FROM kmc_analytics_events
+            WHERE LOWER(COALESCE(user_name, '')) LIKE ?
+            ORDER BY id DESC LIMIT 200
+        ");
+        $stUT->execute(['%' . $selLow . '%']);
+        foreach ($stUT->fetchAll(PDO::FETCH_ASSOC) as $ev) {
+            $isErr = ($ev['event_name'] === 'js_error');
+            $kind = $isErr ? 'errors' : 'telemetry';
+            $det = trim(($ev['element_label'] ? $ev['element_label'] . ' — ' : '') . (string)$ev['page_path']);
+            if ($ev['event_name'] === 'page_perf' && !empty($ev['meta_json'])) {
+                $pm = json_decode((string)$ev['meta_json'], true);
+                if (is_array($pm) && !empty($pm['load_ms'])) $det .= ' (Load: ' . (int)$pm['load_ms'] . 'ms)';
+            }
+            $devStr = trim((string)$ev['device_type'] . ' · ' . (string)$ev['browser']);
+            $userTimeline[] = [
+                'ts' => (string)$ev['created_at'], 'kind' => $kind, 'app' => (string)$ev['app_key'],
+                'event' => (string)$ev['event_name'], 'details' => $det,
+                'ip' => (string)($ev['ip_address'] ?: '-'), 'device' => $devStr,
+            ];
+            if ($isErr) $userStats['errors']++; else $userStats['telemetry']++;
+            if ($userStats['last_device'] === '-' && $devStr !== '') $userStats['last_device'] = $devStr;
+            if ($userStats['last_ip'] === '-' && !empty($ev['ip_address'])) $userStats['last_ip'] = (string)$ev['ip_address'];
+        }
+    } catch (Throwable $e) {}
+
+    usort($userTimeline, fn($a, $b) => strcmp($b['ts'], $a['ts']));
+    $userStats['total'] = count($userTimeline);
+    if (!empty($userTimeline)) $userStats['last_seen'] = $userTimeline[0]['ts'];
+
+    // Export User Timeline CSV
+    if (!empty($_GET['export']) && $_GET['export'] === 'user_csv') {
+        header('Content-Type: text/csv; charset=UTF-8');
+        header('Content-Disposition: attachment; filename="kmc_user_timeline_' . preg_replace('/[^a-zA-Z0-9_-]/', '_', $selectedUser) . '_' . date('Ymd_His') . '.csv"');
+        $out = fopen('php://output', 'w');
+        fputcsv($out, ['Timestamp', 'Category', 'Application', 'Event / Action', 'Details', 'IP Address', 'Device / Source']);
+        foreach ($userTimeline as $tl) {
+            fputcsv($out, [$tl['ts'], strtoupper($tl['kind']), $appMeta[$tl['app']]['label'] ?? $tl['app'], $tl['event'], $tl['details'], $tl['ip'], $tl['device']]);
+        }
+        fclose($out);
+        exit;
+    }
+}
+
 $ecoTables = [];
 try {
     $dbCur = (string)$pdo->query('SELECT DATABASE()')->fetchColumn();
@@ -1143,8 +1313,8 @@ function mon_url(array $override = []): string {
       </a>
       <a class="rail-link <?= $activeTab === 'profiles' ? 'active' : '' ?>" href="<?= e(mon_url(['tab' => 'profiles'])) ?>">
         <svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-        <span>Profiles</span>
-        <span class="rail-count"><?= count($profiles) ?></span>
+        <span>Per-User Lookup</span>
+        <span class="rail-count"><?= count($userDirList) ?></span>
       </a>
 
       <div class="rail-group">System Monitoring</div>
@@ -1436,31 +1606,105 @@ function mon_url(array $override = []): string {
         </div>
 
       <?php elseif ($activeTab === 'profiles'): ?>
-        <div class="card">
-          <div class="card-head"><h2>Active User &amp; Visitor Profiles (<?= e(strtoupper($range)) ?>)</h2><span class="pill"><?= count($profiles) ?> profiles</span></div>
-          <div class="table-scroll">
-            <table>
-              <thead><tr><th>Profile</th><th>Apps Visited</th><th>Total Events</th><th>Device / Browser</th><th>Last Seen</th></tr></thead>
-              <tbody>
-                <?php if (empty($profiles)): ?>
-                  <tr><td colspan="5" style="text-align:center;color:var(--subtle);padding:26px;">No profile sessions recorded yet.</td></tr>
-                <?php else: foreach ($profiles as $pr): ?>
-                  <tr>
-                    <td><b><?= e($pr['profile_name']) ?></b></td>
-                    <td>
-                      <?php foreach (explode(',', (string)$pr['app_list']) as $ak): if ($ak === '') continue; $am = $appMeta[$ak] ?? ['label' => $ak, 'color' => '#A1A1AA']; ?>
-                        <span class="pill" style="color:<?= e($am['color']) ?>;margin-right:4px;"><?= e($am['label']) ?></span>
-                      <?php endforeach; ?>
-                    </td>
-                    <td><b><?= number_format((int)$pr['total_events']) ?></b></td>
-                    <td style="color:var(--muted);"><?= e($pr['device_type'] . ' · ' . $pr['browser']) ?></td>
-                    <td class="mono" style="color:var(--muted);"><?= e($pr['last_seen']) ?></td>
-                  </tr>
-                <?php endforeach; endif; ?>
-              </tbody>
-            </table>
+        <?php if ($selectedUser !== ''): ?>
+          <!-- Per-User Incident & Support Investigation View -->
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <a class="btn" href="<?= e(mon_url(['tab' => 'profiles'])) ?>">&larr; All Users</a>
+              <h2 style="margin:0;font-size:17px;">User Timeline: <span style="color:#60A5FA;"><?= e($selectedUser) ?></span></h2>
+            </div>
+            <a class="btn btn-primary" href="?tab=profiles&amp;user=<?= urlencode($selectedUser) ?>&amp;export=user_csv">Export User Timeline CSV</a>
           </div>
-        </div>
+
+          <section class="op-metrics" style="grid-template-columns:repeat(5,1fr);">
+            <div class="op-metric"><label>Total Recorded Events</label><div class="num-row"><span class="num"><?= number_format($userStats['total']) ?></span></div></div>
+            <div class="op-metric"><label>Audit Actions</label><div class="num-row"><span class="num"><?= number_format($userStats['audit']) ?></span></div></div>
+            <div class="op-metric"><label>JS Errors Hit</label><div class="num-row"><span class="num" style="color:<?= $userStats['errors'] > 0 ? '#F87171' : '#10B981' ?>;"><?= number_format($userStats['errors']) ?></span></div></div>
+            <div class="op-metric"><label>Last Seen</label><div class="num-row"><span class="num mono" style="font-size:13px;"><?= e($userStats['last_seen']) ?></span></div></div>
+            <div class="op-metric"><label>Last IP / Device</label><div class="num-row"><span class="num mono" style="font-size:12px;"><?= e($userStats['last_ip']) ?></span></div><div style="font-size:11px;color:var(--subtle);margin-top:2px;"><?= e($userStats['last_device']) ?></div></div>
+          </section>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>Full Activity &amp; Error Timeline</h2>
+              <div class="seg">
+                <?php foreach (['all' => 'All (' . $userStats['total'] . ')', 'audit' => 'Audit (' . $userStats['audit'] . ')', 'errors' => 'Errors (' . $userStats['errors'] . ')', 'telemetry' => 'Pages & Clicks (' . $userStats['telemetry'] . ')'] as $fk => $fl): ?>
+                  <a class="<?= $userTypeFlt === $fk ? 'active' : '' ?>" href="?tab=profiles&amp;range=<?= e($range) ?>&amp;app=<?= e($scopeApp) ?>&amp;user=<?= urlencode($selectedUser) ?>&amp;utype=<?= e($fk) ?>"><?= e($fl) ?></a>
+                <?php endforeach; ?>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th>Timestamp</th><th>Type</th><th>App</th><th>Action / Event</th><th>Details</th><th>IP / Device</th></tr></thead>
+                <tbody>
+                  <?php
+                    $shownTl = array_values(array_filter($userTimeline, fn($r) => $userTypeFlt === 'all' || $r['kind'] === $userTypeFlt));
+                    if (empty($shownTl)):
+                  ?>
+                    <tr><td colspan="6" style="text-align:center;color:var(--subtle);padding:26px;">No matching events recorded for this user yet.</td></tr>
+                  <?php else: foreach (array_slice($shownTl, 0, 200) as $tl):
+                    $am = $appMeta[$tl['app']] ?? ['label' => $tl['app'], 'color' => '#A1A1AA'];
+                    $kCls = $tl['kind'] === 'errors' ? 'err' : ($tl['kind'] === 'audit' ? 'ok' : '');
+                  ?>
+                    <tr>
+                      <td class="mono" style="color:var(--muted);white-space:nowrap;"><?= e($tl['ts']) ?></td>
+                      <td><span class="pill <?= $kCls ?>"><?= e(strtoupper($tl['kind'])) ?></span></td>
+                      <td><span class="pill" style="color:<?= e($am['color']) ?>;border-color:<?= e($am['color']) ?>44;"><?= e($am['label']) ?></span></td>
+                      <td style="font-weight:600;<?= $tl['kind']==='errors'?'color:#FCA5A5;':'' ?>"><?= e($tl['event']) ?></td>
+                      <td style="color:var(--muted);max-width:340px;word-break:break-word;"><?= e($tl['details']) ?></td>
+                      <td class="mono" style="color:var(--subtle);font-size:11px;"><?= e($tl['ip']) ?><br><?= e($tl['device']) ?></td>
+                    </tr>
+                  <?php endforeach; endif; ?>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+        <?php else: ?>
+          <!-- Searchable Per-User Directory -->
+          <div class="card">
+            <div class="card-head">
+              <h2>Per-User Activity &amp; Incident Lookup</h2>
+              <span class="pill"><?= count($userDirList) ?> users across all apps</span>
+            </div>
+            <form method="get" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+              <input type="hidden" name="tab" value="profiles">
+              <input type="hidden" name="range" value="<?= e($range) ?>">
+              <input type="hidden" name="app" value="<?= e($scopeApp) ?>">
+              <input class="input" type="text" name="uq" value="<?= e($userSearchQ) ?>" placeholder="Search user by name, email, username, or role (e.g. when someone reports an issue)..." style="flex:1;min-width:260px;">
+              <button class="btn btn-primary" type="submit">Search User</button>
+              <?php if ($userSearchQ !== ''): ?><a class="btn" href="<?= e(mon_url(['tab' => 'profiles'])) ?>">Reset</a><?php endif; ?>
+            </form>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th>User</th><th>Role / System</th><th>Apps Used</th><th>Audit Actions</th><th>Page/Click Events</th><th>JS Errors</th><th>Last Seen</th><th>Action</th></tr></thead>
+                <tbody>
+                  <?php if (empty($userDirList)): ?>
+                    <tr><td colspan="8" style="text-align:center;color:var(--subtle);padding:26px;">No matching users found.</td></tr>
+                  <?php else: foreach (array_slice($userDirList, 0, 80) as $ur): ?>
+                    <tr>
+                      <td>
+                        <b><?= e($ur['name']) ?></b>
+                        <?php if ($ur['identifier'] !== $ur['name']): ?><br><small class="mono" style="color:var(--subtle);"><?= e($ur['identifier']) ?></small><?php endif; ?>
+                      </td>
+                      <td><span class="pill"><?= e($ur['role']) ?></span> <small style="color:var(--subtle);"><?= e($ur['source']) ?></small></td>
+                      <td>
+                        <?php foreach (array_keys($ur['apps']) as $ak): $am = $appMeta[$ak] ?? ['label' => $ak, 'color' => '#A1A1AA']; ?>
+                          <span class="pill" style="color:<?= e($am['color']) ?>;margin-right:3px;"><?= e($am['label']) ?></span>
+                        <?php endforeach; if (empty($ur['apps'])) echo '<span style="color:var(--subtle);">—</span>'; ?>
+                      </td>
+                      <td><b><?= number_format($ur['audit_cnt']) ?></b></td>
+                      <td><?= number_format($ur['event_cnt']) ?></td>
+                      <td><?php if ($ur['error_cnt'] > 0): ?><span class="pill err"><?= $ur['error_cnt'] ?> err</span><?php else: ?><span style="color:var(--subtle);">0</span><?php endif; ?></td>
+                      <td class="mono" style="color:var(--muted);"><?= e($ur['last_seen'] ?: '—') ?></td>
+                      <td><a class="btn" href="?tab=profiles&amp;range=<?= e($range) ?>&amp;app=<?= e($scopeApp) ?>&amp;user=<?= urlencode($ur['name']) ?>">Inspect &rarr;</a></td>
+                    </tr>
+                  <?php endforeach; endif; ?>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        <?php endif; ?>
 
       <?php elseif ($activeTab === 'apm'): ?>
         <section class="op-metrics" style="grid-template-columns:repeat(4,1fr);">
@@ -1568,7 +1812,7 @@ function mon_url(array $override = []): string {
                   <tr>
                     <td class="mono" style="color:var(--muted);white-space:nowrap;"><?= e($lg['ts']) ?></td>
                     <td><span class="pill" style="color:<?= e($am['color']) ?>;border-color:<?= e($am['color']) ?>44;"><?= e($am['label']) ?></span></td>
-                    <td><b><?= e($lg['actor']) ?></b></td>
+                    <td><a href="?tab=profiles&amp;range=<?= e($range) ?>&amp;app=<?= e($scopeApp) ?>&amp;user=<?= urlencode($lg['actor']) ?>" style="color:#93C5FD;text-decoration:none;font-weight:700;" title="Inspect this user's full timeline"><?= e($lg['actor']) ?></a></td>
                     <td><?= e($lg['action']) ?></td>
                     <td style="color:var(--muted);max-width:340px;word-break:break-word;"><?= e($lg['details']) ?></td>
                     <td class="mono" style="color:var(--subtle);"><?= e($lg['ip']) ?></td>

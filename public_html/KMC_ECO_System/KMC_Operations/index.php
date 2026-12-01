@@ -1035,8 +1035,8 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
         foreach ($billingRows as $bRow) {
             $cid = (int)$bRow['client_id'];
             if (!isset($billByClientId[$cid])) $billByClientId[$cid] = ['billed' => 0.0, 'paid' => 0.0];
-            $billByClientId[$cid]['billed'] += (float)$bRow['amount_billed'];
-            $billByClientId[$cid]['paid']   += (float)$bRow['amount_paid'];
+            $billByClientId[$cid]['billed'] += (float)($bRow['total_fee'] ?? 0);
+            $billByClientId[$cid]['paid']   += (float)($bRow['amount_paid'] ?? 0);
         }
       ?>
       <section class="ops-view" id="view-documents">

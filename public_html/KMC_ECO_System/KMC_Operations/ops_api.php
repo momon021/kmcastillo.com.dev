@@ -83,7 +83,7 @@ try {
             SELECT e.*, c.name AS client_name, c.client_code, c.tin, c.status AS client_status,
                    COALESCE(ea.full_name, ua.email, 'Unassigned') AS assignee_name,
                    COALESCE(eq.full_name, uq.email, 'Unassigned') AS qa_name,
-                   b.soa_no, b.amount_billed, b.amount_paid, b.payment_status, b.or_reference
+                   b.soa_no, b.total_fee, b.amount_paid, b.payment_status, b.or_reference
             FROM ops_engagements e
             JOIN ops_clients c ON c.id = e.client_id
             LEFT JOIN users ua ON ua.id = e.assigned_user_id

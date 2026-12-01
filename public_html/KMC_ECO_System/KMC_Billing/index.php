@@ -348,30 +348,62 @@ function bill_svc_pill(string $svc): string {
 
       <!-- 1. OPTIMIZED BILLING DASHBOARD (CURRENT QUEUE STATUS FOCUSED) -->
       <section class="ops-view active" id="view-overview">
-        <div class="ops-kpi-grid">
-          <div class="ops-kpi" style="cursor:pointer;" onclick="jumpToQueue('', '')">
-            <div class="ops-kpi-label">Active Billing Queue</div>
-            <div class="ops-kpi-val" style="color:#0284c7;"><?=$activeQueueCount?></div>
-            <div class="ops-kpi-sub"><?=count($enrichedSoas)?> total SOAs · <?=$buckets['PAID']['cnt']?> fully paid</div>
+        <?php
+          $billFirstName = explode(' ', trim((string)($me['full_name'] ?? 'Team')))[0] ?: 'Team';
+          $billOverdueTotal = $agingCnt['d1_30'] + $agingCnt['d31_60'] + $agingCnt['d60_plus'];
+          $billCollPct = $totalBilled > 0 ? min(100, round(($totalCollected / $totalBilled) * 100, 1)) : 0.0;
+        ?>
+        <!-- BILLING COMMAND HERO BAR -->
+        <div class="ops-hero-bar" style="flex-direction:column;align-items:stretch;gap:12px;padding:18px 22px;margin-bottom:16px;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+            <div>
+              <div style="font-size:10.5px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;color:#93c5fd;margin-bottom:2px;">KMC Billing, SOA &amp; Collections Suite</div>
+              <h2 style="margin:0;font-size:21px;">Welcome back, <?=ops_e($billFirstName)?></h2>
+              <p style="margin:3px 0 0;"><?=date('l, F j, Y')?> &bull; Live synced with Marketing &amp; KMC Operations</p>
+            </div>
+            <div class="ops-hero-pills">
+              <span class="ops-hero-pill">📈 <?=$billCollPct?>% Collected</span>
+              <span class="ops-hero-pill">✉️ <?=$buckets['SEND_SOA']['cnt']?> Ready to Bill</span>
+              <?php if ($billOverdueTotal > 0): ?>
+                <span class="ops-hero-pill" style="background:rgba(220,38,38,0.28);border-color:rgba(248,113,113,0.6);color:#fecaca;">🔴 <?=$billOverdueTotal?> Overdue</span>
+              <?php endif; ?>
+            </div>
           </div>
-          <div class="ops-kpi" style="cursor:pointer;" onclick="jumpToQueue('', '')">
-            <div class="ops-kpi-label">Total Billed</div>
-            <div class="ops-kpi-val">₱<?=number_format($totalBilled, 2)?></div>
-            <div class="ops-kpi-sub">Across Audit, Tax &amp; Monthly</div>
-          </div>
-          <div class="ops-kpi" style="cursor:pointer;" onclick="switchBillTab('view-collections')">
-            <div class="ops-kpi-label">Total Collected</div>
-            <div class="ops-kpi-val" style="color:#15803d;">₱<?=number_format($totalCollected, 2)?></div>
-            <div class="ops-kpi-sub"><?=count($payments)?> official receipts logged →</div>
-          </div>
-          <div class="ops-kpi" style="cursor:pointer;" onclick="jumpToQueue('', 'CURRENT')">
-            <div class="ops-kpi-label">Open AR Balance</div>
-            <div class="ops-kpi-val" style="color:#d97706;">₱<?=number_format($totalAR, 2)?></div>
-            <div class="ops-kpi-sub"><?=$agingCnt['d1_30']+$agingCnt['d31_60']+$agingCnt['d60_plus']?> overdue · <?=$pendingOwnerCnt?> owner review</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:10px;border-top:1px solid rgba(255,255,255,0.12);">
+            <button type="button" onclick="jumpToQueue('SEND_SOA', '')" style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.18);color:#fff;padding:6px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;">🧾 Ready to Send SOA (<?=$buckets['SEND_SOA']['cnt']?>)</button>
+            <button type="button" onclick="jumpToQueue('COLLECT_50', '')" style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.18);color:#fff;padding:6px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;">◐ 50% DP Balances (<?=$buckets['COLLECT_50']['cnt']?>)</button>
+            <button type="button" onclick="switchBillTab('view-collections')" style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.18);color:#fff;padding:6px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;">💵 Collections &amp; ORs (<?=count($payments)?>)</button>
+            <button type="button" onclick="switchBillTab('view-special')" style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.18);color:#fff;padding:6px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;">⚡ Special Cases (<?=count($specialRows)?>)</button>
+            <button type="button" onclick="switchBillTab('view-reports')" style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.18);color:#fff;padding:6px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;">📊 Reports &amp; CSV</button>
+            <a href="../KMC_Operations/index.php" target="_blank" style="margin-left:auto;background:#2563eb;border:1px solid #3b82f6;color:#fff;padding:6px 13px;border-radius:8px;font-size:12px;font-weight:700;text-decoration:none;">⚙️ KMC Operations ↗</a>
           </div>
         </div>
 
-        <!-- CURRENT QUEUE STATUS BREAKDOWN (CLICKABLE) -->
+        <div class="ops-kpi-grid">
+          <div class="ops-kpi-modern" style="border-top:3px solid #0284c7;" onclick="jumpToQueue('', '')">
+            <div class="ops-kpi-top"><div class="ops-kpi-label">Active Billing Queue</div><span class="ops-kpi-icon" style="background:#e0f2fe;color:#0284c7;">🧾</span></div>
+            <div class="ops-kpi-val" style="color:#0284c7;"><?=$activeQueueCount?></div>
+            <div class="ops-kpi-sub"><?=count($enrichedSoas)?> total SOAs · <?=$buckets['PAID']['cnt']?> fully paid</div>
+          </div>
+          <div class="ops-kpi-modern" style="border-top:3px solid #1d4ed8;" onclick="jumpToQueue('', '')">
+            <div class="ops-kpi-top"><div class="ops-kpi-label">Total Billed</div><span class="ops-kpi-icon" style="background:#eff6ff;color:#1d4ed8;">💼</span></div>
+            <div class="ops-kpi-val">₱<?=number_format($totalBilled, 2)?></div>
+            <div class="ops-kpi-sub">Across Audit, Tax &amp; Monthly</div>
+          </div>
+          <div class="ops-kpi-modern" style="border-top:3px solid #15803d;" onclick="switchBillTab('view-collections')">
+            <div class="ops-kpi-top"><div class="ops-kpi-label">Total Collected</div><span class="ops-kpi-icon" style="background:#ecfdf5;color:#15803d;">💵</span></div>
+            <div class="ops-kpi-val" style="color:#15803d;">₱<?=number_format($totalCollected, 2)?></div>
+            <div class="ops-prog-track" style="margin:6px 0 5px;height:6px;"><div class="ops-prog-fill" style="width:<?=$billCollPct?>%;background:#15803d;"></div></div>
+            <div class="ops-kpi-sub"><?=$billCollPct?>% collected · <?=count($payments)?> ORs logged →</div>
+          </div>
+          <div class="ops-kpi-modern" style="border-top:3px solid #d97706;" onclick="jumpToQueue('', 'CURRENT')">
+            <div class="ops-kpi-top"><div class="ops-kpi-label">Open AR Balance</div><span class="ops-kpi-icon" style="background:#fffbeb;color:#d97706;">⏳</span></div>
+            <div class="ops-kpi-val" style="color:#d97706;">₱<?=number_format($totalAR, 2)?></div>
+            <div class="ops-kpi-sub"><?=$billOverdueTotal?> overdue · <?=$pendingOwnerCnt?> owner review</div>
+          </div>
+        </div>
+
+        <!-- CURRENT QUEUE STATUS BREAKDOWN (CLICKABLE, NO NUMBERING) -->
         <div class="ops-card">
           <div class="ops-card-head">
             <div>
@@ -383,22 +415,22 @@ function bill_svc_pill(string $svc): string {
           <div class="ops-card-body">
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-bottom:14px;">
               <div class="ops-acc-card" style="border-left:4px solid #1d4ed8;" onclick="jumpToQueue('SEND_SOA', '')">
-                <div class="ops-kpi-label">1. Ready to Send SOA</div>
+                <div class="ops-kpi-label">Ready to Send SOA</div>
                 <div style="font-size:22px;font-weight:800;color:#1d4ed8;margin:3px 0;"><?=$buckets['SEND_SOA']['cnt']?></div>
                 <div style="font-size:11.5px;color:#64748b;">₱<?=number_format($buckets['SEND_SOA']['amt'], 2)?> to bill</div>
               </div>
               <div class="ops-acc-card" style="border-left:4px solid #0284c7;" onclick="jumpToQueue('AWAIT_PAY', '')">
-                <div class="ops-kpi-label">2. Awaiting Payment</div>
+                <div class="ops-kpi-label">Awaiting Payment</div>
                 <div style="font-size:22px;font-weight:800;color:#0284c7;margin:3px 0;"><?=$buckets['AWAIT_PAY']['cnt']?></div>
                 <div style="font-size:11.5px;color:#64748b;">₱<?=number_format($buckets['AWAIT_PAY']['amt'], 2)?> SOA emailed</div>
               </div>
               <div class="ops-acc-card" style="border-left:4px solid #0d9488;" onclick="jumpToQueue('COLLECT_50', '')">
-                <div class="ops-kpi-label">3. 50% DP — Collect Bal</div>
+                <div class="ops-kpi-label">50% DP — Collect Bal</div>
                 <div style="font-size:22px;font-weight:800;color:#0d9488;margin:3px 0;"><?=$buckets['COLLECT_50']['cnt']?></div>
                 <div style="font-size:11.5px;color:#64748b;">₱<?=number_format($buckets['COLLECT_50']['amt'], 2)?> remaining</div>
               </div>
               <div class="ops-acc-card" style="border-left:4px solid #7c3aed;" onclick="jumpToQueue('SPECIAL', '')">
-                <div class="ops-kpi-label">4. Special Case (Owner)</div>
+                <div class="ops-kpi-label">Special Case (Owner)</div>
                 <div style="font-size:22px;font-weight:800;color:#7c3aed;margin:3px 0;"><?=$buckets['SPECIAL']['cnt']?></div>
                 <div style="font-size:11.5px;color:#64748b;">₱<?=number_format($buckets['SPECIAL']['amt'], 2)?> balance</div>
               </div>
@@ -422,7 +454,7 @@ function bill_svc_pill(string $svc): string {
         <div class="ops-dash-split">
           <div class="ops-card" style="margin-bottom:0;">
             <div class="ops-card-head">
-              <div><h2 class="ops-card-title">Due Soon / Priority Follow-Up (Top 6)</h2><p class="ops-card-sub">Sorted by nearest Target / Due Date</p></div>
+              <div><h2 class="ops-card-title">Due Soon / Priority Follow-Up (Top 6)</h2><p class="ops-card-sub">Sorted by nearest Target / Due Date · Click client name for 360°</p></div>
               <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="jumpToQueue('', '')">All Queue →</button>
             </div>
             <div class="ops-table-wrap">
@@ -433,7 +465,10 @@ function bill_svc_pill(string $svc): string {
                     $fee = (float)$qr['total_fee']; $dp = (float)$qr['dp_required'] > 0 ? (float)$qr['dp_required'] : round($fee * 0.5, 2); $bal = (float)$qr['balance'];
                   ?>
                     <tr>
-                      <td><b><?=ops_e($qr['client_name'])?></b><br><small style="color:#64748b;"><?=ops_e($qr['soa_no'])?> · <?=ops_e($qr['service_line'])?></small></td>
+                      <td>
+                        <a href="#" onclick="event.preventDefault();openBillClient360(<?=(int)($qr['client_id'] ?? 0)?>, '<?=ops_e($qr['client_name'])?>')" style="font-weight:800;color:#1d4ed8;text-decoration:none;"><?=ops_e($qr['client_name'])?></a>
+                        <br><small style="color:#64748b;"><?=ops_e($qr['soa_no'])?> · <?=ops_e($qr['service_line'])?></small>
+                      </td>
                       <td style="white-space:nowrap;">
                         <b><?=ops_e($qr['due_date'] ? date('M j, Y', strtotime((string)$qr['due_date'])) : '—')?></b>
                         <?php if ($qr['days_overdue'] > 0): ?><div style="font-size:10.5px;color:#dc2626;font-weight:800;">Overdue <?=$qr['days_overdue']?>d</div><?php else: ?><div style="font-size:10.5px;color:#64748b;">Due in <?=$qr['days_left']?>d</div><?php endif; ?>
@@ -484,27 +519,31 @@ function bill_svc_pill(string $svc): string {
         </div>
       </section>
 
-      <!-- 2. UNIFIED BILLING & INVOICES QUEUE (WITH ALL FILTERS: STATUS, AGING, SERVICE, DATE RECEIVED) -->
+      <!-- 2. UNIFIED BILLING & INVOICES QUEUE (WITH ALL FILTERS: SEARCH, STATUS, AGING, SERVICE, DATE RECEIVED) -->
       <section class="ops-view" id="view-queue">
         <div class="ops-card">
           <div class="ops-card-head">
             <div>
               <h2 class="ops-card-title">Billing &amp; Invoices Queue (<span id="queueVisibleCount"><?=count($enrichedSoas)?></span> of <?=count($enrichedSoas)?> Records)</h2>
-              <p class="ops-card-sub">Filter by Stage, AR Aging, Service Line, or Date Received in Queue · Clients on <b>50% DP</b> stay active until final balance is collected</p>
+              <p class="ops-card-sub">Filter by Stage, AR Aging, Service Line, or Date Received · Click any Client Name for 360° View</p>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;" id="queueFilterPills">
               <button type="button" class="ops-btn ops-btn-primary ops-btn-sm qf-btn" data-bucket="" onclick="setQueueBucket(this, '')">All (<?=count($enrichedSoas)?>)</button>
-              <button type="button" class="ops-btn ops-btn-sec ops-btn-sm qf-btn" data-bucket="SEND_SOA" onclick="setQueueBucket(this, 'SEND_SOA')">1. Send SOA (<?=$buckets['SEND_SOA']['cnt']?>)</button>
-              <button type="button" class="ops-btn ops-btn-sec ops-btn-sm qf-btn" data-bucket="AWAIT_PAY" onclick="setQueueBucket(this, 'AWAIT_PAY')">2. Awaiting Pay (<?=$buckets['AWAIT_PAY']['cnt']?>)</button>
-              <button type="button" class="ops-btn ops-btn-sec ops-btn-sm qf-btn" data-bucket="COLLECT_50" onclick="setQueueBucket(this, 'COLLECT_50')">3. 50% DP — Collect Bal (<?=$buckets['COLLECT_50']['cnt']?>)</button>
-              <button type="button" class="ops-btn ops-btn-sec ops-btn-sm qf-btn" data-bucket="SPECIAL" onclick="setQueueBucket(this, 'SPECIAL')">4. Special Case (<?=$buckets['SPECIAL']['cnt']?>)</button>
+              <button type="button" class="ops-btn ops-btn-sec ops-btn-sm qf-btn" data-bucket="SEND_SOA" onclick="setQueueBucket(this, 'SEND_SOA')">Send SOA (<?=$buckets['SEND_SOA']['cnt']?>)</button>
+              <button type="button" class="ops-btn ops-btn-sec ops-btn-sm qf-btn" data-bucket="AWAIT_PAY" onclick="setQueueBucket(this, 'AWAIT_PAY')">Awaiting Pay (<?=$buckets['AWAIT_PAY']['cnt']?>)</button>
+              <button type="button" class="ops-btn ops-btn-sec ops-btn-sm qf-btn" data-bucket="COLLECT_50" onclick="setQueueBucket(this, 'COLLECT_50')">50% DP — Collect Bal (<?=$buckets['COLLECT_50']['cnt']?>)</button>
+              <button type="button" class="ops-btn ops-btn-sec ops-btn-sm qf-btn" data-bucket="SPECIAL" onclick="setQueueBucket(this, 'SPECIAL')">Special Case (<?=$buckets['SPECIAL']['cnt']?>)</button>
               <button type="button" class="ops-btn ops-btn-sec ops-btn-sm qf-btn" data-bucket="PAID" onclick="setQueueBucket(this, 'PAID')">✓ Fully Paid (<?=$buckets['PAID']['cnt']?>)</button>
             </div>
           </div>
 
-          <!-- Advanced Multi-Scenario Filter Bar -->
+          <!-- Advanced Multi-Scenario Filter Bar with Inline Search -->
           <div style="padding:10px 18px;background:#f8fafc;border-bottom:1px solid #e2e8f0;display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
-            <select id="qFilterAging" onchange="applyQueueFilters()" style="padding:6px 9px;border-radius:7px;border:1px solid #cbd5e1;font-size:12px;font-weight:700;">
+            <div style="position:relative;flex:1;min-width:220px;">
+              <span style="position:absolute;left:10px;top:50%;transform:translateY(-50%);font-size:13px;color:#64748b;pointer-events:none;">🔍</span>
+              <input type="text" id="qFilterSearch" oninput="applyQueueFilters()" placeholder="Search SOA, Ref, Client Name, Email, or Description..." style="width:100%;padding:7px 10px 7px 30px;border-radius:8px;border:1px solid #cbd5e1;font-size:12.5px;background:#fff;box-sizing:border-box;">
+            </div>
+            <select id="qFilterAging" onchange="applyQueueFilters()" style="padding:7px 9px;border-radius:8px;border:1px solid #cbd5e1;font-size:12px;font-weight:700;background:#fff;">
               <option value="">All AR Aging</option>
               <option value="CURRENT">Current (Not Yet Due)</option>
               <option value="D1_30">1–30 Days Overdue</option>
@@ -512,24 +551,24 @@ function bill_svc_pill(string $svc): string {
               <option value="D60_PLUS">60+ Days Overdue</option>
               <option value="PAID">Paid (₱0 Balance)</option>
             </select>
-            <select id="qFilterService" onchange="applyQueueFilters()" style="padding:6px 9px;border-radius:7px;border:1px solid #cbd5e1;font-size:12px;font-weight:700;">
+            <select id="qFilterService" onchange="applyQueueFilters()" style="padding:7px 9px;border-radius:8px;border:1px solid #cbd5e1;font-size:12px;font-weight:700;background:#fff;">
               <option value="">All Service Lines</option>
               <option value="Audit">Audit</option>
               <option value="Tax Department">Tax Department</option>
               <option value="Monthly">Monthly</option>
             </select>
             <div style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700;color:#475569;">
-              <span>Date Received:</span>
-              <input type="date" id="qFilterFrom" onchange="applyQueueFilters()" style="padding:5px 7px;border-radius:7px;border:1px solid #cbd5e1;font-size:12px;">
+              <span>Received:</span>
+              <input type="date" id="qFilterFrom" onchange="applyQueueFilters()" style="padding:5px 7px;border-radius:7px;border:1px solid #cbd5e1;font-size:12px;background:#fff;">
               <span>to</span>
-              <input type="date" id="qFilterTo" onchange="applyQueueFilters()" style="padding:5px 7px;border-radius:7px;border:1px solid #cbd5e1;font-size:12px;">
+              <input type="date" id="qFilterTo" onchange="applyQueueFilters()" style="padding:5px 7px;border-radius:7px;border:1px solid #cbd5e1;font-size:12px;background:#fff;">
             </div>
-            <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="resetQueueFilters()">Reset Filters</button>
+            <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="resetQueueFilters()">Reset</button>
           </div>
 
           <div class="ops-table-wrap">
             <table class="ops-table" id="billQueueTable">
-              <thead><tr><th>Date Received</th><th>Client &amp; SOA</th><th>Service</th><th>3-Step Billing Progress</th><th>Due / Target Date</th><th>Paid / Balance</th><th>Next Action</th></tr></thead>
+              <thead><tr><th>Date Received</th><th>Client &amp; SOA</th><th>Service</th><th>Billing Progress</th><th>Due / Target Date</th><th>Paid / Balance</th><th>Next Action</th></tr></thead>
               <tbody>
                 <?php foreach ($enrichedSoas as $qr):
                   $fee  = (float)$qr['total_fee'];
@@ -551,7 +590,7 @@ function bill_svc_pill(string $svc): string {
                       <div style="font-size:10.5px;color:#64748b;"><?=ops_e(date('g:i A', strtotime((string)$qr['created_at'])))?></div>
                     </td>
                     <td style="max-width:240px;">
-                      <b><?=ops_e($qr['client_name'])?></b>
+                      <a href="#" onclick="event.preventDefault();openBillClient360(<?=(int)($qr['client_id'] ?? 0)?>, '<?=ops_e($qr['client_name'])?>')" style="font-weight:800;color:#1d4ed8;text-decoration:none;"><?=ops_e($qr['client_name'])?></a>
                       <div style="font-size:11.5px;color:#334155;"><?=ops_e($qr['description'])?></div>
                       <div style="font-size:10.5px;color:#64748b;margin-top:2px;">
                         <b><?=ops_e($qr['soa_no'])?></b> · <?=ops_e($qr['ref_no'])?>
@@ -628,21 +667,57 @@ function bill_svc_pill(string $svc): string {
         </div>
       </section>
 
-      <!-- 3. COLLECTIONS & OFFICIAL RECEIPTS (WITH PROOF OF PAYMENT LINK) -->
+      <!-- 3. COLLECTIONS & OFFICIAL RECEIPTS (WITH SUMMARY STRIP, SEARCH & MODE FILTER) -->
       <section class="ops-view" id="view-collections">
+        <?php
+          $colProofCnt = count(array_filter($payments, fn($p) => !empty($p['proof_file'])));
+          $colModes = array_values(array_unique(array_filter(array_map(fn($p) => trim((string)($p['payment_mode'] ?? '')), $payments))));
+          sort($colModes);
+        ?>
+        <div class="ops-kpi-grid" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:14px;">
+          <div class="ops-kpi-modern" style="border-top:3px solid #15803d;">
+            <div class="ops-kpi-top"><div class="ops-kpi-label">Total Collected</div><span class="ops-kpi-icon" style="background:#ecfdf5;color:#15803d;">💵</span></div>
+            <div class="ops-kpi-val" style="color:#15803d;">₱<?=number_format($totalCollected, 2)?></div>
+            <div class="ops-kpi-sub">Across all verified payments</div>
+          </div>
+          <div class="ops-kpi-modern" style="border-top:3px solid #0284c7;">
+            <div class="ops-kpi-top"><div class="ops-kpi-label">Official Receipts</div><span class="ops-kpi-icon" style="background:#e0f2fe;color:#0284c7;">🧾</span></div>
+            <div class="ops-kpi-val" style="color:#0284c7;"><?=count($payments)?></div>
+            <div class="ops-kpi-sub">Printable ORs logged</div>
+          </div>
+          <div class="ops-kpi-modern" style="border-top:3px solid #7c3aed;">
+            <div class="ops-kpi-top"><div class="ops-kpi-label">Payment Proofs</div><span class="ops-kpi-icon" style="background:#f5f3ff;color:#7c3aed;">📎</span></div>
+            <div class="ops-kpi-val" style="color:#7c3aed;"><?=$colProofCnt?></div>
+            <div class="ops-kpi-sub">Synced to Client Documents Vault</div>
+          </div>
+        </div>
+
         <div class="ops-card">
           <div class="ops-card-head">
-            <div><h2 class="ops-card-title">Collections &amp; Official Receipts Ledger (<?=count($payments)?>)</h2><p class="ops-card-sub">Confirmed payments, uploaded proofs (auto-synced to Client Documents Vault), and printable ORs</p></div>
-            <a class="ops-btn ops-btn-primary" href="billing_api.php?action=export_collections_csv">⬇ Export Collections CSV</a>
+            <div><h2 class="ops-card-title">Collections &amp; Official Receipts Ledger (<span id="colVisibleCount"><?=count($payments)?></span>)</h2><p class="ops-card-sub">Confirmed payments, uploaded proofs, and printable Official Receipts</p></div>
+            <a class="ops-btn ops-btn-primary ops-btn-sm" href="billing_api.php?action=export_collections_csv">⬇ Export Collections CSV</a>
+          </div>
+          <div style="padding:10px 18px;background:#f8fafc;border-bottom:1px solid #e2e8f0;display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+            <div style="position:relative;flex:1;min-width:220px;">
+              <span style="position:absolute;left:10px;top:50%;transform:translateY(-50%);font-size:13px;color:#64748b;pointer-events:none;">🔍</span>
+              <input type="text" id="colSearchInput" oninput="applyCollectionsFilter()" placeholder="Search OR Ref, SOA No., Client Name, or Received By..." style="width:100%;padding:7px 10px 7px 30px;border-radius:8px;border:1px solid #cbd5e1;font-size:12.5px;background:#fff;box-sizing:border-box;">
+            </div>
+            <select id="colModeFilter" onchange="applyCollectionsFilter()" style="padding:7px 9px;border-radius:8px;border:1px solid #cbd5e1;font-size:12px;font-weight:700;background:#fff;">
+              <option value="">All Payment Modes</option>
+              <?php foreach ($colModes as $cm): ?>
+                <option value="<?=ops_e($cm)?>"><?=ops_e($cm)?></option>
+              <?php endforeach; ?>
+            </select>
+            <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="document.getElementById('colSearchInput').value='';document.getElementById('colModeFilter').value='';applyCollectionsFilter();">Reset</button>
           </div>
           <div class="ops-table-wrap">
-            <table class="ops-table">
+            <table class="ops-table" id="collectionsTable">
               <thead><tr><th>Date</th><th>OR / Ref No.</th><th>SOA No.</th><th>Client</th><th>Type &amp; Mode</th><th>Amount</th><th>Received By</th><th>Receipt &amp; Proof</th></tr></thead>
               <tbody>
                 <?php if (empty($payments)): ?>
                   <tr><td colspan="8" style="text-align:center;padding:24px;color:#64748b;">No itemized receipts recorded yet.</td></tr>
                 <?php else: foreach ($payments as $pm): ?>
-                  <tr data-search="<?=ops_e($pm['or_reference'].' '.$pm['soa_no'].' '.$pm['client_name'].' '.$pm['payment_mode'].' '.$pm['received_by_name'])?>">
+                  <tr data-mode="<?=ops_e($pm['payment_mode'] ?? '')?>" data-search="<?=ops_e($pm['or_reference'].' '.$pm['soa_no'].' '.$pm['client_name'].' '.$pm['payment_mode'].' '.$pm['received_by_name'])?>">
                     <td style="white-space:nowrap;"><?=ops_e($pm['payment_date'])?></td>
                     <td><b><?=ops_e($pm['or_reference'])?></b></td>
                     <td><?=ops_e($pm['soa_no'])?></td>
@@ -666,19 +741,56 @@ function bill_svc_pill(string $svc): string {
 
       <!-- 4. SPECIAL CASES (OWNER CLEARANCE — KENNETH / MONICA) -->
       <section class="ops-view" id="view-special">
+        <?php
+          $spPendingCnt = count(array_filter($specialRows, fn($s) => $s['payment_status'] === 'For Owner Approval'));
+          $spApprovedCnt = count($specialRows) - $spPendingCnt;
+          $spTotalAmt = array_sum(array_map(fn($s) => (float)$s['total_fee'], $specialRows));
+        ?>
+        <div class="ops-kpi-grid" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:14px;">
+          <div class="ops-kpi-modern" style="border-top:3px solid #7c3aed;">
+            <div class="ops-kpi-top"><div class="ops-kpi-label">Pending Owner Review</div><span class="ops-kpi-icon" style="background:#f5f3ff;color:#7c3aed;">⏳</span></div>
+            <div class="ops-kpi-val" style="color:#7c3aed;"><?=$spPendingCnt?></div>
+            <div class="ops-kpi-sub">Awaiting Kenneth / Monica clearance</div>
+          </div>
+          <div class="ops-kpi-modern" style="border-top:3px solid #15803d;">
+            <div class="ops-kpi-top"><div class="ops-kpi-label">Approved &amp; Dispatched</div><span class="ops-kpi-icon" style="background:#ecfdf5;color:#15803d;">✓</span></div>
+            <div class="ops-kpi-val" style="color:#15803d;"><?=$spApprovedCnt?></div>
+            <div class="ops-kpi-sub">Cleared to proceed in Operations</div>
+          </div>
+          <div class="ops-kpi-modern" style="border-top:3px solid #0284c7;">
+            <div class="ops-kpi-top"><div class="ops-kpi-label">Total Special Case Value</div><span class="ops-kpi-icon" style="background:#e0f2fe;color:#0284c7;">⚡</span></div>
+            <div class="ops-kpi-val" style="color:#0284c7;">₱<?=number_format($spTotalAmt, 2)?></div>
+            <div class="ops-kpi-sub"><?=count($specialRows)?> total requests</div>
+          </div>
+        </div>
+
         <div class="ops-card">
           <div class="ops-card-head">
             <div><h2 class="ops-card-title">Special Cases — Proceed Without Payment (Owner Clearance)</h2><p class="ops-card-sub">Only Managing Partners (<b>Kenneth Castillo</b> or <b>Monica Castillo</b>) can approve proceeding without initial payment</p></div>
           </div>
+          <div style="padding:10px 18px;background:#f8fafc;border-bottom:1px solid #e2e8f0;display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+            <div style="position:relative;flex:1;min-width:220px;">
+              <span style="position:absolute;left:10px;top:50%;transform:translateY(-50%);font-size:13px;color:#64748b;pointer-events:none;">🔍</span>
+              <input type="text" id="spSearchInput" oninput="applySpecialFilter()" placeholder="Search SOA, Client Name, or Special Case Note..." style="width:100%;padding:7px 10px 7px 30px;border-radius:8px;border:1px solid #cbd5e1;font-size:12.5px;background:#fff;box-sizing:border-box;">
+            </div>
+            <select id="spStatusFilter" onchange="applySpecialFilter()" style="padding:7px 9px;border-radius:8px;border:1px solid #cbd5e1;font-size:12px;font-weight:700;background:#fff;">
+              <option value="">All Statuses</option>
+              <option value="For Owner Approval">Pending Review</option>
+              <option value="Owner Approved">Approved &amp; Cleared</option>
+            </select>
+          </div>
           <div class="ops-table-wrap">
-            <table class="ops-table">
+            <table class="ops-table" id="specialCasesTable">
               <thead><tr><th>SOA / Client</th><th>Service</th><th>Fee</th><th>Special Case Note</th><th>Status / Approved By</th><th>Owner Decision</th></tr></thead>
               <tbody>
                 <?php if (empty($specialRows)): ?>
                   <tr><td colspan="6" style="text-align:center;padding:24px;color:#64748b;">No special case clearance requests yet.</td></tr>
                 <?php else: foreach ($specialRows as $sp): ?>
-                  <tr data-search="<?=ops_e($sp['soa_no'].' '.$sp['client_name'].' '.$sp['special_case_note'])?>">
-                    <td><b><?=ops_e($sp['client_name'])?></b><br><small style="color:#64748b;"><?=ops_e($sp['soa_no'])?></small></td>
+                  <tr data-spstatus="<?=ops_e($sp['payment_status'])?>" data-search="<?=ops_e($sp['soa_no'].' '.$sp['client_name'].' '.$sp['special_case_note'])?>">
+                    <td>
+                      <a href="#" onclick="event.preventDefault();openBillClient360(<?=(int)($sp['client_id'] ?? 0)?>, '<?=ops_e($sp['client_name'])?>')" style="font-weight:800;color:#1d4ed8;text-decoration:none;"><?=ops_e($sp['client_name'])?></a>
+                      <br><small style="color:#64748b;"><?=ops_e($sp['soa_no'])?></small>
+                    </td>
                     <td><?=bill_svc_pill($sp['service_line'])?></td>
                     <td><b>₱<?=number_format((float)$sp['total_fee'], 2)?></b></td>
                     <td style="max-width:300px;font-size:12px;color:#334155;"><?=ops_e($sp['special_case_note'] ?: 'Owner DP Waiver')?></td>
@@ -704,24 +816,48 @@ function bill_svc_pill(string $svc): string {
         </div>
       </section>
 
-      <!-- 5. BILLING REPORTS (WITH SECONDARY MENU TARGETS & CSV EXPORTS) -->
+      <!-- 5. BILLING REPORTS (EXECUTIVE SUMMARY + VISUAL BARS + CSV EXPORTS + PRINT) -->
       <section class="ops-view" id="view-reports">
+        <div class="ops-kpi-grid" style="margin-bottom:14px;">
+          <div class="ops-kpi-modern" style="border-top:3px solid #1d4ed8;">
+            <div class="ops-kpi-top"><div class="ops-kpi-label">Total Billed</div><span class="ops-kpi-icon" style="background:#eff6ff;color:#1d4ed8;">💼</span></div>
+            <div class="ops-kpi-val">₱<?=number_format($totalBilled, 2)?></div>
+            <div class="ops-kpi-sub"><?=count($enrichedSoas)?> total SOAs</div>
+          </div>
+          <div class="ops-kpi-modern" style="border-top:3px solid #15803d;">
+            <div class="ops-kpi-top"><div class="ops-kpi-label">Total Collected</div><span class="ops-kpi-icon" style="background:#ecfdf5;color:#15803d;">💵</span></div>
+            <div class="ops-kpi-val" style="color:#15803d;">₱<?=number_format($totalCollected, 2)?></div>
+            <div class="ops-kpi-sub"><?=count($payments)?> verified receipts</div>
+          </div>
+          <div class="ops-kpi-modern" style="border-top:3px solid #d97706;">
+            <div class="ops-kpi-top"><div class="ops-kpi-label">Open AR Balance</div><span class="ops-kpi-icon" style="background:#fffbeb;color:#d97706;">⏳</span></div>
+            <div class="ops-kpi-val" style="color:#d97706;">₱<?=number_format($totalAR, 2)?></div>
+            <div class="ops-kpi-sub"><?=$billOverdueTotal?> overdue accounts</div>
+          </div>
+          <div class="ops-kpi-modern" style="border-top:3px solid #0284c7;">
+            <div class="ops-kpi-top"><div class="ops-kpi-label">Collection Rate</div><span class="ops-kpi-icon" style="background:#e0f2fe;color:#0284c7;">📈</span></div>
+            <div class="ops-kpi-val" style="color:#0284c7;"><?=$billCollPct?>%</div>
+            <div class="ops-prog-track" style="margin:6px 0 0;height:6px;"><div class="ops-prog-fill" style="width:<?=$billCollPct?>%;background:#0284c7;"></div></div>
+          </div>
+        </div>
+
         <div class="ops-card">
           <div class="ops-card-head">
-            <div><h2 class="ops-card-title">Billing &amp; Collection Reports Center</h2><p class="ops-card-sub">Export clean CSV reports for accounting reconciliation &amp; management review</p></div>
+            <div><h2 class="ops-card-title">Billing &amp; Collection Reports Center</h2><p class="ops-card-sub">Export clean CSV reports or print for accounting reconciliation &amp; management review</p></div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <a class="ops-btn ops-btn-primary" href="billing_api.php?action=export_collections_csv">⬇ Collections &amp; OR CSV</a>
-              <a class="ops-btn ops-btn-sky" href="billing_api.php?action=export_aging_csv">⬇ AR Aging CSV</a>
-              <a class="ops-btn ops-btn-sec" href="billing_api.php?action=export_soa_register_csv">⬇ Full SOA Register CSV</a>
+              <a class="ops-btn ops-btn-primary ops-btn-sm" href="billing_api.php?action=export_collections_csv">⬇ Collections CSV</a>
+              <a class="ops-btn ops-btn-sky ops-btn-sm" href="billing_api.php?action=export_aging_csv">⬇ AR Aging CSV</a>
+              <a class="ops-btn ops-btn-sec ops-btn-sm" href="billing_api.php?action=export_soa_register_csv">⬇ SOA Register CSV</a>
+              <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="window.print()">🖨️ Print</button>
             </div>
           </div>
         </div>
 
         <div id="rep-service" class="ops-card">
-          <div class="ops-card-head"><div><h2 class="ops-card-title">Revenue &amp; Collection by Service Line</h2><p class="ops-card-sub">Breakdown across Audit, Tax Department, and Monthly retainers</p></div></div>
+          <div class="ops-card-head"><div><h2 class="ops-card-title">Revenue &amp; Collection by Service Line</h2><p class="ops-card-sub">Breakdown across Audit, Tax Department, and Monthly Retainers</p></div></div>
           <div class="ops-table-wrap">
             <table class="ops-table">
-              <thead><tr><th>Service Line</th><th>Total SOAs</th><th>Total Billed</th><th>Total Collected</th><th>Open Balance</th><th>Collection Rate</th></tr></thead>
+              <thead><tr><th>Service Line</th><th>Total SOAs</th><th>Total Billed</th><th>Total Collected</th><th>Open Balance</th><th style="min-width:140px;">Collection Rate</th></tr></thead>
               <tbody>
                 <?php foreach ($svcReport as $sn => $sr):
                   $sBal = max(0, $sr['billed'] - $sr['collected']);
@@ -733,7 +869,12 @@ function bill_svc_pill(string $svc): string {
                     <td>₱<?=number_format($sr['billed'], 2)?></td>
                     <td style="color:#15803d;font-weight:700;">₱<?=number_format($sr['collected'], 2)?></td>
                     <td style="color:#b91c1c;font-weight:700;">₱<?=number_format($sBal, 2)?></td>
-                    <td><b><?=$sRate?>%</b></td>
+                    <td>
+                      <div style="display:flex;align-items:center;gap:8px;">
+                        <div class="ops-prog-track" style="margin:0;flex:1;height:6px;"><div class="ops-prog-fill" style="width:<?=min(100,$sRate)?>%;background:#15803d;"></div></div>
+                        <b style="font-size:12px;min-width:42px;"><?=$sRate?>%</b>
+                      </div>
+                    </td>
                   </tr>
                 <?php endforeach; ?>
               </tbody>
@@ -745,12 +886,27 @@ function bill_svc_pill(string $svc): string {
           <div class="ops-card-head"><div><h2 class="ops-card-title">AR Aging Summary Report</h2><p class="ops-card-sub">Open receivables grouped by days past due date</p></div></div>
           <div class="ops-table-wrap">
             <table class="ops-table">
-              <thead><tr><th>Aging Bucket</th><th>Accounts</th><th>Receivable Amount</th><th>Action</th></tr></thead>
+              <thead><tr><th>Aging Bucket</th><th>Accounts</th><th>Receivable Amount</th><th>Share of AR</th><th>Action</th></tr></thead>
               <tbody>
-                <tr><td><span class="pill pill-normal">Current (Not Yet Due)</span></td><td><b><?=$agingCnt['current']?></b></td><td><b>₱<?=number_format($aging['current'], 2)?></b></td><td><button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="jumpToQueue('', 'CURRENT')">View Accounts →</button></td></tr>
-                <tr><td><span class="pill pill-topass">1–30 Days Overdue</span></td><td><b><?=$agingCnt['d1_30']?></b></td><td><b>₱<?=number_format($aging['d1_30'], 2)?></b></td><td><button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="jumpToQueue('', 'D1_30')">View Accounts →</button></td></tr>
-                <tr><td><span class="pill pill-tax">31–60 Days Overdue</span></td><td><b><?=$agingCnt['d31_60']?></b></td><td><b>₱<?=number_format($aging['d31_60'], 2)?></b></td><td><button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="jumpToQueue('', 'D31_60')">View Accounts →</button></td></tr>
-                <tr><td><span class="pill pill-urgent">60+ Days Overdue</span></td><td><b><?=$agingCnt['d60_plus']?></b></td><td><b>₱<?=number_format($aging['d60_plus'], 2)?></b></td><td><button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="jumpToQueue('', 'D60_PLUS')">View Accounts →</button></td></tr>
+                <?php
+                  $agingTotalSum = max(0.01, $aging['current'] + $aging['d1_30'] + $aging['d31_60'] + $aging['d60_plus']);
+                  $agingRowsDef = [
+                    ['pill' => 'pill-normal', 'label' => 'Current (Not Yet Due)', 'cnt' => $agingCnt['current'], 'amt' => $aging['current'], 'key' => 'CURRENT'],
+                    ['pill' => 'pill-topass', 'label' => '1–30 Days Overdue',     'cnt' => $agingCnt['d1_30'],   'amt' => $aging['d1_30'],   'key' => 'D1_30'],
+                    ['pill' => 'pill-tax',    'label' => '31–60 Days Overdue',    'cnt' => $agingCnt['d31_60'],  'amt' => $aging['d31_60'],  'key' => 'D31_60'],
+                    ['pill' => 'pill-urgent', 'label' => '60+ Days Overdue',      'cnt' => $agingCnt['d60_plus'],'amt' => $aging['d60_plus'],'key' => 'D60_PLUS'],
+                  ];
+                  foreach ($agingRowsDef as $arDef):
+                    $arShare = $arDef['amt'] > 0 ? round(($arDef['amt'] / $agingTotalSum) * 100, 1) : 0;
+                ?>
+                  <tr>
+                    <td><span class="pill <?=$arDef['pill']?>"><?=$arDef['label']?></span></td>
+                    <td><b><?=$arDef['cnt']?></b></td>
+                    <td><b>₱<?=number_format($arDef['amt'], 2)?></b></td>
+                    <td><b><?=$arShare?>%</b></td>
+                    <td><button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="jumpToQueue('', '<?=$arDef['key']?>')">View Accounts →</button></td>
+                  </tr>
+                <?php endforeach; ?>
               </tbody>
             </table>
           </div>
@@ -1018,7 +1174,7 @@ function resetQueueFilters() {
     b.classList.toggle('ops-btn-primary', i === 0);
     b.classList.toggle('ops-btn-sec', i !== 0);
   });
-  ['qFilterAging', 'qFilterService', 'qFilterFrom', 'qFilterTo', 'billGlobalSearch'].forEach(id => {
+  ['qFilterSearch', 'qFilterAging', 'qFilterService', 'qFilterFrom', 'qFilterTo', 'billGlobalSearch'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = '';
   });
@@ -1030,6 +1186,7 @@ function applyQueueFilters() {
   const svc   = (document.getElementById('qFilterService')?.value || '').trim();
   const fromD = (document.getElementById('qFilterFrom')?.value || '').trim();
   const toD   = (document.getElementById('qFilterTo')?.value || '').trim();
+  const localQ = (document.getElementById('qFilterSearch')?.value || '').toLowerCase().trim();
   const tokens = getBillSearchTokens();
 
   let shown = 0;
@@ -1041,12 +1198,39 @@ function applyQueueFilters() {
     const okF = !fromD || (rcv && rcv >= fromD);
     const okT = !toD || (rcv && rcv <= toD);
     const okQ = billRowMatchesTokens(tr, tokens);
-    const vis = okB && okA && okS && okF && okT && okQ;
+    const okL = !localQ || (tr.getAttribute('data-search') || tr.textContent).toLowerCase().includes(localQ);
+    const vis = okB && okA && okS && okF && okT && okQ && okL;
     tr.style.display = vis ? '' : 'none';
     if (vis) shown++;
   });
   const cntEl = document.getElementById('queueVisibleCount');
   if (cntEl) cntEl.textContent = String(shown);
+}
+
+function applyCollectionsFilter() {
+  const q = (document.getElementById('colSearchInput')?.value || '').toLowerCase().trim();
+  const mode = (document.getElementById('colModeFilter')?.value || '').trim();
+  let shown = 0;
+  document.querySelectorAll('#collectionsTable tbody tr[data-search]').forEach(tr => {
+    const okM = !mode || (tr.getAttribute('data-mode') || '') === mode;
+    const okQ = !q || (tr.getAttribute('data-search') || tr.textContent).toLowerCase().includes(q);
+    const vis = okM && okQ;
+    tr.style.display = vis ? '' : 'none';
+    if (vis) shown++;
+  });
+  const cntEl = document.getElementById('colVisibleCount');
+  if (cntEl) cntEl.textContent = String(shown);
+}
+
+function applySpecialFilter() {
+  const q = (document.getElementById('spSearchInput')?.value || '').toLowerCase().trim();
+  const st = (document.getElementById('spStatusFilter')?.value || '').trim();
+  document.querySelectorAll('#specialCasesTable tbody tr[data-search]').forEach(tr => {
+    const rowSt = tr.getAttribute('data-spstatus') || '';
+    const okSt = !st || rowSt.includes(st);
+    const okQ = !q || (tr.getAttribute('data-search') || tr.textContent).toLowerCase().includes(q);
+    tr.style.display = (okSt && okQ) ? '' : 'none';
+  });
 }
 
 const billSearchEl = document.getElementById('billGlobalSearch');
@@ -1303,6 +1487,97 @@ async function decideSpecial(billId, decision) {
   const remarks = prompt(`Remarks for marking Special Case as "${decision}" (optional):`, '');
   if (remarks === null) return;
   try { const d = await billPost('decide_special_case', { billing_id: billId, decision, remarks }); toast(d.message); setTimeout(() => location.reload(), 650); } catch (err) { toast(err.message, true); }
+}
+
+function switchBillC360Tab(paneId, btn) {
+  document.querySelectorAll('.bc360-pane').forEach(p => { p.style.display = (p.id === paneId) ? 'block' : 'none'; });
+  document.querySelectorAll('.bc360-tab').forEach(b => { b.className = 'ops-btn ops-btn-sec ops-btn-sm bc360-tab'; });
+  if (btn) btn.className = 'ops-btn ops-btn-primary ops-btn-sm bc360-tab';
+}
+
+async function openBillClient360(clientId, clientName) {
+  let modal = document.getElementById('billClient360Modal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'billClient360Modal';
+    modal.className = 'ops-modal-bg';
+    modal.innerHTML = `<div class="ops-modal" style="max-width:900px;">
+      <div class="ops-modal-head"><h3 id="bc360Title">Client 360° Dashboard</h3><button type="button" class="ops-modal-close" onclick="closeModal('billClient360Modal')">&times;</button></div>
+      <div class="ops-modal-body" id="bc360Body" style="max-height:76vh;overflow-y:auto;"></div>
+    </div>`;
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeModal('billClient360Modal'); });
+    document.body.appendChild(modal);
+  }
+  const titleEl = document.getElementById('bc360Title');
+  const bodyEl = document.getElementById('bc360Body');
+  titleEl.textContent = 'Client Dashboard — ' + (clientName || '');
+  bodyEl.innerHTML = '<div style="padding:28px;text-align:center;color:#64748b;">Loading live 6-tab Client 360° profile...</div>';
+  openModal('billClient360Modal');
+
+  try {
+    const q = clientId > 0
+      ? `action=get_client_360&client_id=${encodeURIComponent(clientId)}`
+      : `action=get_client_360&company_name=${encodeURIComponent(clientName || '')}`;
+    const res = await fetch('../KMC_Operations/ops_api.php?' + q, { credentials: 'same-origin' });
+    const d = await res.json();
+    if (!d || !d.ok || !d.client) throw new Error(d?.error || 'Client profile not found');
+    const c = d.client;
+    const totals = d.totals || { billed: 0, collected: 0, outstanding: 0 };
+    const fmtM = v => '₱' + Number(v || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const stageMap = {1:'Inquiry',2:'Assessment',3:'Proposal Review',4:'Follow-Up',5:'Engaged',6:'Billing & SOA',7:'Payment Verification',8:'Onboarding',9:'Service Execution',10:'Quality Review',11:'Delivery & Filing',12:'Archived'};
+
+    const engRows = (d.engagements || []).map(e =>
+      `<tr><td><b>${billEsc(e.ref_no)}</b>${e.ops_ticket_no ? `<br><small style="color:#1d4ed8;font-weight:700;">🎫 ${billEsc(e.ops_ticket_no)}</small>` : ''}</td><td><b>${billEsc(e.title)}</b><br><small style="color:#64748b;">${billEsc(e.service_line)}</small></td><td><b>${fmtM(e.contract_fee)}</b></td><td><span class="pill pill-normal">${billEsc(stageMap[e.stage_no] || 'Active')}</span></td></tr>`
+    ).join('') || '<tr><td colspan="4" style="text-align:center;color:#64748b;padding:18px;">No engagements recorded yet.</td></tr>';
+
+    const billRows = (d.billing || []).map(b =>
+      `<tr><td><b>${billEsc(b.soa_no)}</b></td><td>${billEsc(b.description)}</td><td>${billEsc(String(b.created_at || '').slice(0, 10))}</td><td><b>${fmtM(b.total_fee)}</b></td><td><span class="pill ${b.payment_status==='Fully Paid'?'pill-green':'pill-normal'}">${billEsc(b.payment_status || 'Unpaid')}</span></td></tr>`
+    ).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:18px;">No billing records yet.</td></tr>';
+
+    const colRows = (d.billing || []).map(b => {
+      const paid = Number(b.amount_paid || 0);
+      const bal = Math.max(0, Number(b.total_fee || 0) - paid);
+      return `<tr><td><b>${billEsc(b.or_reference || '—')}</b></td><td>${billEsc(b.soa_no)}</td><td>${b.paid_at ? billEsc(String(b.paid_at).slice(0, 10)) : '<span style="color:#d97706;font-weight:700;">Pending</span>'}</td><td style="color:#15803d;font-weight:700;">${fmtM(paid)}</td><td style="color:${bal>0?'#dc2626':'#64748b'};font-weight:700;">${fmtM(bal)}</td></tr>`;
+    }).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:18px;">No collection records yet.</td></tr>';
+
+    const docRows = (d.documents || []).map(doc => {
+      const href = doc.url || doc.file_path || doc.external_url || '#';
+      return `<tr><td><b>${billEsc(doc.title)}</b><br><small style="color:#64748b;">${billEsc(doc.category || '')}</small></td><td>${billEsc(doc.service_line || 'Client Master')}</td><td>${billEsc(String(doc.created_at || 'Uploaded').slice(0, 10))}</td><td><a class="ops-btn ops-btn-sky ops-btn-sm" href="${billEsc(href)}" target="_blank">Open ↗</a></td></tr>`;
+    }).join('') || '<tr><td colspan="4" style="text-align:center;color:#64748b;padding:18px;">No documents archived yet.</td></tr>';
+
+    titleEl.textContent = 'Client Dashboard — ' + c.name;
+    bodyEl.innerHTML = `
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;background:#0F172A;color:#F8FAFC;padding:14px 16px;border-radius:12px;margin-bottom:14px;">
+        <div><small style="color:#94A3B8;font-size:10px;font-weight:800;">CLIENT ID</small><div style="font-size:15px;font-weight:800;color:#60A5FA;margin-top:2px;">${billEsc(c.client_code)}</div></div>
+        <div><small style="color:#94A3B8;font-size:10px;font-weight:800;">STATUS</small><div style="margin-top:3px;"><span class="pill pill-green">${billEsc(String(c.status||'Active').toUpperCase())}</span></div></div>
+        <div><small style="color:#94A3B8;font-size:10px;font-weight:800;">CLASSIFICATION</small><div style="font-size:12.5px;font-weight:700;margin-top:2px;">${billEsc((c.business_type || 'Corporation') + (c.vat_status ? ' — ' + c.vat_status : ''))}</div></div>
+        <div><small style="color:#94A3B8;font-size:10px;font-weight:800;">OUTSTANDING AR</small><div style="font-size:14px;font-weight:800;color:${totals.outstanding>0?'#FCA5A5':'#6EE7B7'};margin-top:2px;">${fmtM(totals.outstanding)}</div></div>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid #E2E8F0;padding-bottom:10px;margin-bottom:14px;">
+        <button type="button" class="ops-btn ops-btn-primary ops-btn-sm bc360-tab" onclick="switchBillC360Tab('bc360Profile', this)">Company Profile</button>
+        <button type="button" class="ops-btn ops-btn-sec ops-btn-sm bc360-tab" onclick="switchBillC360Tab('bc360Eng', this)">Engagements (${(d.engagements||[]).length})</button>
+        <button type="button" class="ops-btn ops-btn-sec ops-btn-sm bc360-tab" onclick="switchBillC360Tab('bc360Bill', this)">Billing History (${(d.billing||[]).length})</button>
+        <button type="button" class="ops-btn ops-btn-sec ops-btn-sm bc360-tab" onclick="switchBillC360Tab('bc360Col', this)">Collection History</button>
+        <button type="button" class="ops-btn ops-btn-sec ops-btn-sm bc360-tab" onclick="switchBillC360Tab('bc360Docs', this)">Client Documents (${(d.documents||[]).length})</button>
+      </div>
+      <div id="bc360Profile" class="bc360-pane">
+        <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th style="width:34%;">Field</th><th>Details</th></tr></thead><tbody>
+          <tr><td style="font-weight:700;color:#475569;">Registered Business Name</td><td><b>${billEsc(c.name)}</b></td></tr>
+          <tr><td style="font-weight:700;color:#475569;">TIN / RDO</td><td><b>${billEsc(c.tin || '—')}</b>${c.rdo_code ? ' · ' + billEsc(c.rdo_code) : ''}</td></tr>
+          <tr><td style="font-weight:700;color:#475569;">Business Classification</td><td>${billEsc(c.business_type || '—')}</td></tr>
+          <tr><td style="font-weight:700;color:#475569;">VAT Registered Status</td><td>${billEsc(c.vat_status || 'VAT')}</td></tr>
+          <tr><td style="font-weight:700;color:#475569;">Business Address</td><td>${billEsc(c.address || '—')}</td></tr>
+          <tr><td style="font-weight:700;color:#475569;">Primary Contact</td><td><b>${billEsc(c.contact_person || '—')}</b> · ${billEsc(c.contact_email || '—')} · ${billEsc(c.contact_phone || '—')}</td></tr>
+        </tbody></table></div>
+      </div>
+      <div id="bc360Eng" class="bc360-pane" style="display:none;"><div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Engagement ID</th><th>Service</th><th>Fee</th><th>Status</th></tr></thead><tbody>${engRows}</tbody></table></div></div>
+      <div id="bc360Bill" class="bc360-pane" style="display:none;"><div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>SOA No.</th><th>Description</th><th>Date</th><th>Amount</th><th>Status</th></tr></thead><tbody>${billRows}</tbody></table></div></div>
+      <div id="bc360Col" class="bc360-pane" style="display:none;"><div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>OR Ref.</th><th>SOA No.</th><th>Date Paid</th><th>Collected</th><th>Balance</th></tr></thead><tbody>${colRows}</tbody></table></div></div>
+      <div id="bc360Docs" class="bc360-pane" style="display:none;"><div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Document</th><th>Linked To</th><th>Date</th><th>Action</th></tr></thead><tbody>${docRows}</tbody></table></div></div>
+    `;
+  } catch (err) {
+    bodyEl.innerHTML = `<div style="padding:20px;color:#dc2626;">${billEsc(err.message || 'Unable to load Client 360° profile.')}</div>`;
+  }
 }
 </script>
 </body>

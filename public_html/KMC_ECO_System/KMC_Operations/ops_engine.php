@@ -191,7 +191,12 @@ function ops_require_user(): array {
     $row['is_exec'] = in_array($row['ops_role'], ['Owner / Manager', 'Operations Admin'], true) || strtolower((string)$row['role']) === 'admin';
 
     // Strictly align Marketing & Billing visibility inside KMC Ops with HRIS Access Control for non-Admins
+    // Regardless of HRIS department, any KMC Operations user always has full access to all Service Delivery Teams + Document Archiving + Client Portfolio.
     if (!$row['is_exec'] && (int)$row['id'] > 0) {
+        $row['ops_depts'] = array_values(array_unique(array_merge(
+            is_array($row['ops_depts']) ? $row['ops_depts'] : [],
+            ['Audit', 'Tax Department', 'Monthly', 'Archiving']
+        )));
         $acFile = dirname(__DIR__) . '/shared/access_control_helper.php';
         if (is_file($acFile)) require_once $acFile;
         if (function_exists('kmc_ac_load_store') && function_exists('kmc_ac_effective_apps')) {
@@ -236,16 +241,6 @@ function ops_infer_default_permissions(array $hrisUser): array {
     }
 
     $depts = ['Audit', 'Tax Department', 'Monthly', 'Archiving'];
-    if (strpos($dept, 'audit') !== false) {
-        $depts = ['Audit', 'Archiving'];
-    } elseif (strpos($dept, 'tax') !== false) {
-        $depts = ['Tax Department', 'Archiving'];
-    } elseif (strpos($dept, 'month') !== false || strpos($dept, 'bookkeep') !== false) {
-        $depts = ['Monthly', 'Archiving'];
-    }
-    if (strpos($pos, 'team leader') !== false || strpos($pos, 'specialist') !== false) {
-        $depts = ['Audit', 'Tax Department', 'Monthly', 'Archiving'];
-    }
 
     $isTL = strpos($pos, 'team leader') !== false;
     return [

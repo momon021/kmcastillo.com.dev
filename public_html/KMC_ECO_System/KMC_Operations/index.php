@@ -360,11 +360,16 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
                     data-assignee-id="<?=(int)($eg['assigned_user_id'] ?? 0)?>"
                     data-qa-id="<?=(int)($eg['qa_reviewer_user_id'] ?? 0)?>"
                     data-received="<?=ops_e($rcvdYmd)?>"
-                    data-search="<?=ops_e($eg['ref_no'].' '.$eg['client_name'].' '.$eg['title'].' '.$eg['assignee_name'].' '.$scopePreview.' '.$latestTxt)?>">
+                    data-search="<?=ops_e(($eg['ops_ticket_no'] ?? '').' '.$eg['ref_no'].' '.$eg['client_name'].' '.$eg['title'].' '.$eg['assignee_name'].' '.$scopePreview.' '.$latestTxt)?>">
                   <td style="white-space:nowrap;">
-                    <div style="font-weight:800;color:#0f172a;"><?=ops_e(date('M j, Y', strtotime((string)$eg['created_at'])))?></div>
+                    <?php if (!empty($eg['ops_ticket_no'])): ?>
+                      <a href="#" onclick="event.preventDefault();openTicket360(<?=(int)$eg['id']?>)" style="display:inline-block;background:#EFF6FF;color:#1D4ED8;border:1px solid #BFDBFE;font-size:11px;font-weight:800;padding:2px 7px;border-radius:6px;text-decoration:none;margin-bottom:4px;">🎫 <?=ops_e($eg['ops_ticket_no'])?></a>
+                    <?php else: ?>
+                      <span style="display:inline-block;background:#F1F5F9;color:#64748B;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:6px;margin-bottom:4px;">Pre-Ops</span>
+                    <?php endif; ?>
+                    <div style="font-weight:800;color:#0f172a;font-size:12px;"><?=ops_e(date('M j, Y', strtotime((string)$eg['created_at'])))?></div>
                     <div style="font-size:11px;color:#64748b;">Due: <?=ops_e($eg['due_date'] ? date('M j, Y', strtotime((string)$eg['due_date'])) : '—')?></div>
-                    <small style="color:#94a3b8;"><?=ops_e($eg['ref_no'])?></small>
+                    <small style="color:#94a3b8;">Ref: <?=ops_e($eg['ref_no'])?></small>
                   </td>
                   <td style="max-width:360px;">
                     <a href="#" onclick="event.preventDefault();openClient360(<?=(int)$eg['client_id']?>)" style="font-weight:800;color:#1d4ed8;text-decoration:none;"><?=ops_e($eg['client_name'])?></a>
@@ -396,14 +401,15 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
                   <td><b><?=ops_e($eg['assignee_name'])?></b><br><small style="color:#64748b;">QA: <?=ops_e($eg['qa_name'])?></small></td>
                   <td style="white-space:nowrap;">
                     <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                      <button type="button" class="ops-btn ops-btn-primary ops-btn-sm" onclick="openTicket360(<?=(int)$eg['id']?>)">🎫 Ticket 360°</button>
                       <?php if (!$isCleared): ?>
-                        <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="switchOpsTab('view-billing')">View Billing →</button>
+                        <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="switchOpsTab('view-billing')">Billing →</button>
                       <?php elseif ($sn < 12): ?>
                         <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="advanceStage(<?=(int)$eg['id']?>, <?=$nextSn?>)"><?=ops_e($nextLbl)?> →</button>
                       <?php else: ?>
                         <span class="pill pill-green">✓ Archived</span>
                       <?php endif; ?>
-                      <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="openCommentsModal(<?=(int)$eg['id']?>)">💬 Notes<?=$cmtCnt>0?' ('.$cmtCnt.')':''?></button>
+                      <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="openCommentsModal(<?=(int)$eg['id']?>)">💬<?=$cmtCnt>0?' ('.$cmtCnt.')':''?></button>
                     </div>
                   </td>
                 </tr>
@@ -1013,16 +1019,149 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
       </section>
 
       <!-- ============================================================ -->
-      <!-- 4. CLIENT DOCUMENTS VAULT (ALL PORTALS CONSOLIDATED)         -->
+      <!-- 4. DOCUMENT ARCHIVING — PER-CLIENT 360° & ALL FILES VAULT    -->
       <!-- ============================================================ -->
+      <?php
+        $docsByClientId = [];
+        foreach ($documents as $dRow) {
+            $cid = (int)($dRow['client_id'] ?? 0);
+            $docsByClientId[$cid][] = $dRow;
+        }
+        $engsByClientId = [];
+        foreach ($engagements as $egRow) {
+            $engsByClientId[(int)$egRow['client_id']][] = $egRow;
+        }
+        $billByClientId = [];
+        foreach ($billingRows as $bRow) {
+            $cid = (int)$bRow['client_id'];
+            if (!isset($billByClientId[$cid])) $billByClientId[$cid] = ['billed' => 0.0, 'paid' => 0.0];
+            $billByClientId[$cid]['billed'] += (float)$bRow['amount_billed'];
+            $billByClientId[$cid]['paid']   += (float)$bRow['amount_paid'];
+        }
+      ?>
       <section class="ops-view" id="view-documents">
         <div class="ops-card">
           <div class="ops-card-head">
             <div>
-              <h2 class="ops-card-title">Document Archiving Vault (<?=count($documents)?> Files Across All Portals)</h2>
-              <p class="ops-card-sub">Unified archive pulling from Operations Vault, Marketing Portal (Contracts &amp; Proposals), Billing &amp; SOA (Invoices, ORs &amp; Dispatched SOAs), and Service Delivery</p>
+              <h2 class="ops-card-title">Document Archiving — Per-Client 360° Vault (<?=count($documents)?> Files · <?=count($clients)?> Clients)</h2>
+              <p class="ops-card-sub">Organized per client with Availed Services, Live Ticket Status, Account Status, and consolidated archive across all portals</p>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <div style="display:inline-flex;background:#F1F5F9;border:1px solid #CBD5E1;border-radius:8px;padding:2px;">
+                <button type="button" id="docModeClientBtn" class="ops-btn ops-btn-primary ops-btn-sm" onclick="toggleDocViewMode('client')" style="border:none;">Per-Client 360°</button>
+                <button type="button" id="docModeFlatBtn" class="ops-btn ops-btn-sec ops-btn-sm" onclick="toggleDocViewMode('flat')" style="border:none;background:transparent;">All Files Table</button>
+              </div>
+              <button type="button" class="ops-btn ops-btn-primary" onclick="openOpsModal('docModal')">+ Upload / Link Document</button>
+            </div>
+          </div>
+
+          <!-- Per-Client 360° Archive Cards (Default View) -->
+          <div id="docPerClientWrap">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+              <input type="text" id="docClientSearch" oninput="filterClientArchiveCards()" placeholder="Search client name, code, availed service, or ticket ID..." style="flex:1;min-width:240px;padding:8px 12px;border-radius:8px;border:1px solid #CBD5E1;font-size:13px;">
+              <select id="docClientStatusFilter" onchange="filterClientArchiveCards()" style="padding:8px 10px;border-radius:8px;border:1px solid #CBD5E1;font-size:12.5px;font-weight:700;">
+                <option value="">All Account Statuses</option>
+                <option value="paid">Fully Paid</option>
+                <option value="balance">Balance Due</option>
+                <option value="pending">Pending Billing</option>
+              </select>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:12px;" id="docClientCardsList">
+              <?php if (empty($clients)): ?>
+                <div style="text-align:center;padding:26px;color:#64748b;">No clients registered yet.</div>
+              <?php else: foreach ($clients as $cl):
+                $cid = (int)$cl['id'];
+                $cDocs = $docsByClientId[$cid] ?? [];
+                $cEngs = $engsByClientId[$cid] ?? [];
+                $cBill = $billByClientId[$cid] ?? ['billed' => 0.0, 'paid' => 0.0];
+                $cBal  = max(0.0, $cBill['billed'] - $cBill['paid']);
+                if ($cBill['billed'] <= 0) {
+                    $acctKey = 'pending'; $acctLbl = 'Pending Billing'; $acctPill = 'pill-park';
+                } elseif ($cBal <= 0.01) {
+                    $acctKey = 'paid'; $acctLbl = 'Paid / Settled'; $acctPill = 'pill-green';
+                } else {
+                    $acctKey = 'balance'; $acctLbl = 'Balance: ₱' . number_format($cBal, 2); $acctPill = 'pill-urgent';
+                }
+                $clStatus = (string)($cl['status'] ?? 'Active');
+                $searchBlob = $cl['name'].' '.$cl['client_code'].' '.($cl['tin'] ?? '').' '.$acctLbl.' '.implode(' ', array_map(fn($e) => ($e['ops_ticket_no'] ?? '').' '.$e['title'].' '.$e['service_line'], $cEngs));
+              ?>
+                <div class="doc-client-card" data-acct="<?=$acctKey?>" data-search="<?=ops_e(strtolower($searchBlob))?>" style="border:1px solid #E2E8F0;border-radius:12px;background:#FFFFFF;overflow:hidden;">
+                  <div style="padding:14px 16px;background:#F8FAFC;border-bottom:1px solid #E2E8F0;display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap;">
+                    <div style="min-width:220px;flex:1;">
+                      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <a href="#" onclick="event.preventDefault();openClient360(<?=$cid?>)" style="font-size:15px;font-weight:800;color:#0F172A;text-decoration:none;"><?=ops_e($cl['name'])?></a>
+                        <span class="pill pill-normal"><?=ops_e($cl['client_code'])?></span>
+                        <span class="pill <?=$clStatus==='Active'?'pill-green':'pill-topass'?>"><?=ops_e($clStatus)?></span>
+                        <span class="pill <?=$acctPill?>"><?=ops_e($acctLbl)?></span>
+                      </div>
+                      <div style="font-size:11.5px;color:#64748B;margin-top:4px;">
+                        TIN: <b><?=ops_e($cl['tin'] ?: '—')?></b> &bull; TL: <b><?=ops_e($cl['tl_name'] ?: 'Unassigned')?></b> &bull; Archived Files: <b><?=count($cDocs)?></b>
+                      </div>
+                      <?php if (!empty($cEngs)): ?>
+                        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:9px;">
+                          <?php foreach ($cEngs as $ce):
+                            $ceSt = OPS_STAGES[(int)$ce['stage_no']] ?? ['label' => 'Active', 'color' => '#334155'];
+                            $ceTkt = !empty($ce['ops_ticket_no']) ? $ce['ops_ticket_no'] : $ce['ref_no'];
+                          ?>
+                            <button type="button" onclick="openTicket360(<?=(int)$ce['id']?>)" style="display:inline-flex;align-items:center;gap:6px;background:#FFFFFF;border:1px solid #CBD5E1;border-radius:8px;padding:4px 9px;font-size:11.5px;cursor:pointer;color:#0F172A;" title="Open 360° Ticket View">
+                              <span style="font-weight:800;color:#1D4ED8;"><?=ops_e($ceTkt)?></span>
+                              <span><?=ops_e($ce['title'])?></span>
+                              <span class="pill" style="background:<?=ops_e($ceSt['color'])?>18;color:<?=ops_e($ceSt['color'])?>;font-size:10px;padding:1px 6px;"><?=ops_e($ceSt['label'])?></span>
+                            </button>
+                          <?php endforeach; ?>
+                        </div>
+                      <?php else: ?>
+                        <div style="font-size:11.5px;color:#94A3B8;margin-top:6px;">No availed services recorded yet.</div>
+                      <?php endif; ?>
+                    </div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                      <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="openClient360(<?=$cid?>)">360° Profile</button>
+                      <button type="button" class="ops-btn ops-btn-primary ops-btn-sm" onclick="openDocModalForClient(<?=$cid?>)">+ Upload</button>
+                      <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="var b=document.getElementById('clDocsBody_<?=$cid?>');if(b)b.style.display=(b.style.display==='none'?'block':'none');">Files (<?=count($cDocs)?>) ▾</button>
+                    </div>
+                  </div>
+
+                  <div id="clDocsBody_<?=$cid?>" style="display:<?=count($cDocs)>0?'block':'none'?>;padding:0;">
+                    <?php if (empty($cDocs)): ?>
+                      <div style="padding:14px 16px;font-size:12px;color:#64748B;">No files archived for this client yet. Click <b>+ Upload</b> to add contracts, BIR filings, SOAs, or Drive links.</div>
+                    <?php else: ?>
+                      <div class="ops-table-wrap">
+                        <table class="ops-table" style="margin:0;">
+                          <thead><tr><th>Document Title</th><th>Source</th><th>Category</th><th>Service</th><th>Period</th><th>Uploaded</th><th>Action</th></tr></thead>
+                          <tbody>
+                            <?php foreach ($cDocs as $cd):
+                              $sCls = $cd['source']==='Billing & SOA' ? 'pill-green' : ($cd['source']==='Marketing Portal' ? 'pill-purple' : 'pill-normal');
+                              $dTs = !empty($cd['created_at']) ? strtotime((string)$cd['created_at']) : false;
+                            ?>
+                              <tr>
+                                <td><b><?=ops_e($cd['title'])?></b><?php if (!empty($cd['notes'])): ?><div style="font-size:11px;color:#64748b;"><?=ops_e($cd['notes'])?></div><?php endif; ?></td>
+                                <td><span class="pill <?=$sCls?>"><?=ops_e($cd['source'])?></span></td>
+                                <td><span class="pill pill-park"><?=ops_e($cd['category'])?></span></td>
+                                <td><?=ops_svc_pill($cd['service_line'])?></td>
+                                <td><?=ops_e($cd['tax_period'] ?: '—')?></td>
+                                <td style="white-space:nowrap;font-size:11.5px;"><?= $dTs ? date('M j, Y', $dTs) : '—' ?><br><small style="color:#64748B;"><?=ops_e($cd['uploaded_by'])?></small></td>
+                                <td style="white-space:nowrap;">
+                                  <a class="ops-btn ops-btn-sky ops-btn-sm" href="<?=ops_e($cd['url'])?>" target="_blank">Open ↗</a>
+                                  <?php if (!empty($cd['can_delete']) && !empty($cd['id'])): ?>
+                                    <button type="button" class="ops-btn ops-btn-red ops-btn-sm" onclick="deleteOpsDoc(<?=(int)$cd['id']?>)">Delete</button>
+                                  <?php endif; ?>
+                                </td>
+                              </tr>
+                            <?php endforeach; ?>
+                          </tbody>
+                        </table>
+                      </div>
+                    <?php endif; ?>
+                  </div>
+                </div>
+              <?php endforeach; endif; ?>
+            </div>
+          </div>
+
+          <!-- All Files Flat Table View (Toggleable) -->
+          <div id="docFlatTableWrap" style="display:none;">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
               <select id="docFilterSource" onchange="filterConsolidatedDocs()" style="padding:7px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:12px;font-weight:700;">
                 <option value="">All Portals</option>
                 <option value="Operations Vault">Operations Vault</option>
@@ -1035,48 +1174,47 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
                 <option value="Tax Department">Tax Department</option>
                 <option value="Monthly">Monthly</option>
               </select>
-              <button type="button" class="ops-btn ops-btn-primary" onclick="openOpsModal('docModal')">+ Upload / Link Document</button>
             </div>
-          </div>
-          <div class="ops-table-wrap">
-            <table class="ops-table" id="opsDocsTable">
-              <thead><tr><th>Client</th><th>Document Title</th><th>Source Portal</th><th>Category</th><th>Service Line</th><th>Period</th><th>Uploaded (Date &amp; Time)</th><th>Actions</th></tr></thead>
-              <tbody>
-                <?php if (empty($documents)): ?>
-                  <tr><td colspan="8" style="text-align:center;padding:24px;color:#64748b;">No documents archived yet. Click <b>+ Upload / Link Document</b> to archive files or Google Drive links.</td></tr>
-                <?php else: foreach ($documents as $doc):
-                  $srcCls = $doc['source']==='Billing & SOA' ? 'pill-green' : ($doc['source']==='Marketing Portal' ? 'pill-purple' : 'pill-normal');
-                  $docTs = !empty($doc['created_at']) ? strtotime((string)$doc['created_at']) : false;
-                  $docDateLbl = $docTs ? date('M j, Y', $docTs) : '—';
-                  $docTimeLbl = $docTs ? date('g:i A', $docTs) : '';
-                ?>
-                  <tr data-source="<?=ops_e($doc['source'])?>" data-service="<?=ops_e($doc['service_line'])?>" data-search="<?=ops_e($doc['client_name'].' '.$doc['title'].' '.$doc['source'].' '.$doc['category'].' '.$doc['service_line'].' '.$doc['tax_period'].' '.$doc['uploaded_by'].' '.$docDateLbl)?>">
-                    <td>
-                      <?php if (!empty($doc['client_id'])): ?>
-                        <a href="#" onclick="event.preventDefault();openClient360(<?=(int)$doc['client_id']?>)" style="font-weight:800;color:#1d4ed8;text-decoration:none;"><?=ops_e($doc['client_name'])?></a>
-                      <?php else: ?>
-                        <b style="color:#0f172a;"><?=ops_e($doc['client_name'])?></b>
-                      <?php endif; ?>
-                    </td>
-                    <td><b><?=ops_e($doc['title'])?></b><?php if (!empty($doc['notes'])): ?><div style="font-size:11px;color:#64748b;"><?=ops_e($doc['notes'])?></div><?php endif; ?></td>
-                    <td><span class="pill <?=$srcCls?>"><?=ops_e($doc['source'])?></span></td>
-                    <td><span class="pill pill-park"><?=ops_e($doc['category'])?></span></td>
-                    <td><?=ops_svc_pill($doc['service_line'])?></td>
-                    <td><?=ops_e($doc['tax_period'] ?: '—')?></td>
-                    <td style="white-space:nowrap;">
-                      <div style="font-weight:700;color:#0f172a;"><?=$docDateLbl?><?=$docTimeLbl ? ' · <span style="color:#1d4ed8;">'.$docTimeLbl.'</span>' : ''?></div>
-                      <small style="color:#64748b;"><?=ops_e($doc['uploaded_by'])?></small>
-                    </td>
-                    <td style="white-space:nowrap;">
-                      <a class="ops-btn ops-btn-sky ops-btn-sm" href="<?=ops_e($doc['url'])?>" target="_blank">Open ↗</a>
-                      <?php if (!empty($doc['can_delete']) && !empty($doc['id'])): ?>
-                        <button type="button" class="ops-btn ops-btn-red ops-btn-sm" onclick="deleteOpsDoc(<?=(int)$doc['id']?>)">Delete</button>
-                      <?php endif; ?>
-                    </td>
-                  </tr>
-                <?php endforeach; endif; ?>
-              </tbody>
-            </table>
+            <div class="ops-table-wrap">
+              <table class="ops-table" id="opsDocsTable">
+                <thead><tr><th>Client</th><th>Document Title</th><th>Source Portal</th><th>Category</th><th>Service Line</th><th>Period</th><th>Uploaded (Date &amp; Time)</th><th>Actions</th></tr></thead>
+                <tbody>
+                  <?php if (empty($documents)): ?>
+                    <tr><td colspan="8" style="text-align:center;padding:24px;color:#64748b;">No documents archived yet.</td></tr>
+                  <?php else: foreach ($documents as $doc):
+                    $srcCls = $doc['source']==='Billing & SOA' ? 'pill-green' : ($doc['source']==='Marketing Portal' ? 'pill-purple' : 'pill-normal');
+                    $docTs = !empty($doc['created_at']) ? strtotime((string)$doc['created_at']) : false;
+                    $docDateLbl = $docTs ? date('M j, Y', $docTs) : '—';
+                    $docTimeLbl = $docTs ? date('g:i A', $docTs) : '';
+                  ?>
+                    <tr data-source="<?=ops_e($doc['source'])?>" data-service="<?=ops_e($doc['service_line'])?>" data-search="<?=ops_e($doc['client_name'].' '.$doc['title'].' '.$doc['source'].' '.$doc['category'].' '.$doc['service_line'].' '.$doc['tax_period'].' '.$doc['uploaded_by'].' '.$docDateLbl)?>">
+                      <td>
+                        <?php if (!empty($doc['client_id'])): ?>
+                          <a href="#" onclick="event.preventDefault();openClient360(<?=(int)$doc['client_id']?>)" style="font-weight:800;color:#1d4ed8;text-decoration:none;"><?=ops_e($doc['client_name'])?></a>
+                        <?php else: ?>
+                          <b style="color:#0f172a;"><?=ops_e($doc['client_name'])?></b>
+                        <?php endif; ?>
+                      </td>
+                      <td><b><?=ops_e($doc['title'])?></b><?php if (!empty($doc['notes'])): ?><div style="font-size:11px;color:#64748b;"><?=ops_e($doc['notes'])?></div><?php endif; ?></td>
+                      <td><span class="pill <?=$srcCls?>"><?=ops_e($doc['source'])?></span></td>
+                      <td><span class="pill pill-park"><?=ops_e($doc['category'])?></span></td>
+                      <td><?=ops_svc_pill($doc['service_line'])?></td>
+                      <td><?=ops_e($doc['tax_period'] ?: '—')?></td>
+                      <td style="white-space:nowrap;">
+                        <div style="font-weight:700;color:#0f172a;"><?=$docDateLbl?><?=$docTimeLbl ? ' · <span style="color:#1d4ed8;">'.$docTimeLbl.'</span>' : ''?></div>
+                        <small style="color:#64748b;"><?=ops_e($doc['uploaded_by'])?></small>
+                      </td>
+                      <td style="white-space:nowrap;">
+                        <a class="ops-btn ops-btn-sky ops-btn-sm" href="<?=ops_e($doc['url'])?>" target="_blank">Open ↗</a>
+                        <?php if (!empty($doc['can_delete']) && !empty($doc['id'])): ?>
+                          <button type="button" class="ops-btn ops-btn-red ops-btn-sm" onclick="deleteOpsDoc(<?=(int)$doc['id']?>)">Delete</button>
+                        <?php endif; ?>
+                      </td>
+                    </tr>
+                  <?php endforeach; endif; ?>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       </section>
@@ -1605,6 +1743,22 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
         </div>
       </form>
       <div id="engCommentsList" style="max-height:300px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Service Delivery 360° Ticket View & Queue Reassignment Modal -->
+<div class="ops-modal-bg" id="ticket360Modal">
+  <div class="ops-modal" style="max-width:860px;width:96%;">
+    <div class="ops-modal-head">
+      <div>
+        <h3 id="tkt360Title" style="margin:0;">🎫 Service Delivery Ticket 360°</h3>
+        <div id="tkt360Sub" style="font-size:11.5px;color:#64748B;margin-top:2px;">Loading ticket details...</div>
+      </div>
+      <button type="button" class="ops-modal-close" onclick="closeOpsModal('ticket360Modal')">&times;</button>
+    </div>
+    <div class="ops-modal-body" id="tkt360Body" style="max-height:78vh;overflow-y:auto;">
+      <div style="padding:28px;text-align:center;color:#64748B;">Loading 360° ticket view...</div>
     </div>
   </div>
 </div>

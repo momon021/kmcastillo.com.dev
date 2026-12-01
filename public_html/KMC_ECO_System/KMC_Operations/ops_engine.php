@@ -500,6 +500,14 @@ function ops_ensure_schema(PDO $pdo): void {
         if (!in_array('last_renewed_period', $cols, true)) {
             $pdo->exec("ALTER TABLE ops_engagements ADD COLUMN last_renewed_period VARCHAR(20) NULL AFTER period_label");
         }
+        if (!in_array('ops_ticket_no', $cols, true)) {
+            $pdo->exec("ALTER TABLE ops_engagements ADD COLUMN ops_ticket_no VARCHAR(40) NULL AFTER ref_no");
+            // Backfill separate Ops Ticket IDs for engagements already cleared/disbursed after Billing
+            $clearedRows = $pdo->query("SELECT id, service_line FROM ops_engagements WHERE (stage_no >= 8 OR dp_waived = 1) AND (ops_ticket_no IS NULL OR ops_ticket_no = '') ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($clearedRows as $cr) {
+                ops_assign_ticket_no($pdo, (int)$cr['id'], (string)$cr['service_line']);
+            }
+        }
     } catch (Throwable $e) {}
 
     // Safe auto-migration for Billing Portal & Special Case Owner Approval columns
@@ -824,6 +832,32 @@ function ops_ensure_billing_record(PDO $pdo, array $eng, int $actorId): ?int {
     return (int)$pdo->lastInsertId();
 }
 
+function ops_assign_ticket_no(PDO $pdo, int $engId, string $serviceLine): string {
+    $stEx = $pdo->prepare('SELECT ops_ticket_no FROM ops_engagements WHERE id = ? LIMIT 1');
+    $stEx->execute([$engId]);
+    $existing = trim((string)$stEx->fetchColumn());
+    if ($existing !== '') {
+        return $existing;
+    }
+    $prefix = $serviceLine === 'Audit' ? 'OPS-AUD' : ($serviceLine === 'Tax Department' ? 'OPS-TAX' : 'OPS-MON');
+    $yr = date('Y');
+    $like = "{$prefix}-{$yr}-%";
+    $stCnt = $pdo->prepare('SELECT COUNT(*) FROM ops_engagements WHERE ops_ticket_no LIKE ?');
+    $stCnt->execute([$like]);
+    $seq = (int)$stCnt->fetchColumn() + 1;
+    $ticketNo = sprintf('%s-%s-%03d', $prefix, $yr, $seq);
+    // Guarantee uniqueness
+    $stChk = $pdo->prepare('SELECT COUNT(*) FROM ops_engagements WHERE ops_ticket_no = ?');
+    while (true) {
+        $stChk->execute([$ticketNo]);
+        if ((int)$stChk->fetchColumn() === 0) break;
+        $seq++;
+        $ticketNo = sprintf('%s-%s-%03d', $prefix, $yr, $seq);
+    }
+    $pdo->prepare('UPDATE ops_engagements SET ops_ticket_no = ? WHERE id = ?')->execute([$ticketNo, $engId]);
+    return $ticketNo;
+}
+
 function ops_dispatch_to_service_delivery(PDO $pdo, int $engId, string $serviceLine, array $actor, ?int $assigneeId = null, ?int $qaId = null): int {
     $st = $pdo->prepare('SELECT * FROM ops_engagements WHERE id = ? LIMIT 1');
     $st->execute([$engId]);
@@ -837,6 +871,7 @@ function ops_dispatch_to_service_delivery(PDO $pdo, int $engId, string $serviceL
         ->execute([$serviceLine, $engId]);
     $pdo->prepare('UPDATE ops_engagements SET service_line = ?, stage_no = GREATEST(stage_no, 8), assigned_user_id = COALESCE(?, assigned_user_id), qa_reviewer_user_id = COALESCE(?, qa_reviewer_user_id) WHERE id = ?')
         ->execute([$serviceLine, $finalAssignee, $finalQa, $engId]);
+    $ticketNo = ops_assign_ticket_no($pdo, $engId, $serviceLine);
 
     $createdTasks = ops_create_service_tasks(
         $pdo,
@@ -855,8 +890,8 @@ function ops_dispatch_to_service_delivery(PDO $pdo, int $engId, string $serviceL
         ops_notify(
             $pdo,
             $notifyIds,
-            "Auto-Routed to {$serviceLine}: " . $eng['ref_no'],
-            "Billing cleared '{$eng['title']}'. Dispatched to {$serviceLine} under Client Onboarding" . ($createdTasks > 0 ? " with {$createdTasks} standard deliverables created." : '.'),
+            "New Ops Ticket {$ticketNo} ({$serviceLine})",
+            "Billing cleared '{$eng['title']}' (Ref: {$eng['ref_no']}). Issued Ops Ticket {$ticketNo} under {$serviceLine}" . ($createdTasks > 0 ? " with {$createdTasks} deliverables created." : '.'),
             $tabKey
         );
     }
@@ -864,7 +899,7 @@ function ops_dispatch_to_service_delivery(PDO $pdo, int $engId, string $serviceL
         $pdo,
         $actor,
         'Auto-Route to Delivery',
-        "Dispatched {$eng['ref_no']} ({$eng['title']}) to {$serviceLine} (Client Onboarding)" . ($createdTasks > 0 ? " & generated {$createdTasks} department tasks." : '.'),
+        "Issued Ops Ticket {$ticketNo} for {$eng['ref_no']} ({$eng['title']}) -> {$serviceLine} (Client Onboarding)" . ($createdTasks > 0 ? " & generated {$createdTasks} department tasks." : '.'),
         (int)$eng['client_id'],
         $engId
     );

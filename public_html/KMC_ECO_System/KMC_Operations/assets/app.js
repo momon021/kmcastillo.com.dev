@@ -948,4 +948,172 @@
       setTimeout(() => location.reload(), 550);
     } catch (err) { toast(err.message, true); }
   });
+
+  // =========================================================================
+  // SERVICE DELIVERY 360° TICKET VIEW & QUEUE REASSIGNMENT
+  // =========================================================================
+  window.openTicket360 = async function (engId) {
+    const titleEl = document.getElementById('tkt360Title');
+    const subEl = document.getElementById('tkt360Sub');
+    const bodyEl = document.getElementById('tkt360Body');
+    if (!bodyEl) return;
+    titleEl.textContent = '🎫 Service Delivery Ticket 360°';
+    subEl.textContent = 'Loading ticket details...';
+    bodyEl.innerHTML = '<div style="padding:28px;text-align:center;color:#64748B;">Loading 360° ticket details...</div>';
+    window.openOpsModal('ticket360Modal');
+
+    try {
+      const res = await fetch(`ops_api.php?action=get_ticket_360&engagement_id=${encodeURIComponent(engId)}`, { credentials: 'same-origin' });
+      const data = await res.json();
+      if (!data.ok) {
+        bodyEl.innerHTML = `<div style="padding:20px;color:#DC2626;">${esc(data.error || 'Failed to load ticket.')}</div>`;
+        return;
+      }
+
+      const t = data.ticket;
+      const tktLabel = t.ops_ticket_no || t.ref_no;
+      titleEl.innerHTML = `🎫 ${esc(tktLabel)} &mdash; ${esc(t.title)}`;
+      subEl.innerHTML = `Client: <b>${esc(t.client_name)}</b> (${esc(t.client_code)}) &bull; Proposal Ref: <b>${esc(t.ref_no)}</b>${t.soa_no ? ` &bull; SOA: <b>${esc(t.soa_no)}</b>` : ''}`;
+
+      const staffOpts = (selectedId) =>
+        '<option value="0">— Unassigned —</option>' +
+        (data.staff || []).map((s) => `<option value="${s.id}"${Number(selectedId) === Number(s.id) ? ' selected' : ''}>${esc(s.full_name)} (${esc(s.department || s.role || 'Staff')})</option>`).join('');
+
+      const stageOpts = Object.keys(data.stages || {}).map((k) =>
+        `<option value="${k}"${Number(t.stage_no) === Number(k) ? ' selected' : ''}>Stage ${k} — ${esc(data.stages[k].label)}</option>`
+      ).join('');
+
+      const queueOpts = ['Audit', 'Tax Department', 'Monthly'].map((q) =>
+        `<option value="${q}"${t.service_line === q ? ' selected' : ''}>${esc(q)}</option>`
+      ).join('');
+
+      const prioOpts = ['NORMAL', 'URGENT', 'TO PASS', 'PARK'].map((p) =>
+        `<option value="${p}"${t.priority_tag === p ? ' selected' : ''}>${esc(p)}</option>`
+      ).join('');
+
+      const timelineHtml = (data.timeline || []).length
+        ? data.timeline.map((item) => {
+            const isAudit = item.type === 'audit';
+            return `<div style="padding:10px 12px;border:1px solid #E2E8F0;border-left:3px solid ${isAudit ? '#1D4ED8' : '#10B981'};border-radius:8px;background:#FFFFFF;">
+              <div style="display:flex;justify-content:space-between;gap:8px;font-size:11.5px;margin-bottom:3px;">
+                <span><b>${esc(item.actor)}</b> <span style="color:#64748B;">(${esc(item.title)})</span></span>
+                <span style="color:#64748B;">${esc(item.created_at)}</span>
+              </div>
+              <div style="font-size:12.5px;color:#0F172A;">${esc(item.body)}</div>
+            </div>`;
+          }).join('')
+        : '<div style="color:#64748B;text-align:center;padding:18px;">No ticket history yet.</div>';
+
+      const tasksHtml = (data.tasks || []).length
+        ? `<table class="ops-table"><thead><tr><th>Task</th><th>Assignee</th><th>Due</th><th>Status</th></tr></thead><tbody>` +
+          data.tasks.map((tk) => `<tr><td><b>${esc(tk.title)}</b></td><td>${esc(tk.assignee_name)}</td><td>${esc(tk.due_date || '—')}</td><td><span class="pill pill-normal">${esc(tk.status)}</span></td></tr>`).join('') +
+          `</tbody></table>`
+        : '<div style="color:#64748B;text-align:center;padding:18px;">No sub-tasks linked to this ticket yet.</div>';
+
+      const docsHtml = (data.documents || []).length
+        ? `<table class="ops-table"><thead><tr><th>Document</th><th>Source</th><th>Category</th><th>Action</th></tr></thead><tbody>` +
+          data.documents.map((d) => `<tr><td><b>${esc(d.title)}</b></td><td><span class="pill pill-normal">${esc(d.source)}</span></td><td>${esc(d.category)}</td><td><a class="ops-btn ops-btn-sky ops-btn-sm" href="${esc(d.url)}" target="_blank">Open ↗</a></td></tr>`).join('') +
+          `</tbody></table>`
+        : '<div style="color:#64748B;text-align:center;padding:18px;">No archived documents for this client yet.</div>';
+
+      bodyEl.innerHTML = `
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;margin-bottom:14px;">
+          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;"><small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Ops Ticket ID</small><div style="font-weight:800;color:#1D4ED8;font-size:14px;margin-top:2px;">${esc(t.ops_ticket_no || 'Pending Billing')}</div></div>
+          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;"><small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Billing / Payment</small><div style="font-weight:800;color:#15803D;font-size:13px;margin-top:2px;">${esc(t.billing_status || t.payment_status || 'Pending')}</div></div>
+          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;"><small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Due Date</small><div style="font-weight:800;color:#0F172A;font-size:13px;margin-top:2px;">${esc(t.due_date || '—')}</div></div>
+          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;"><small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Current Queue</small><div style="font-weight:800;color:#0F172A;font-size:13px;margin-top:2px;">${esc(t.service_line)}</div></div>
+        </div>
+        ${t.scope_summary ? `<div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:9px;padding:10px 12px;font-size:12px;color:#1E3A8A;margin-bottom:14px;"><b>Request Scope:</b> ${esc(t.scope_summary)}</div>` : ''}
+        <form id="ticketReassignForm" style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:10px;padding:14px;margin-bottom:16px;">
+          <div style="font-size:12.5px;font-weight:800;color:#0F172A;margin-bottom:10px;">🔀 Reassign Queue, Staff &amp; Update Ticket Status</div>
+          <input type="hidden" name="engagement_id" value="${t.id}">
+          <div class="ops-form-grid">
+            <div class="ops-field"><label>Service Delivery Queue</label><select name="service_line">${queueOpts}</select></div>
+            <div class="ops-field"><label>Ticket Stage / Status</label><select name="stage_no">${stageOpts}</select></div>
+            <div class="ops-field"><label>Assigned Specialist</label><select name="assigned_user_id">${staffOpts(t.assigned_user_id)}</select></div>
+            <div class="ops-field"><label>QA / Team Leader</label><select name="qa_reviewer_user_id">${staffOpts(t.qa_reviewer_user_id)}</select></div>
+            <div class="ops-field"><label>Priority Tag</label><select name="priority_tag">${prioOpts}</select></div>
+            <div class="ops-field"><label>Reassignment / Update Note</label><input type="text" name="reason" placeholder="Reason for reassignment or status update..."></div>
+          </div>
+          <div style="margin-top:10px;display:flex;justify-content:flex-end;gap:8px;">
+            <button type="submit" class="ops-btn ops-btn-primary ops-btn-sm">Save &amp; Update Ticket</button>
+          </div>
+        </form>
+        <div style="display:flex;gap:6px;border-bottom:1px solid #E2E8F0;padding-bottom:8px;margin-bottom:12px;">
+          <button type="button" class="ops-btn ops-btn-primary ops-btn-sm tkt-sub-btn" onclick="switchTicketTab('tktTabTimeline', this)">Timeline &amp; History (${(data.timeline || []).length})</button>
+          <button type="button" class="ops-btn ops-btn-sec ops-btn-sm tkt-sub-btn" onclick="switchTicketTab('tktTabTasks', this)">Tasks (${(data.tasks || []).length})</button>
+          <button type="button" class="ops-btn ops-btn-sec ops-btn-sm tkt-sub-btn" onclick="switchTicketTab('tktTabDocs', this)">Client Docs (${(data.documents || []).length})</button>
+        </div>
+        <div id="tktTabTimeline" class="tkt-sub-pane" style="display:flex;flex-direction:column;gap:8px;">
+          <form id="ticketQuickNoteForm" style="display:flex;gap:8px;margin-bottom:6px;">
+            <input type="hidden" name="engagement_id" value="${t.id}">
+            <input type="text" name="comment" required placeholder="Add a quick ticket update / comment..." style="flex:1;padding:8px 10px;border:1px solid #CBD5E1;border-radius:8px;font-size:12.5px;">
+            <button type="submit" class="ops-btn ops-btn-sky ops-btn-sm">Post Update</button>
+          </form>
+          ${timelineHtml}
+        </div>
+        <div id="tktTabTasks" class="tkt-sub-pane" style="display:none;">${tasksHtml}</div>
+        <div id="tktTabDocs" class="tkt-sub-pane" style="display:none;">${docsHtml}</div>
+      `;
+
+      document.getElementById('ticketReassignForm')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        try {
+          const r = await apiPost('reassign_ticket', new FormData(ev.target));
+          toast(r.message || 'Ticket updated!');
+          window.openTicket360(t.id);
+          setTimeout(() => location.reload(), 900);
+        } catch (err) { toast(err.message, true); }
+      });
+
+      document.getElementById('ticketQuickNoteForm')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        try {
+          await apiPost('add_engagement_comment', new FormData(ev.target));
+          toast('Ticket update posted!');
+          window.openTicket360(t.id);
+        } catch (err) { toast(err.message, true); }
+      });
+    } catch (err) {
+      bodyEl.innerHTML = `<div style="padding:20px;color:#DC2626;">${esc(err.message || 'Error loading ticket.')}</div>`;
+    }
+  };
+
+  window.switchTicketTab = function (paneId, btn) {
+    document.querySelectorAll('.tkt-sub-pane').forEach((p) => {
+      p.style.display = (p.id === paneId) ? (paneId === 'tktTabTimeline' ? 'flex' : 'block') : 'none';
+    });
+    document.querySelectorAll('.tkt-sub-btn').forEach((b) => { b.className = 'ops-btn ops-btn-sec ops-btn-sm tkt-sub-btn'; });
+    if (btn) btn.className = 'ops-btn ops-btn-primary ops-btn-sm tkt-sub-btn';
+  };
+
+  // =========================================================================
+  // DOCUMENT ARCHIVING — PER-CLIENT 360° VIEW TOGGLE & FILTER
+  // =========================================================================
+  window.toggleDocViewMode = function (mode) {
+    const cWrap = document.getElementById('docPerClientWrap');
+    const fWrap = document.getElementById('docFlatTableWrap');
+    const cBtn = document.getElementById('docModeClientBtn');
+    const fBtn = document.getElementById('docModeFlatBtn');
+    if (cWrap) cWrap.style.display = (mode === 'client') ? 'block' : 'none';
+    if (fWrap) fWrap.style.display = (mode === 'flat') ? 'block' : 'none';
+    if (cBtn) { cBtn.className = mode === 'client' ? 'ops-btn ops-btn-primary ops-btn-sm' : 'ops-btn ops-btn-sec ops-btn-sm'; cBtn.style.background = mode === 'client' ? '' : 'transparent'; }
+    if (fBtn) { fBtn.className = mode === 'flat' ? 'ops-btn ops-btn-primary ops-btn-sm' : 'ops-btn ops-btn-sec ops-btn-sm'; fBtn.style.background = mode === 'flat' ? '' : 'transparent'; }
+  };
+
+  window.filterClientArchiveCards = function () {
+    const q = (document.getElementById('docClientSearch')?.value || '').trim().toLowerCase();
+    const st = (document.getElementById('docClientStatusFilter')?.value || '').trim();
+    document.querySelectorAll('.doc-client-card').forEach((card) => {
+      const mQ = !q || (card.getAttribute('data-search') || '').includes(q);
+      const mS = !st || (card.getAttribute('data-acct') || '') === st;
+      card.style.display = (mQ && mS) ? 'block' : 'none';
+    });
+  };
+
+  window.openDocModalForClient = function (clientId) {
+    window.openOpsModal('docModal');
+    const sel = document.querySelector('#docForm select[name="client_id"]');
+    if (sel) sel.value = String(clientId);
+  };
 })();

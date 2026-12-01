@@ -75,6 +75,169 @@ function ops_json_err(string $msg, int $code = 400): void {
 
 try {
     // Read-only GET endpoints
+    if ($action === 'get_ticket_360') {
+        $eid = (int)($_REQUEST['engagement_id'] ?? 0);
+        if ($eid <= 0) ops_json_err('Invalid Ticket / Engagement ID.');
+
+        $st = $pdo->prepare("
+            SELECT e.*, c.name AS client_name, c.client_code, c.tin, c.status AS client_status,
+                   COALESCE(ea.full_name, ua.email, 'Unassigned') AS assignee_name,
+                   COALESCE(eq.full_name, uq.email, 'Unassigned') AS qa_name,
+                   b.soa_no, b.amount_billed, b.amount_paid, b.payment_status, b.or_reference
+            FROM ops_engagements e
+            JOIN ops_clients c ON c.id = e.client_id
+            LEFT JOIN users ua ON ua.id = e.assigned_user_id
+            LEFT JOIN employees ea ON ea.user_id = ua.id
+            LEFT JOIN users uq ON uq.id = e.qa_reviewer_user_id
+            LEFT JOIN employees eq ON eq.user_id = uq.id
+            LEFT JOIN ops_billing_ledger b ON b.engagement_id = e.id
+            WHERE e.id = ?
+            LIMIT 1
+        ");
+        $st->execute([$eid]);
+        $ticket = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$ticket) ops_json_err('Ticket not found.', 404);
+
+        // Auto-issue Ops Ticket ID if already cleared for Ops
+        if (empty($ticket['ops_ticket_no']) && ((int)$ticket['stage_no'] >= 8 || !empty($ticket['dp_waived']))) {
+            $ticket['ops_ticket_no'] = ops_assign_ticket_no($pdo, $eid, (string)$ticket['service_line']);
+        }
+
+        // Tasks for this ticket
+        $stT = $pdo->prepare("
+            SELECT t.*, COALESCE(e.full_name, u.email, 'Unassigned') AS assignee_name
+            FROM ops_tasks t
+            LEFT JOIN users u ON u.id = t.assigned_user_id
+            LEFT JOIN employees e ON e.user_id = u.id
+            WHERE t.engagement_id = ?
+            ORDER BY FIELD(t.status, 'In Progress', 'For Review', 'Pending', 'Completed'), t.due_date ASC, t.id ASC
+        ");
+        $stT->execute([$eid]);
+        $tasks = $stT->fetchAll(PDO::FETCH_ASSOC);
+
+        // Unified chronological history (Audit Log + Comments)
+        $timeline = [];
+        $stA = $pdo->prepare('SELECT action, summary, user_name, user_dept, created_at FROM ops_audit_log WHERE engagement_id = ? ORDER BY id DESC LIMIT 80');
+        $stA->execute([$eid]);
+        foreach ($stA->fetchAll(PDO::FETCH_ASSOC) as $al) {
+            $timeline[] = [
+                'type' => 'audit',
+                'title' => (string)$al['action'],
+                'body' => (string)$al['summary'],
+                'actor' => (string)$al['user_name'],
+                'role' => (string)($al['user_dept'] ?? 'Operations'),
+                'created_at' => (string)$al['created_at'],
+            ];
+        }
+        $stC = $pdo->prepare('SELECT user_name, user_role, comment, created_at FROM ops_engagement_comments WHERE engagement_id = ? ORDER BY id DESC LIMIT 80');
+        $stC->execute([$eid]);
+        foreach ($stC->fetchAll(PDO::FETCH_ASSOC) as $cm) {
+            $timeline[] = [
+                'type' => 'note',
+                'title' => 'Ticket Note',
+                'body' => (string)$cm['comment'],
+                'actor' => (string)$cm['user_name'],
+                'role' => (string)($cm['user_role'] ?? 'Staff'),
+                'created_at' => (string)$cm['created_at'],
+            ];
+        }
+        usort($timeline, fn($a, $b) => strcmp($b['created_at'], $a['created_at']));
+
+        // Linked client documents
+        $allDocs = ops_get_consolidated_documents($pdo);
+        $clientDocs = array_values(array_filter($allDocs, fn($d) => (int)($d['client_id'] ?? 0) === (int)$ticket['client_id']));
+
+        // Staff directory for reassignment dropdowns
+        $staff = ops_get_hris_staff($pdo);
+
+        ops_json_ok([
+            'ticket'    => $ticket,
+            'tasks'     => $tasks,
+            'timeline'  => $timeline,
+            'documents' => array_slice($clientDocs, 0, 30),
+            'staff'     => $staff,
+            'stages'    => OPS_STAGES,
+        ]);
+    }
+
+    if ($action === 'reassign_ticket') {
+        $eid         = (int)($_POST['engagement_id'] ?? 0);
+        $newQueue    = in_array($_POST['service_line'] ?? '', OPS_SERVICE_LINES, true) ? (string)$_POST['service_line'] : '';
+        $newAssignee = (int)($_POST['assigned_user_id'] ?? 0) ?: null;
+        $newQa       = (int)($_POST['qa_reviewer_user_id'] ?? 0) ?: null;
+        $newStage    = (int)($_POST['stage_no'] ?? 0);
+        $newPriority = in_array($_POST['priority_tag'] ?? '', OPS_PRIORITY_TAGS, true) ? (string)$_POST['priority_tag'] : '';
+        $reason      = trim((string)($_POST['reason'] ?? ''));
+
+        if ($eid <= 0) ops_json_err('Invalid Ticket ID.');
+        $st = $pdo->prepare('SELECT * FROM ops_engagements WHERE id = ? LIMIT 1');
+        $st->execute([$eid]);
+        $eng = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$eng) ops_json_err('Ticket not found.', 404);
+
+        $finalQueue    = $newQueue !== '' ? $newQueue : (string)$eng['service_line'];
+        $finalStage    = ($newStage >= 1 && $newStage <= 12) ? $newStage : (int)$eng['stage_no'];
+        $finalPriority = $newPriority !== '' ? $newPriority : (string)$eng['priority_tag'];
+
+        // Respect 50% DP control if advancing from pre-cleared to Stage >= 8
+        if ($finalStage >= 8 && (int)$eng['stage_no'] < 8 && $eng['engagement_type'] === 'Special Project') {
+            $dpReq = round(((float)$eng['contract_fee'] * (float)$eng['dp_required_pct']) / 100, 2);
+            if ($dpReq > 0 && (float)$eng['dp_paid_amount'] < $dpReq && empty($eng['dp_waived'])) {
+                ops_json_err('Cannot move Special Project to Service Delivery (Stage 8+) before 50% Down Payment or Owner Waiver.', 422);
+            }
+        }
+
+        $pdo->prepare("
+            UPDATE ops_engagements
+            SET service_line = ?, assigned_user_id = ?, qa_reviewer_user_id = ?, stage_no = ?, priority_tag = ?
+            WHERE id = ?
+        ")->execute([$finalQueue, $newAssignee, $newQa, $finalStage, $finalPriority, $eid]);
+
+        $ticketNo = (string)($eng['ops_ticket_no'] ?? '');
+        if ($ticketNo === '' && ($finalStage >= 8 || !empty($eng['dp_waived']))) {
+            $ticketNo = ops_assign_ticket_no($pdo, $eid, $finalQueue);
+        }
+
+        // Sync open tasks when queue or assignee changes
+        if ($finalQueue !== (string)$eng['service_line']) {
+            $pdo->prepare("UPDATE ops_billing_ledger SET service_line = ? WHERE engagement_id = ?")->execute([$finalQueue, $eid]);
+            $pdo->prepare("UPDATE ops_tasks SET department = ?, assigned_user_id = COALESCE(?, assigned_user_id) WHERE engagement_id = ? AND status <> 'Completed'")
+                ->execute([$finalQueue, $newAssignee, $eid]);
+        } elseif ($newAssignee && $newAssignee !== (int)($eng['assigned_user_id'] ?? 0)) {
+            $pdo->prepare("UPDATE ops_tasks SET assigned_user_id = ? WHERE engagement_id = ? AND status <> 'Completed'")
+                ->execute([$newAssignee, $eid]);
+        }
+
+        // Resolve staff names for audit trail
+        $staffMap = [];
+        foreach (ops_get_hris_staff($pdo) as $sf) {
+            $staffMap[(int)$sf['id']] = (string)$sf['full_name'];
+        }
+        $changes = [];
+        if ($finalQueue !== (string)$eng['service_line']) $changes[] = "Queue: {$eng['service_line']} -> {$finalQueue}";
+        if ($newAssignee !== (int)($eng['assigned_user_id'] ?? 0)) $changes[] = 'Assignee: ' . ($staffMap[(int)($eng['assigned_user_id'] ?? 0)] ?? 'Unassigned') . ' -> ' . ($staffMap[(int)$newAssignee] ?? 'Unassigned');
+        if ($newQa !== (int)($eng['qa_reviewer_user_id'] ?? 0)) $changes[] = 'QA: ' . ($staffMap[(int)($eng['qa_reviewer_user_id'] ?? 0)] ?? 'Unassigned') . ' -> ' . ($staffMap[(int)$newQa] ?? 'Unassigned');
+        if ($finalStage !== (int)$eng['stage_no']) $changes[] = 'Stage: ' . (OPS_STAGES[(int)$eng['stage_no']]['label'] ?? $eng['stage_no']) . ' -> ' . (OPS_STAGES[$finalStage]['label'] ?? $finalStage);
+        if ($finalPriority !== (string)$eng['priority_tag']) $changes[] = "Priority: {$eng['priority_tag']} -> {$finalPriority}";
+
+        $summary = ($ticketNo !== '' ? "[{$ticketNo}] " : "[{$eng['ref_no']}] ") . (empty($changes) ? 'Ticket updated' : implode(' · ', $changes)) . ($reason !== '' ? " | Note: {$reason}" : '');
+        ops_log($pdo, $me, 'Ticket Reassigned / Updated', $summary, (int)$eng['client_id'], $eid);
+
+        if ($reason !== '' || !empty($changes)) {
+            $pdo->prepare('INSERT INTO ops_engagement_comments (engagement_id, client_id, user_id, user_name, user_role, comment) VALUES (?, ?, ?, ?, ?, ?)')
+                ->execute([$eid, (int)$eng['client_id'], (int)$me['id'], $me['full_name'], $me['ops_role'], '🎫 ' . $summary]);
+        }
+
+        $deptTab = $finalQueue === 'Audit' ? 'view-audit' : ($finalQueue === 'Tax Department' ? 'view-tax' : 'view-monthly');
+        $notifyIds = array_values(array_unique(array_filter([$newAssignee, $newQa])));
+        $notifyIds = array_values(array_filter($notifyIds, fn($id) => (int)$id !== (int)$me['id']));
+        if (!empty($notifyIds)) {
+            ops_notify($pdo, $notifyIds, "Ticket Updated: " . ($ticketNo ?: $eng['ref_no']), "{$me['full_name']} updated ticket: {$summary}", $deptTab);
+        }
+
+        ops_json_ok(['message' => 'Ticket updated & logged successfully!', 'ops_ticket_no' => $ticketNo]);
+    }
+
     if ($action === 'get_client_360') {
         $cid = (int)($_GET['client_id'] ?? 0);
         if ($cid <= 0) ops_json_err('Invalid client ID.');

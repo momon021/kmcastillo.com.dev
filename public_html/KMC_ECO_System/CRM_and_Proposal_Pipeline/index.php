@@ -183,7 +183,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             unset($c);
         }
-        $activeTab = 'view-inquiries';
+        $retTab = trim((string)($_POST['return_tab'] ?? 'view-inquiries'));
+        $activeTab = $retTab !== '' ? $retTab : 'view-inquiries';
     }
 
     // 1c. Edit Client Profile & Upload Documents from Client 360° View (Live-Synced with KMC Operations One Client Database)
@@ -295,7 +296,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ? "Document(s) uploaded for [{$updatedClient['company_name']}] and synced to Client 360° Vault!"
                 : "Client profile for [{$updatedClient['company_name']}] updated and synced across Marketing & KMC Operations!";
         }
-        $activeTab = 'view-inquiries';
+        $retTab = trim((string)($_POST['return_tab'] ?? 'view-inquiries'));
+        $activeTab = $retTab !== '' ? $retTab : 'view-inquiries';
     }
 
     // 2. Automated Proposal Generator (Select Nature 1/2/3 + Scope -> Auto PF -> Generate Official Proposal)
@@ -4137,20 +4139,91 @@ function kmc_mkt_status_badge(string $status): string {
          TAB 7: CLIENT DOCUMENTS VAULT (COR & SUPPORTING FILES)
          ===================================================================== -->
     <section class="mkt-view <?= $activeTab === 'view-client-documents' ? 'active' : '' ?>" id="view-client-documents">
-      <div class="m-card">
-        <div class="m-card-head">
-          <h3>Client COR (BIR Form 2303), SEC Articles &amp; Approved Engagement Proposals</h3>
-          <button class="btn btn-sm" onclick="switchMktTab('view-inquiries')">+ Upload New Client COR</button>
+      <?php
+        $docTotalClients = count($store['clients']);
+        $docVerifiedCnt = 0;
+        $docPendingCnt  = 0;
+        foreach ($store['clients'] as $dcRow) {
+          $cfn = trim((string)($dcRow['cor_file'] ?? ''));
+          if ($cfn !== '' && $cfn !== 'COR.pdf' && is_file(KMC_MKT_UPLOAD_DIR . '/' . basename($cfn))) {
+            $docVerifiedCnt++;
+          } else {
+            $docPendingCnt++;
+          }
+        }
+      ?>
+      <div class="m-card" style="margin-bottom:14px;padding:16px 18px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
+          <div>
+            <h3 style="margin:0;font-size:16px;">Client Documents Vault (BIR COR, SEC Articles &amp; Supporting Files)</h3>
+            <div style="font-size:12px;color:#64748b;margin-top:2px;">
+              Showing <b id="docVaultVisibleCount"><?= $docTotalClients ?></b> of <?= $docTotalClients ?> clients &bull; <b style="color:#15803d;"><?= $docVerifiedCnt ?> verified</b> &bull; <b style="color:#b45309;"><?= $docPendingCnt ?> pending COR</b>
+            </div>
+          </div>
+          <button type="button" class="btn btn-sm" id="btnToggleDocVaultUpload" onclick="toggleDocVaultUpload()" style="background:#0284c7;">📤 Upload Client Document</button>
         </div>
-        <table class="mkt-table searchable-table">
+
+        <!-- Top Search & Filter Strip -->
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+          <div style="position:relative;flex:1;min-width:250px;">
+            <span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:14px;color:#64748b;pointer-events:none;">🔍</span>
+            <input type="text" id="docVaultSearchInput" oninput="applyDocVaultFilters()" placeholder="Search Client Name, TIN, RDO, Specialist, or File Name..." style="width:100%;padding:9px 14px 9px 36px;border:1.5px solid #cbd5e1;border-radius:10px;font-size:13px;background:#fff;box-sizing:border-box;">
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="nature-pill-btn active" onclick="filterDocVaultStatus('ALL', this)">All (<?= $docTotalClients ?>)</button>
+            <button type="button" class="nature-pill-btn" onclick="filterDocVaultStatus('verified', this)">✔ Verified on File (<?= $docVerifiedCnt ?>)</button>
+            <button type="button" class="nature-pill-btn" onclick="filterDocVaultStatus('pending', this)">⏳ Pending Upload (<?= $docPendingCnt ?>)</button>
+          </div>
+        </div>
+
+        <!-- Collapsible Quick Upload Drawer -->
+        <div id="docVaultUploadDrawer" style="display:none;margin-top:14px;padding:14px 16px;background:#f8fafc;border:1.5px solid #bfdbfe;border-radius:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <b style="font-size:13.5px;color:#0f172a;">📤 Upload BIR COR or SEC / Supporting Documents</b>
+            <button type="button" onclick="toggleDocVaultUpload(false)" style="background:none;border:none;color:#64748b;font-size:18px;cursor:pointer;line-height:1;">&times;</button>
+          </div>
+          <form method="post" enctype="multipart/form-data">
+            <input type="hidden" name="mkt_action" value="update_client_profile">
+            <input type="hidden" name="return_tab" value="view-client-documents">
+            <input type="hidden" name="only_docs" value="1">
+            <div class="form-grid" style="gap:10px;">
+              <div class="f-group">
+                <label>Select Client *</label>
+                <select name="client_id" id="docVaultClientSelect" required>
+                  <?php foreach ($store['clients'] as $cOpt): ?>
+                    <option value="<?= htmlspecialchars($cOpt['id'] ?? '') ?>"><?= htmlspecialchars($cOpt['company_name'] ?? '') ?></option>
+                  <?php endforeach; ?>
+                </select>
+              </div>
+              <div class="f-group">
+                <label>BIR COR (Form 2303)</label>
+                <input type="file" name="cor_file" accept=".pdf,.jpg,.jpeg,.png">
+              </div>
+              <div class="f-group">
+                <label>SEC / Supporting Documents</label>
+                <input type="file" name="other_docs" accept=".pdf,.jpg,.jpeg,.png">
+              </div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+              <button type="button" class="btn btn-outline btn-sm" onclick="toggleDocVaultUpload(false)">Cancel</button>
+              <button type="submit" class="btn btn-sm">📤 Upload &amp; Sync to 360° Vault</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div class="m-card">
+        <div style="overflow-x:auto;">
+        <table class="mkt-table searchable-table" id="clientDocsVaultTable">
           <thead>
             <tr>
+              <th>360° View</th>
               <th>Client Name</th>
               <th>TIN &amp; RDO</th>
               <th>BIR COR (Form 2303)</th>
-              <th>Supporting Documents (SEC / Mayor's Permit / IDs)</th>
-              <th>Assigned Specialist</th>
-              <th>Ready for Operations Turnover</th>
+              <th>Supporting Documents</th>
+              <th>Specialist</th>
+              <th style="text-align:center;">Status &amp; Upload</th>
             </tr>
           </thead>
           <tbody>
@@ -4159,10 +4232,21 @@ function kmc_mkt_status_badge(string $status): string {
               $docFn = trim((string)($c['other_docs'] ?? ''));
               $corOnDisk = ($corFn !== '' && $corFn !== 'COR.pdf' && is_file(KMC_MKT_UPLOAD_DIR . '/' . basename($corFn)));
               $docOnDisk = ($docFn !== '' && $docFn !== 'N/A' && is_file(KMC_MKT_UPLOAD_DIR . '/' . basename($docFn)));
+              $tinClean = trim((string)($c['tin'] ?? ''));
+              $rdoClean = trim((string)($c['rdo'] ?? ''));
+              $tinRdoDisp = implode(' · ', array_filter([$tinClean, $rdoClean], fn($v) => $v !== '')) ?: '—';
             ?>
-              <tr>
-                <td><b><?= htmlspecialchars($c['company_name'] ?? '') ?></b></td>
-                <td><?= htmlspecialchars($c['tin'] ?? 'N/A') ?> &bull; <?= htmlspecialchars($c['rdo'] ?? 'RDO') ?></td>
+              <tr data-doc-status="<?= $corOnDisk ? 'verified' : 'pending' ?>">
+                <td style="white-space:nowrap;">
+                  <button type="button" class="btn btn-sm" style="background:#0284c7;padding:5px 10px;font-size:11px;" onclick="openMktClient360('<?= htmlspecialchars($c['id'] ?? '', ENT_QUOTES) ?>')">360° View</button>
+                </td>
+                <td>
+                  <a href="#" onclick="event.preventDefault();openMktClient360('<?= htmlspecialchars($c['id'] ?? '', ENT_QUOTES) ?>')" style="font-weight:800;color:#0f172a;text-decoration:none;"><?= htmlspecialchars($c['company_name'] ?? '') ?></a>
+                  <?php if (!empty($c['business_type'])): ?>
+                    <br><small style="color:#64748b;"><?= htmlspecialchars($c['business_type']) ?></small>
+                  <?php endif; ?>
+                </td>
+                <td style="font-size:12px;color:#334155;"><?= htmlspecialchars($tinRdoDisp) ?></td>
                 <td>
                   <?php if ($corOnDisk): ?>
                     <a href="download_doc.php?file=<?= urlencode(basename($corFn)) ?>" target="_blank" style="color:#15803d;font-weight:700;text-decoration:underline;">📄 <?= htmlspecialchars($corFn) ?></a>
@@ -4181,19 +4265,62 @@ function kmc_mkt_status_badge(string $status): string {
                     <span style="color:#94a3b8;">— None Uploaded —</span>
                   <?php endif; ?>
                 </td>
-                <td><b><?= htmlspecialchars($c['assigned_specialist'] ?? $c['encoded_by'] ?? $c['specialist_assigned'] ?? 'Specialist') ?></b></td>
-                <td>
-                  <?php if ($corOnDisk): ?>
-                    <span class="st-pill st-approved">&#10004; Verified on File</span>
-                  <?php else: ?>
-                    <span class="st-pill st-approval">⏳ Pending Upload</span>
-                  <?php endif; ?>
+                <td style="white-space:nowrap;"><b><?= htmlspecialchars($c['assigned_specialist'] ?? $c['encoded_by'] ?? $c['specialist_assigned'] ?? 'Specialist') ?></b></td>
+                <td style="text-align:center;white-space:nowrap;">
+                  <div style="display:inline-flex;gap:6px;align-items:center;">
+                    <?php if ($corOnDisk): ?>
+                      <span class="st-pill st-approved">&#10004; Verified</span>
+                    <?php else: ?>
+                      <span class="st-pill st-approval">⏳ Pending</span>
+                    <?php endif; ?>
+                    <button type="button" class="btn btn-outline btn-sm" style="padding:4px 8px;font-size:11px;" onclick="openDocVaultUploadFor('<?= htmlspecialchars($c['id'] ?? '', ENT_QUOTES) ?>')" title="Upload Document for this Client">📤 Upload</button>
+                  </div>
                 </td>
               </tr>
             <?php endforeach; ?>
           </tbody>
         </table>
+        </div>
       </div>
+      <script>
+        var docVaultStatusFilter = 'ALL';
+        function toggleDocVaultUpload(forceOpen) {
+          var d = document.getElementById('docVaultUploadDrawer');
+          var b = document.getElementById('btnToggleDocVaultUpload');
+          if (!d) return;
+          var open = (typeof forceOpen === 'boolean') ? forceOpen : (d.style.display === 'none');
+          d.style.display = open ? 'block' : 'none';
+          if (b) b.textContent = open ? '✕ Close Upload Form' : '📤 Upload Client Document';
+        }
+        function openDocVaultUploadFor(clientId) {
+          toggleDocVaultUpload(true);
+          var sel = document.getElementById('docVaultClientSelect');
+          if (sel && clientId) sel.value = clientId;
+          document.getElementById('docVaultUploadDrawer')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+        function filterDocVaultStatus(st, btnEl) {
+          docVaultStatusFilter = st || 'ALL';
+          if (btnEl && btnEl.parentElement) {
+            btnEl.parentElement.querySelectorAll('.nature-pill-btn').forEach(function(b) { b.classList.remove('active'); });
+            btnEl.classList.add('active');
+          }
+          applyDocVaultFilters();
+        }
+        function applyDocVaultFilters() {
+          var q = (document.getElementById('docVaultSearchInput')?.value || '').toLowerCase().trim();
+          var visible = 0;
+          document.querySelectorAll('#clientDocsVaultTable tbody tr').forEach(function(tr) {
+            var st = tr.getAttribute('data-doc-status') || '';
+            var okSt = (docVaultStatusFilter === 'ALL' || st === docVaultStatusFilter);
+            var okQ  = (!q || tr.textContent.toLowerCase().indexOf(q) !== -1);
+            var show = okSt && okQ;
+            tr.style.display = show ? '' : 'none';
+            if (show) visible++;
+          });
+          var cnt = document.getElementById('docVaultVisibleCount');
+          if (cnt) cnt.textContent = visible;
+        }
+      </script>
     </section>
 
     <!-- =====================================================================

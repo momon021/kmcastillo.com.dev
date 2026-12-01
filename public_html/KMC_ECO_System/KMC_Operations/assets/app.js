@@ -1304,7 +1304,6 @@
 
         <div style="display:flex;gap:6px;border-bottom:1px solid #E2E8F0;padding-bottom:8px;margin-bottom:12px;">
           <button type="button" class="ops-btn ops-btn-primary ops-btn-sm tkt-sub-btn" onclick="switchTicketTab('tktTabTimeline', this)">Timeline &amp; History (${(data.timeline || []).length})</button>
-          <button type="button" class="ops-btn ops-btn-sec ops-btn-sm tkt-sub-btn" onclick="switchTicketTab('tktTabTasks', this)">Tasks (${(data.tasks || []).length})</button>
           <button type="button" class="ops-btn ops-btn-sec ops-btn-sm tkt-sub-btn" onclick="switchTicketTab('tktTabDocs', this)">Client Docs (${(data.documents || []).length})</button>
         </div>
         <div id="tktTabTimeline" class="tkt-sub-pane" style="display:flex;flex-direction:column;gap:8px;">
@@ -1321,7 +1320,6 @@
           </form>
           ${timelineHtml}
         </div>
-        <div id="tktTabTasks" class="tkt-sub-pane" style="display:none;">${tasksHtml}</div>
         <div id="tktTabDocs" class="tkt-sub-pane" style="display:none;">${docsHtml}</div>
       `;
 

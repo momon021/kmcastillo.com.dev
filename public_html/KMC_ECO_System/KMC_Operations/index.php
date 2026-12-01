@@ -467,12 +467,6 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
                         ✓ <?=!empty($eg['dp_waived']) ? 'Owner Approved (' . ops_e($eg['dp_waived_by']) . ')' : ops_e($eg['billing_status'])?>
                       </div>
                     <?php endif; ?>
-                    <?php if ($tp['total'] > 0): ?>
-                      <div class="ops-mini-prog" title="<?=$tp['done']?> of <?=$tp['total']?> deliverable tasks completed">
-                        <div class="ops-mini-bar"><div class="ops-mini-fill" style="width:<?=$tpPct?>%;"></div></div>
-                        <span><?=$tp['done']?>/<?=$tp['total']?> · <?=$tpPct?>%</span>
-                      </div>
-                    <?php endif; ?>
                   </td>
                   <td style="white-space:nowrap;">
                     <b><?=ops_e($eg['assignee_name'])?></b><br>

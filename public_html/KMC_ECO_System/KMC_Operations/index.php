@@ -671,42 +671,110 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
       <!-- 1. EXECUTIVE DASHBOARD (MODERN INFORMATIVE DESIGN)           -->
       <!-- ============================================================ -->
       <section class="ops-view active" id="view-dashboard">
-        <?php $firstName = explode(' ', trim((string)$me['full_name']))[0] ?: 'Team'; ?>
-        <div class="ops-hero-bar">
-          <div>
-            <h2>Welcome back, <?=ops_e($firstName)?></h2>
-            <p><?=date('l, F j, Y')?> · Enterprise Operations Overview across Marketing, Billing &amp; Service Delivery</p>
+        <?php
+          $firstName = explode(' ', trim((string)$me['full_name']))[0] ?: 'Team';
+          $dashToday = date('Y-m-d');
+          $dashOverdueCnt = 0;
+          $dashDeptStats = [
+            'Audit'          => ['active' => 0, 'preops' => 0, 'unassigned' => 0, 'qa' => 0, 'archived' => 0, 'onboard' => 0, 'exec' => 0, 'delivery' => 0],
+            'Tax Department' => ['active' => 0, 'preops' => 0, 'unassigned' => 0, 'qa' => 0, 'archived' => 0, 'onboard' => 0, 'exec' => 0, 'delivery' => 0],
+            'Monthly'        => ['active' => 0, 'preops' => 0, 'unassigned' => 0, 'qa' => 0, 'archived' => 0, 'onboard' => 0, 'exec' => 0, 'delivery' => 0],
+          ];
+          $dashStaffLoad = [];
+          foreach ($hrisUsers as $hu) {
+            $uid = (int)$hu['id'];
+            $dashStaffLoad[$uid] = [
+              'name'     => (string)$hu['full_name'],
+              'role'     => (string)($hu['ops_role'] ?: $hu['position'] ?: 'Team Member'),
+              'depts'    => array_filter(array_map('trim', explode(',', (string)($hu['ops_depts'] ?? '')))),
+              'active'   => 0,
+              'qa'       => 0,
+              'archived' => 0,
+            ];
+          }
+          foreach ($engagements as $eg) {
+            $sn = (int)$eg['stage_no'];
+            $sl = (string)$eg['service_line'];
+            $isClr = ($sn >= 8 || !empty($eg['dp_waived']));
+            if ($sn < 12 && !empty($eg['due_date']) && (string)$eg['due_date'] < $dashToday) {
+              $dashOverdueCnt++;
+            }
+            if (isset($dashDeptStats[$sl])) {
+              if ($sn >= 12) {
+                $dashDeptStats[$sl]['archived']++;
+              } elseif ($isClr) {
+                $dashDeptStats[$sl]['active']++;
+                if ((int)($eg['assigned_user_id'] ?? 0) === 0) $dashDeptStats[$sl]['unassigned']++;
+                if ($sn <= 8) $dashDeptStats[$sl]['onboard']++;
+                elseif ($sn === 9) $dashDeptStats[$sl]['exec']++;
+                elseif ($sn === 10) $dashDeptStats[$sl]['qa']++;
+                elseif ($sn === 11) $dashDeptStats[$sl]['delivery']++;
+              } else {
+                $dashDeptStats[$sl]['preops']++;
+              }
+            }
+            $auid = (int)($eg['assigned_user_id'] ?? 0);
+            if ($auid > 0 && isset($dashStaffLoad[$auid])) {
+              if ($sn >= 12) $dashStaffLoad[$auid]['archived']++;
+              elseif ($sn === 10) $dashStaffLoad[$auid]['qa']++;
+              else $dashStaffLoad[$auid]['active']++;
+            }
+          }
+          uasort($dashStaffLoad, fn($a, $b) => (($b['active'] + $b['qa']) <=> ($a['active'] + $a['qa'])) ?: ($b['archived'] <=> $a['archived']));
+          $collectionPct = $totalBilled > 0 ? min(100, round(($totalCollected / $totalBilled) * 100, 1)) : 0.0;
+          $mktActiveCnt  = $stageCounts[1] + $stageCounts[2] + $stageCounts[3] + $stageCounts[4] + $stageCounts[5];
+          $billStageCnt  = $stageCounts[6] + $stageCounts[7];
+          $execStageCnt  = $stageCounts[8] + $stageCounts[9];
+          $qaStageCnt    = $stageCounts[10];
+          $delArchCnt    = $stageCounts[11] + $stageCounts[12];
+        ?>
+
+        <!-- EXECUTIVE HERO COMMAND HEADER -->
+        <div class="ops-hero-bar" style="flex-direction:column;align-items:stretch;gap:14px;padding:20px 24px;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;">
+            <div>
+              <div style="font-size:11px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;color:#93c5fd;margin-bottom:3px;">KMC Operations Command Center</div>
+              <h2 style="margin:0;font-size:22px;">Welcome back, <?=ops_e($firstName)?></h2>
+              <p style="margin:4px 0 0;"><?=date('l, F j, Y')?> &bull; Live unified view across Marketing, Billing &amp; Service Delivery</p>
+            </div>
+            <div class="ops-hero-pills">
+              <span class="ops-hero-pill">✅ <?=$clearedDeliveryCnt?> Active in Delivery</span>
+              <span class="ops-hero-pill">🕒 <?=$preparingDeliveryCnt?> Awaiting Billing</span>
+              <span class="ops-hero-pill">📅 <?=$dueSoonCnt?> Due in 7d</span>
+              <?php if ($dashOverdueCnt > 0): ?>
+                <span class="ops-hero-pill" style="background:rgba(220,38,38,0.28);border-color:rgba(248,113,113,0.6);color:#fecaca;">🔴 <?=$dashOverdueCnt?> Overdue</span>
+              <?php endif; ?>
+            </div>
           </div>
-          <div class="ops-hero-pills">
-            <span class="ops-hero-pill">✅ <?=$clearedDeliveryCnt?> Cleared in Delivery</span>
-            <span class="ops-hero-pill">🕒 <?=$preparingDeliveryCnt?> Preparing (Awaiting Pay)</span>
-            <span class="ops-hero-pill">📅 <?=$dueSoonCnt?> Due Within 7 Days</span>
+          <!-- Quick Jump Action Strip -->
+          <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:10px;border-top:1px solid rgba(255,255,255,0.12);">
+            <button type="button" onclick="switchOpsTab('view-clients')" style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.18);color:#fff;padding:6px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;">🏢 Client Portfolio (<?=count($clients)?>)</button>
+            <?php if (ops_user_has_dept($me, 'Billing')): ?>
+              <button type="button" onclick="switchOpsTab('view-billing')" style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.18);color:#fff;padding:6px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;">🧾 Billing &amp; SOA (<?=$unroutedBillingCnt?>)</button>
+            <?php endif; ?>
+            <?php if (ops_user_has_dept($me, 'Audit')): ?>
+              <button type="button" onclick="switchOpsTab('view-audit')" style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.18);color:#fff;padding:6px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;">🔍 Audit (<?=$dashDeptStats['Audit']['active']?>)</button>
+            <?php endif; ?>
+            <?php if (ops_user_has_dept($me, 'Tax Department')): ?>
+              <button type="button" onclick="switchOpsTab('view-tax')" style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.18);color:#fff;padding:6px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;">⚖️ Tax Dept (<?=$dashDeptStats['Tax Department']['active']?>)</button>
+            <?php endif; ?>
+            <?php if (ops_user_has_dept($me, 'Monthly')): ?>
+              <button type="button" onclick="switchOpsTab('view-monthly')" style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.18);color:#fff;padding:6px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;">📅 Monthly (<?=$dashDeptStats['Monthly']['active']?>)</button>
+            <?php endif; ?>
+            <button type="button" onclick="switchOpsTab('view-documents')" style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.18);color:#fff;padding:6px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;">📁 Document Archiving (<?=count($documents)?>)</button>
+            <a href="../CRM_and_Proposal_Pipeline/index.php" target="_blank" style="margin-left:auto;background:#2563eb;border:1px solid #3b82f6;color:#fff;padding:6px 13px;border-radius:8px;font-size:12px;font-weight:700;text-decoration:none;">📣 Marketing Portal ↗</a>
           </div>
         </div>
 
-        <div class="ops-customize-bar">
-          <div>
-            <b style="font-size:12px;color:#0f172a;">Access:</b>
-            <?php foreach ($me['ops_depts'] as $dp): ?>
-              <span class="pill pill-normal" style="margin-left:3px;"><?=ops_e($dp)?></span>
-            <?php endforeach; ?>
-          </div>
-          <div class="ops-chip-row">
-            <span style="color:#64748b;font-weight:700;">View:</span>
-            <label><input type="checkbox" class="dash-widget-chk" value="w-kpis" checked> KPIs</label>
-            <label><input type="checkbox" class="dash-widget-chk" value="w-flow" checked> Pipeline</label>
-            <label><input type="checkbox" class="dash-widget-chk" value="w-bottom" checked> Queue &amp; Accomplishments</label>
-          </div>
-        </div>
-
+        <!-- 4 EXECUTIVE KPI CARDS -->
         <div id="w-kpis" class="ops-kpi-grid">
           <div class="ops-kpi-modern" style="border-top:3px solid #1d4ed8;" onclick="switchOpsTab('view-clients')">
             <div class="ops-kpi-top">
               <div class="ops-kpi-label">Client Portfolio</div>
               <span class="ops-kpi-icon" style="background:#eff6ff;color:#1d4ed8;">🏢</span>
             </div>
-            <div class="ops-kpi-val"><?=count($clients)?></div>
-            <div class="ops-kpi-sub"><?=count($engagements)?> active engagements across firm →</div>
+            <div class="ops-kpi-val"><?=number_format(count($clients))?></div>
+            <div class="ops-kpi-sub"><?=count($engagements)?> total engagements · View 360° →</div>
           </div>
 
           <div class="ops-kpi-modern" style="border-top:3px solid #059669;" onclick="switchOpsTab('view-reports')">
@@ -715,172 +783,168 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
               <span class="ops-kpi-icon" style="background:#ecfdf5;color:#059669;">💼</span>
             </div>
             <div class="ops-kpi-val" style="color:#059669;">₱<?=number_format($totalContractValue, 0)?></div>
-            <div class="ops-kpi-sub"><?=$clearedDeliveryCnt?> cleared · <?=$preparingDeliveryCnt?> preparing in queue</div>
+            <div class="ops-kpi-sub"><?=$clearedDeliveryCnt?> active in ops · <?=$preparingDeliveryCnt?> awaiting billing</div>
+          </div>
+
+          <div class="ops-kpi-modern" style="border-top:3px solid #0284c7;" onclick="switchOpsTab('view-billing')">
+            <div class="ops-kpi-top">
+              <div class="ops-kpi-label">Billing &amp; Collections</div>
+              <span class="ops-kpi-icon" style="background:#e0f2fe;color:#0284c7;">🧾</span>
+            </div>
+            <div class="ops-kpi-val" style="color:#0284c7;">₱<?=number_format($totalCollected, 0)?> <span style="font-size:13px;color:#64748b;">(<?=$collectionPct?>%)</span></div>
+            <div class="ops-prog-track" style="margin:6px 0 5px;height:6px;"><div class="ops-prog-fill" style="width:<?=$collectionPct?>%;background:#0284c7;"></div></div>
+            <div class="ops-kpi-sub">Receivable: <b>₱<?=number_format($totalReceivable, 0)?></b> · <?=count($billingRows)?> SOAs</div>
           </div>
 
           <div class="ops-kpi-modern" style="border-top:3px solid #dc2626;" onclick="switchOpsTab('view-approvals')">
             <div class="ops-kpi-top">
-              <div class="ops-kpi-label">Pending Approvals</div>
+              <div class="ops-kpi-label">Action Required</div>
               <span class="ops-kpi-icon" style="background:#fef2f2;color:#dc2626;">⚡</span>
             </div>
-            <div class="ops-kpi-val" style="color:#dc2626;"><?=$pendingApprovalsCount?> <span style="font-size:13px;color:#64748b;">· <?=$urgentCount?> urgent</span></div>
-            <div class="ops-kpi-sub">Waivers &amp; Quality Review sign-offs →</div>
-          </div>
-
-          <div class="ops-kpi-modern" style="border-top:3px solid #7c3aed;" onclick="document.getElementById('w-bottom')?.scrollIntoView({behavior:'smooth'})">
-            <div class="ops-kpi-top">
-              <div class="ops-kpi-label">Task Accomplishment</div>
-              <span class="ops-kpi-icon" style="background:#f5f3ff;color:#7c3aed;">🎯</span>
-            </div>
-            <div class="ops-kpi-val" style="color:#7c3aed;"><?=$overallCompletionPct?>%</div>
-            <div class="ops-prog-track" style="margin:6px 0 5px;height:6px;"><div class="ops-prog-fill" style="width:<?=$overallCompletionPct?>%;background:#7c3aed;"></div></div>
-            <div class="ops-kpi-sub"><?=$totalTasksDone?> of <?=$totalTasksAll?> deliverables completed</div>
+            <div class="ops-kpi-val" style="color:#dc2626;"><?=$pendingApprovalsCount?> <span style="font-size:13px;color:#64748b;">approvals</span></div>
+            <div class="ops-kpi-sub"><?=$dashOverdueCnt?> overdue · <?=$urgentCount?> urgent tickets →</div>
           </div>
         </div>
 
-        <!-- 4-LANE CLIENT LIFECYCLE PIPELINE (SERVICE DELIVERY GROUPED) -->
+        <!-- END-TO-END CLIENT LIFECYCLE FUNNEL -->
         <div id="w-flow" class="ops-card">
           <div class="ops-card-head">
             <div>
-              <h2 class="ops-card-title">Client Lifecycle Pipeline</h2>
-              <p class="ops-card-sub">Click any department or service line to jump straight into its workspace</p>
+              <h2 class="ops-card-title">End-to-End Client Lifecycle Flow</h2>
+              <p class="ops-card-sub">Live engagement handoff from Marketing → Billing → Service Delivery → Permanent Archive</p>
             </div>
+            <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="switchOpsTab('view-reports')">Full Analytics →</button>
           </div>
           <div class="ops-card-body">
-            <div class="ops-dept-lanes">
-
-              <?php if (ops_user_has_dept($me, 'Marketing')): ?>
-              <div class="ops-lane-card" style="border-top-color:#059669;">
-                <div class="ops-lane-head">
-                  <div class="ops-lane-title">📣 Marketing &amp; Acquisition</div>
-                  <span class="pill pill-green"><?=$stageCounts[1]+$stageCounts[2]+$stageCounts[3]+$stageCounts[4]+$stageCounts[5]?> Active</span>
-                </div>
-                <div class="ops-lane-pills">
-                  <button type="button" class="ops-stage-pill" onclick="switchOpsTab('view-marketing')"><small>Inquiry &amp; Review</small><b style="color:#1d4ed8;"><?=$stageCounts[1]+$stageCounts[2]+$stageCounts[3]?></b></button>
-                  <button type="button" class="ops-stage-pill" onclick="switchOpsTab('view-marketing')"><small>Client Follow-Up</small><b style="color:#ea580c;"><?=$stageCounts[4]?></b></button>
-                  <button type="button" class="ops-stage-pill" onclick="switchOpsTab('view-billing')"><small>Engaged → Billing</small><b style="color:#059669;"><?=$stageCounts[6]+$stageCounts[7]?></b></button>
-                </div>
-                <div class="ops-lane-actions">
-                  <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="switchOpsTab('view-marketing')">Open Pipeline →</button>
-                  <a class="ops-btn ops-btn-sec ops-btn-sm" href="../CRM_and_Proposal_Pipeline/index.php" target="_blank">+ New Proposal (Marketing Portal) ↗</a>
-                </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;margin-bottom:16px;">
+              <div onclick="switchOpsTab('view-marketing')" style="cursor:pointer;padding:13px 14px;border-radius:10px;background:#f0fdf4;border:1.5px solid #bbf7d0;">
+                <div style="font-size:10.5px;font-weight:800;color:#15803d;text-transform:uppercase;">1. Marketing</div>
+                <div style="font-size:24px;font-weight:900;color:#0f172a;margin:4px 0 2px;"><?=$mktActiveCnt?></div>
+                <div style="font-size:11px;color:#475569;">Inquiries &amp; proposals</div>
               </div>
-              <?php endif; ?>
-
-              <?php if (ops_user_has_dept($me, 'Billing')): ?>
-              <div class="ops-lane-card" style="border-top-color:#0284c7;">
-                <div class="ops-lane-head">
-                  <div class="ops-lane-title">🧾 Billing, SOA &amp; Collection</div>
-                  <span class="pill pill-normal"><?=$unroutedBillingCnt?> To Dispatch</span>
-                </div>
-                <div class="ops-lane-pills">
-                  <button type="button" class="ops-stage-pill" onclick="switchOpsTab('view-billing')"><small>Billing &amp; SOA</small><b style="color:#0284c7;"><?=$stageCounts[6]?></b></button>
-                  <button type="button" class="ops-stage-pill" onclick="switchOpsTab('view-billing')"><small>Payment Verification</small><b style="color:#0d9488;"><?=$stageCounts[7]?></b></button>
-                  <button type="button" class="ops-stage-pill" onclick="switchOpsTab('view-billing')"><small>Total SOAs</small><b style="color:#0f172a;"><?=count($billingRows)?></b></button>
-                </div>
-                <div class="ops-lane-actions">
-                  <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="switchOpsTab('view-billing')">Confirm &amp; Route →</button>
-                  <a class="ops-btn ops-btn-sec ops-btn-sm" href="../KMC_Billing/index.php" target="_blank">Billing System ↗</a>
-                </div>
+              <div onclick="switchOpsTab('view-billing')" style="cursor:pointer;padding:13px 14px;border-radius:10px;background:#f0f9ff;border:1.5px solid #bae6fd;">
+                <div style="font-size:10.5px;font-weight:800;color:#0369a1;text-transform:uppercase;">2. Billing &amp; SOA</div>
+                <div style="font-size:24px;font-weight:900;color:#0f172a;margin:4px 0 2px;"><?=$billStageCnt?></div>
+                <div style="font-size:11px;color:#475569;"><?=$unroutedBillingCnt?> pending clearance</div>
               </div>
-              <?php endif; ?>
-
-              <!-- GROUPED SERVICE DELIVERY CARD (AUDIT + TAX + MONTHLY) -->
-              <div class="ops-lane-card" style="border-top-color:#1d4ed8;">
-                <div class="ops-lane-head">
-                  <div class="ops-lane-title">⚙️ Service Delivery Teams</div>
-                  <span class="pill pill-normal"><?=$deptCounts['Audit']+$deptCounts['Tax Department']+$deptCounts['Monthly']?> Total</span>
-                </div>
-                <div class="ops-sd-list">
-                  <?php
-                    $deliveryDepts = [
-                      ['name' => 'Audit',          'tab' => 'view-audit',   'icon' => '🔍', 'color' => '#dc2626'],
-                      ['name' => 'Tax Department', 'tab' => 'view-tax',     'icon' => '⚖️', 'color' => '#ea580c'],
-                      ['name' => 'Monthly',        'tab' => 'view-monthly', 'icon' => '📅', 'color' => '#1d4ed8'],
-                    ];
-                    foreach ($deliveryDepts as $dd):
-                      if (!ops_user_has_dept($me, $dd['name'])) continue;
-                      $bd = $deptStageBreakdown[$dd['name']];
-                      $acc = $deptAcc[$dd['name']];
-                  ?>
-                    <div class="ops-sd-row" style="border-left-color:<?=ops_e($dd['color'])?>;" onclick="switchOpsTab('<?=ops_e($dd['tab'])?>')">
-                      <div style="min-width:0;">
-                        <div style="font-size:12.5px;font-weight:800;color:#0f172a;"><?=$dd['icon']?> <?=ops_e($dd['name'])?> <span style="font-weight:600;color:#64748b;">(<?=$deptCounts[$dd['name']]?>)</span></div>
-                        <div style="font-size:11px;color:#64748b;margin-top:2px;">
-                          Onboard: <b><?=$bd['onboard']?></b> · Exec: <b><?=$bd['exec']?></b> · QA: <b style="color:#7c3aed;"><?=$bd['qa']?></b> · Filed: <b style="color:#15803d;"><?=$bd['delivery']?></b>
-                        </div>
-                      </div>
-                      <div style="text-align:right;min-width:84px;">
-                        <div style="font-size:12px;font-weight:800;color:<?=ops_e($dd['color'])?>;"><?=$acc['pct']?>% done</div>
-                        <div class="ops-prog-track" style="margin-top:4px;height:6px;"><div class="ops-prog-fill" style="width:<?=$acc['pct']?>%;background:<?=ops_e($dd['color'])?>;"></div></div>
-                      </div>
-                    </div>
-                  <?php endforeach; ?>
-                </div>
+              <div onclick="switchOpsTab('view-tax')" style="cursor:pointer;padding:13px 14px;border-radius:10px;background:#eff6ff;border:1.5px solid #bfdbfe;">
+                <div style="font-size:10.5px;font-weight:800;color:#1d4ed8;text-transform:uppercase;">3. Active Execution</div>
+                <div style="font-size:24px;font-weight:900;color:#0f172a;margin:4px 0 2px;"><?=$execStageCnt?></div>
+                <div style="font-size:11px;color:#475569;">Onboarding &amp; service work</div>
               </div>
-
-              <div class="ops-lane-card" style="border-top-color:#92400e;">
-                <div class="ops-lane-head">
-                  <div class="ops-lane-title">📁 Governance &amp; Permanent Vault</div>
-                  <span class="pill pill-purple"><?=$pendingApprovalsCount?> Approvals</span>
-                </div>
-                <div class="ops-lane-pills">
-                  <button type="button" class="ops-stage-pill" onclick="switchOpsTab('view-documents')"><small>Permanent Archive</small><b style="color:#92400e;"><?=$stageCounts[12]?></b></button>
-                  <button type="button" class="ops-stage-pill" onclick="switchOpsTab('view-documents')"><small>Vault Documents</small><b style="color:#0369a1;"><?=count($documents)?></b></button>
-                  <button type="button" class="ops-stage-pill" onclick="switchOpsTab('view-approvals')"><small>Approval Center</small><b style="color:#7c3aed;"><?=$pendingApprovalsCount?></b></button>
-                </div>
-                <div class="ops-lane-actions">
-                  <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="switchOpsTab('view-documents')">Client Vault →</button>
-                  <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="switchOpsTab('view-approvals')">Approvals →</button>
-                  <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="switchOpsTab('view-reports')">Reports →</button>
-                </div>
+              <div onclick="switchOpsTab('view-approvals')" style="cursor:pointer;padding:13px 14px;border-radius:10px;background:#f5f3ff;border:1.5px solid #ddd6fe;">
+                <div style="font-size:10.5px;font-weight:800;color:#6d28d9;text-transform:uppercase;">4. Quality Review</div>
+                <div style="font-size:24px;font-weight:900;color:#0f172a;margin:4px 0 2px;"><?=$qaStageCnt?></div>
+                <div style="font-size:11px;color:#475569;">Awaiting Team Leader QA</div>
               </div>
+              <div onclick="switchOpsTab('view-documents')" style="cursor:pointer;padding:13px 14px;border-radius:10px;background:#fffbeb;border:1.5px solid #fde68a;">
+                <div style="font-size:10.5px;font-weight:800;color:#b45309;text-transform:uppercase;">5. Delivered &amp; Archived</div>
+                <div style="font-size:24px;font-weight:900;color:#0f172a;margin:4px 0 2px;"><?=$delArchCnt?></div>
+                <div style="font-size:11px;color:#475569;"><?=count($documents)?> archived files</div>
+              </div>
+            </div>
 
+            <!-- 3 DEDICATED SERVICE DELIVERY DEPARTMENT CARDS -->
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;">
+              <?php
+                $deliveryCards = [
+                  ['key' => 'Audit',          'label' => 'Audit Department',  'tab' => 'view-audit',   'icon' => '🔍', 'color' => '#dc2626', 'bg' => '#fef2f2'],
+                  ['key' => 'Tax Department', 'label' => 'Tax Department',    'tab' => 'view-tax',     'icon' => '⚖️', 'color' => '#ea580c', 'bg' => '#fff7ed'],
+                  ['key' => 'Monthly',        'label' => 'Monthly Retainers', 'tab' => 'view-monthly', 'icon' => '📅', 'color' => '#1d4ed8', 'bg' => '#eff6ff'],
+                ];
+                foreach ($deliveryCards as $dc):
+                  if (!ops_user_has_dept($me, $dc['key'])) continue;
+                  $ds = $dashDeptStats[$dc['key']];
+              ?>
+                <div style="border:1px solid #e2e8f0;border-top:3px solid <?=$dc['color']?>;border-radius:12px;padding:14px 16px;background:#fff;display:flex;flex-direction:column;gap:10px;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <div style="font-size:14px;font-weight:800;color:#0f172a;"><?=$dc['icon']?> <?=ops_e($dc['label'])?></div>
+                    <span class="pill" style="background:<?=$dc['bg']?>;color:<?=$dc['color']?>;font-weight:800;"><?=$ds['active']?> Active Ops</span>
+                  </div>
+                  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center;">
+                    <div style="background:#f8fafc;border-radius:8px;padding:6px 4px;"><div style="font-size:10px;color:#64748b;font-weight:700;">Onboard</div><b style="font-size:14px;color:#0f172a;"><?=$ds['onboard']?></b></div>
+                    <div style="background:#f8fafc;border-radius:8px;padding:6px 4px;"><div style="font-size:10px;color:#64748b;font-weight:700;">Exec</div><b style="font-size:14px;color:#1d4ed8;"><?=$ds['exec']?></b></div>
+                    <div style="background:#f8fafc;border-radius:8px;padding:6px 4px;"><div style="font-size:10px;color:#64748b;font-weight:700;">QA</div><b style="font-size:14px;color:#7c3aed;"><?=$ds['qa']?></b></div>
+                    <div style="background:#f8fafc;border-radius:8px;padding:6px 4px;"><div style="font-size:10px;color:#64748b;font-weight:700;">Archived</div><b style="font-size:14px;color:#15803d;"><?=$ds['archived']?></b></div>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:#64748b;padding-top:6px;border-top:1px solid #f1f5f9;">
+                    <span>
+                      Pre-Ops: <b><?=$ds['preops']?></b> &bull;
+                      Unassigned: <b style="color:<?=$ds['unassigned']>0?'#d97706':'#15803d'?>;"><?=$ds['unassigned']?></b>
+                    </span>
+                    <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="switchOpsTab('<?=ops_e($dc['tab'])?>')">Open Queue →</button>
+                  </div>
+                </div>
+              <?php endforeach; ?>
             </div>
           </div>
         </div>
 
-        <!-- COMPACT 2-COLUMN BOTTOM: PRIORITY QUEUE (TOP 8) + ACCOMPLISHMENT MONITOR -->
+        <!-- BOTTOM 2-COLUMN COMMAND SPLIT: PRIORITY TICKETS + TEAM WORKLOAD -->
         <div id="w-bottom" class="ops-dash-split">
           <div class="ops-card" style="margin-bottom:0;">
             <div class="ops-card-head">
               <div>
-                <h2 class="ops-card-title">Priority Action Queue (Top 8)</h2>
-                <p class="ops-card-sub">Urgent &amp; upcoming engagements requiring action</p>
+                <h2 class="ops-card-title">Priority Ticket Queue (Top 8)</h2>
+                <p class="ops-card-sub">Overdue, urgent &amp; active service delivery tickets needing attention</p>
               </div>
               <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="openOpsModal('approvalModal')">+ Request Approval</button>
             </div>
             <div class="ops-table-wrap">
               <table class="ops-table" style="min-width:520px;">
-                <thead><tr><th>Client &amp; Engagement</th><th>Service / Stage</th><th>Priority</th><th>Action</th></tr></thead>
+                <thead><tr><th>Ticket &amp; Client</th><th>Service &amp; Stage</th><th>SLA / Priority</th><th>Action</th></tr></thead>
                 <tbody>
                   <?php
-                    $shownQueue = 0;
-                    foreach ($engagements as $eg):
-                      if (!ops_user_has_dept($me, $eg['service_line']) && !ops_user_has_dept($me, 'Marketing') && !ops_user_has_dept($me, 'Billing')) continue;
-                      if ((int)$eg['stage_no'] >= 12) continue;
-                      if ($shownQueue >= 8) break;
-                      $shownQueue++;
-                      $sn = (int)$eg['stage_no'];
-                      $stInfo = OPS_STAGES[$sn] ?? ['label' => 'Active', 'color' => '#1d4ed8'];
-                      $nextSn = min(12, $sn + 1);
-                      $nextLbl = OPS_STAGES[$nextSn]['label'] ?? 'Advance';
+                    $prioQueue = array_values(array_filter($engagements, function($eg) use ($me) {
+                      if (!ops_user_has_dept($me, $eg['service_line']) && !ops_user_has_dept($me, 'Marketing') && !ops_user_has_dept($me, 'Billing')) return false;
+                      return (int)$eg['stage_no'] < 12;
+                    }));
+                    usort($prioQueue, function($a, $b) use ($dashToday) {
+                      $aClr = ((int)$a['stage_no'] >= 8 || !empty($a['dp_waived'])) ? 0 : 1;
+                      $bClr = ((int)$b['stage_no'] >= 8 || !empty($b['dp_waived'])) ? 0 : 1;
+                      if ($aClr !== $bClr) return $aClr <=> $bClr;
+                      $aOv = (!empty($a['due_date']) && (string)$a['due_date'] < $dashToday) ? 0 : 1;
+                      $bOv = (!empty($b['due_date']) && (string)$b['due_date'] < $dashToday) ? 0 : 1;
+                      if ($aOv !== $bOv) return $aOv <=> $bOv;
+                      $aUrg = (strtoupper((string)$a['priority_tag']) === 'URGENT') ? 0 : 1;
+                      $bUrg = (strtoupper((string)$b['priority_tag']) === 'URGENT') ? 0 : 1;
+                      if ($aUrg !== $bUrg) return $aUrg <=> $bUrg;
+                      return strcmp((string)($a['due_date'] ?: '9999-12-31'), (string)($b['due_date'] ?: '9999-12-31'));
+                    });
+                    $prioQueue = array_slice($prioQueue, 0, 8);
+                    if (empty($prioQueue)):
                   ?>
-                    <tr data-search="<?=ops_e($eg['ref_no'].' '.$eg['client_name'].' '.$eg['title'].' '.$eg['service_line'].' '.$eg['priority_tag'])?>">
+                    <tr><td colspan="4" style="text-align:center;padding:24px;color:#64748b;">All engagements are completed and archived.</td></tr>
+                  <?php else: foreach ($prioQueue as $eg):
+                    $sn = (int)$eg['stage_no'];
+                    $stInfo = OPS_STAGES[$sn] ?? ['label' => 'Active', 'color' => '#1d4ed8'];
+                    $tktBadge = !empty($eg['ops_ticket_no']) ? $eg['ops_ticket_no'] : $eg['ref_no'];
+                    $dueY = trim((string)($eg['due_date'] ?? ''));
+                    $isOv = ($dueY !== '' && $dueY < $dashToday);
+                  ?>
+                    <tr data-search="<?=ops_e($tktBadge.' '.$eg['client_name'].' '.$eg['title'].' '.$eg['service_line'].' '.$eg['priority_tag'])?>">
                       <td>
-                        <a href="#" onclick="event.preventDefault();openClient360(<?=(int)$eg['client_id']?>)" style="font-weight:800;color:#1d4ed8;text-decoration:none;"><?=ops_e($eg['client_name'])?></a>
-                        <div style="font-size:11.5px;color:#475569;"><?=ops_e($eg['title'])?></div>
+                        <div style="font-size:11px;font-weight:800;color:#1d4ed8;"><?=ops_e($tktBadge)?></div>
+                        <a href="#" onclick="event.preventDefault();openClient360(<?=(int)$eg['client_id']?>)" style="font-weight:800;color:#0f172a;text-decoration:none;"><?=ops_e($eg['client_name'])?></a>
+                        <div style="font-size:11.5px;color:#64748b;"><?=ops_e($eg['title'])?></div>
                       </td>
                       <td>
                         <?=ops_svc_pill($eg['service_line'])?>
                         <div style="font-size:11px;font-weight:700;color:<?=ops_e($stInfo['color'])?>;margin-top:2px;"><?=ops_e($stInfo['label'])?></div>
                       </td>
-                      <td><?=ops_tag_pill($eg['priority_tag'])?></td>
                       <td style="white-space:nowrap;">
-                        <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="advanceStage(<?=(int)$eg['id']?>, <?=$nextSn?>)"><?=ops_e($nextLbl)?> →</button>
+                        <?=ops_tag_pill($eg['priority_tag'])?>
+                        <?php if ($isOv): ?>
+                          <div style="font-size:10.5px;color:#dc2626;font-weight:800;margin-top:3px;">🔴 Overdue</div>
+                        <?php elseif ($dueY !== ''): ?>
+                          <div style="font-size:10.5px;color:#64748b;margin-top:3px;">Due <?=ops_e(date('M j', strtotime($dueY)))?></div>
+                        <?php endif; ?>
+                      </td>
+                      <td style="white-space:nowrap;">
+                        <button type="button" class="ops-btn ops-btn-primary ops-btn-sm" onclick="openTicket360(<?=(int)$eg['id']?>)">🎫 Ticket 360°</button>
                       </td>
                     </tr>
-                  <?php endforeach; ?>
+                  <?php endforeach; endif; ?>
                 </tbody>
               </table>
             </div>
@@ -889,8 +953,8 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
           <div class="ops-card" style="margin-bottom:0;">
             <div class="ops-card-head">
               <div>
-                <h2 class="ops-card-title">Resource Accomplishments</h2>
-                <p class="ops-card-sub">Active HRIS team completion rate</p>
+                <h2 class="ops-card-title">Team Workload &amp; Ownership</h2>
+                <p class="ops-card-sub">Live ticket distribution across active HRIS staff</p>
               </div>
               <div style="display:flex;gap:6px;align-items:center;">
                 <select id="accDeptFilter" onchange="filterResourceAccomplishments()" style="padding:5px 8px;border-radius:7px;border:1px solid #cbd5e1;font-size:11.5px;font-weight:700;">
@@ -898,29 +962,22 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
                   <option value="Audit">Audit</option>
                   <option value="Tax Department">Tax Dept</option>
                   <option value="Monthly">Monthly</option>
-                  <option value="Archiving">Archiving</option>
                 </select>
                 <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" id="toggleAllStaffBtn" onclick="toggleShowAllResources()">Show All</button>
               </div>
             </div>
             <div class="ops-table-wrap">
               <table class="ops-table" id="opsResourceAccTable" style="min-width:400px;">
-                <thead><tr><th>HRIS Resource</th><th>Done / Total</th><th>Review</th><th style="min-width:110px;">Rate</th></tr></thead>
+                <thead><tr><th>Team Member</th><th style="text-align:center;">Active</th><th style="text-align:center;">In QA</th><th style="text-align:center;">Archived</th></tr></thead>
                 <tbody>
-                  <?php foreach ($resourceAcc as $ra):
-                    $barColor = $ra['pct'] >= 80 ? '#15803d' : ($ra['pct'] >= 45 ? '#1d4ed8' : '#d97706');
-                    $hasLoad = ($ra['total'] > 0 || $ra['eng_count'] > 0);
+                  <?php foreach ($dashStaffLoad as $slRow):
+                    $hasLoad = ($slRow['active'] + $slRow['qa'] + $slRow['archived']) > 0;
                   ?>
-                    <tr data-hasload="<?=$hasLoad?'1':'0'?>" data-depts="<?=ops_e(implode('|', $ra['depts_list']))?>" data-search="<?=ops_e($ra['name'].' '.$ra['ops_role'])?>" style="<?=$hasLoad?'':'display:none;'?>">
-                      <td><b><?=ops_e($ra['name'])?></b><br><small style="color:#64748b;"><?=ops_e($ra['ops_role'])?></small></td>
-                      <td><b style="color:#15803d;"><?=$ra['completed']?></b> / <?=$ra['total']?></td>
-                      <td><span style="color:#7c3aed;font-weight:700;"><?=$ra['for_review']?></span></td>
-                      <td>
-                        <div style="display:flex;align-items:center;gap:6px;">
-                          <div class="ops-prog-track" style="margin-top:0;flex:1;"><div class="ops-prog-fill" style="width:<?=$ra['pct']?>%;background:<?=$barColor?>;"></div></div>
-                          <b style="font-size:11.5px;color:<?=$barColor?>;"><?=$ra['pct']?>%</b>
-                        </div>
-                      </td>
+                    <tr data-hasload="<?=$hasLoad?'1':'0'?>" data-depts="<?=ops_e(implode('|', $slRow['depts']))?>" data-search="<?=ops_e($slRow['name'].' '.$slRow['role'])?>" style="<?=$hasLoad?'':'display:none;'?>">
+                      <td><b><?=ops_e($slRow['name'])?></b><br><small style="color:#64748b;"><?=ops_e($slRow['role'])?></small></td>
+                      <td style="text-align:center;"><span class="pill pill-normal" style="font-weight:800;"><?=$slRow['active']?></span></td>
+                      <td style="text-align:center;"><span class="pill pill-purple" style="font-weight:800;"><?=$slRow['qa']?></span></td>
+                      <td style="text-align:center;"><span class="pill pill-green" style="font-weight:800;"><?=$slRow['archived']?></span></td>
                     </tr>
                   <?php endforeach; ?>
                 </tbody>

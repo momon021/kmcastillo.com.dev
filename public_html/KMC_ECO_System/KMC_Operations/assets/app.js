@@ -92,7 +92,7 @@
 
     let matched = 0;
     if (viewId === 'view-audit' || viewId === 'view-tax' || viewId === 'view-monthly') {
-      window.applyDeptFilters(viewId);
+      if (typeof window.applyDeptFilters === 'function') window.applyDeptFilters(viewId);
       // Also filter the task checklist table in this view
       activeView.querySelectorAll('table.ops-table:not([id^="tbl-"]) tbody tr[data-search]').forEach(tr => {
         const ok = rowMatchesTokens(tr, tokens);
@@ -102,22 +102,23 @@
         if (tr.style.display !== 'none') matched++;
       });
     } else if (viewId === 'view-clients') {
-      window.filterClientPortfolio();
+      if (typeof window.filterClientPortfolio === 'function') window.filterClientPortfolio();
       activeView.querySelectorAll('#opsClientsTable tbody tr[data-search]').forEach(tr => {
         if (tr.style.display !== 'none') matched++;
       });
     } else if (viewId === 'view-documents') {
-      window.filterConsolidatedDocs();
+      if (typeof window.filterConsolidatedDocs === 'function') window.filterConsolidatedDocs();
+      if (typeof window.filterClientArchiveCards === 'function') window.filterClientArchiveCards();
       activeView.querySelectorAll('#opsDocsTable tbody tr[data-search]').forEach(tr => {
         if (tr.style.display !== 'none') matched++;
       });
     } else if (viewId === 'view-billing') {
-      window.filterBillingQueue();
+      if (typeof window.filterBillingQueue === 'function') window.filterBillingQueue();
       activeView.querySelectorAll('#opsBillingTable tbody tr[data-search]').forEach(tr => {
         if (tr.style.display !== 'none') matched++;
       });
     } else if (viewId === 'view-dashboard') {
-      window.filterResourceAccomplishments();
+      if (typeof window.filterResourceAccomplishments === 'function') window.filterResourceAccomplishments();
       activeView.querySelectorAll('tbody tr[data-search]').forEach(tr => {
         if (tr.closest('#opsResourceAccTable')) {
           if (tr.style.display !== 'none') matched++;
@@ -178,15 +179,6 @@
   document.querySelectorAll('.ops-nav-item[data-view]').forEach(btn => {
     btn.addEventListener('click', () => switchTab(btn.getAttribute('data-view')));
   });
-
-  // Restore hash tab on load
-  const initialHash = (location.hash || '').replace('#', '');
-  if (initialHash && document.getElementById(initialHash)) {
-    switchTab(initialHash);
-  } else {
-    const sInp = document.getElementById('opsGlobalSearch');
-    if (sInp) sInp.placeholder = SEARCH_HINTS['view-dashboard'];
-  }
 
   const searchInput = document.getElementById('opsGlobalSearch');
   if (searchInput) {
@@ -1116,4 +1108,13 @@
     const sel = document.querySelector('#docForm select[name="client_id"]');
     if (sel) sel.value = String(clientId);
   };
+
+  // Restore hash tab on load (runs AFTER all filter/modal/button handlers are registered)
+  const initialHash = (location.hash || '').replace('#', '');
+  if (initialHash && document.getElementById(initialHash)) {
+    switchTab(initialHash);
+  } else {
+    const sInp = document.getElementById('opsGlobalSearch');
+    if (sInp) sInp.placeholder = SEARCH_HINTS['view-dashboard'];
+  }
 })();

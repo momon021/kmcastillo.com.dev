@@ -473,157 +473,77 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
 <div class="ops-backdrop" id="opsBackdrop" onclick="closeOpsSidebar()"></div>
 <div class="ops-layout">
 
-  <!-- LEFT SIDEBAR (KMC ECOSYSTEM — Admin Portal Menu) -->
+  <!-- LEFT SIDEBAR -->
   <aside class="ops-sidebar" id="opsSidebar">
     <a href="#" class="ops-brand" onclick="event.preventDefault();switchOpsTab('view-dashboard');">
       <img src="../../KMC%20Website/assets/images/KenLogo_white.png" alt="KMC">
       <div>
-        <div class="ops-brand-title">KMC ECOSYSTEM</div>
-        <div class="ops-brand-sub"><?= !empty($me['is_exec']) ? 'Admin Portal' : 'Operations Portal' ?></div>
+        <div class="ops-brand-title">KMC OPERATIONS</div>
+        <div class="ops-brand-sub">Accounting Practice Suite</div>
       </div>
       <button type="button" class="ops-sidebar-close" onclick="event.stopPropagation();closeOpsSidebar()">&times;</button>
     </a>
 
     <nav class="ops-nav">
-      <!-- 1. Executive Dashboard -->
-      <button type="button" class="ops-nav-item active" data-view="view-dashboard" data-title="Executive Dashboard" data-sub="Customizable Department View · Client Lifecycle Pipeline">
-        <span class="ops-nav-left">
-          <svg class="ops-nav-ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
-          <span>Executive Dashboard</span>
-        </span>
-        <svg class="ops-nav-chev" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
+      <div class="ops-nav-group">Practice Overview</div>
+      <button type="button" class="ops-nav-item active" data-view="view-dashboard" data-title="Operations Dashboard" data-sub="Customizable Department View · Client Lifecycle Pipeline">
+        <span class="ops-nav-left"><span>📊</span><span>Dashboard</span></span>
       </button>
-
-      <!-- 2. Client Portfolio -->
+      <button type="button" class="ops-nav-item" data-view="view-approvals" data-title="Approval Center" data-sub="Down Payment Waivers, Quality Review Sign-Offs, Proposals &amp; Escalations">
+        <span class="ops-nav-left"><span>✅</span><span>Approval Center</span></span>
+        <?php if ($pendingApprovalsCount > 0): ?><span class="ops-nav-badge"><?=$pendingApprovalsCount?></span><?php endif; ?>
+      </button>
       <button type="button" class="ops-nav-item" data-view="view-clients" data-title="Client Portfolio (360°)" data-sub="Master Client Registry, Availed Services, Billing &amp; Transaction History">
-        <span class="ops-nav-left">
-          <svg class="ops-nav-ico" viewBox="0 0 24 24"><path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9v.01M9 12v.01M9 15v.01M9 18v.01"/></svg>
-          <span>Client Portfolio</span>
-        </span>
-        <svg class="ops-nav-chev" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
+        <span class="ops-nav-left"><span>🏢</span><span>Client Portfolio</span></span>
+      </button>
+      <button type="button" class="ops-nav-item" data-view="view-documents" data-title="Client Documents Vault" data-sub="Consolidated Files from Operations, Marketing, Billing &amp; Permanent Archive">
+        <span class="ops-nav-left"><span>📁</span><span>Client Documents</span></span>
       </button>
 
-      <!-- 3. Marketing System -->
+      <div class="ops-nav-group">Acquisition &amp; Billing</div>
       <?php if (ops_user_has_dept($me, 'Marketing')): ?>
-        <button type="button" class="ops-nav-item" data-view="view-marketing" data-title="Marketing System" data-sub="Client Inquiry, Proposal Review &amp; Automatic Billing Handoff Upon Engagement">
-          <span class="ops-nav-left">
-            <svg class="ops-nav-ico" viewBox="0 0 24 24"><path d="M3 11l18-5v12L3 13v-2z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>
-            <span>Marketing System</span>
-          </span>
-          <svg class="ops-nav-chev" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
+        <button type="button" class="ops-nav-item" data-view="view-marketing" data-title="Marketing &amp; Proposal Pipeline" data-sub="Client Inquiry, Proposal Review &amp; Automatic Billing Handoff Upon Engagement">
+          <span class="ops-nav-left"><span>📣</span><span>Marketing</span></span>
         </button>
+        <a class="ops-nav-sub" href="../CRM_and_Proposal_Pipeline/index.php" target="_blank"><span>↳ Open Full Marketing Portal</span><span>↗</span></a>
       <?php endif; ?>
 
-      <!-- 4. Billing System & 5. Collection System -->
       <?php if (ops_user_has_dept($me, 'Billing')): ?>
-        <button type="button" class="ops-nav-item" data-view="view-billing" data-title="Billing System" data-sub="SOA Issuance, Payment Verification &amp; Automatic Service Delivery Routing">
-          <span class="ops-nav-left">
-            <svg class="ops-nav-ico" viewBox="0 0 24 24"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1-2-1z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>
-            <span>Billing System</span>
-          </span>
-          <svg class="ops-nav-chev" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
+        <button type="button" class="ops-nav-item" data-view="view-billing" data-title="Billing, SOA &amp; Collection" data-sub="SOA Issuance, Payment Verification &amp; Automatic Service Delivery Routing">
+          <span class="ops-nav-left"><span>🧾</span><span>Billing &amp; Collection</span></span>
         </button>
-
-        <a class="ops-nav-item" href="../Billing_SOA_and_Collection/index.php">
-          <span class="ops-nav-left">
-            <svg class="ops-nav-ico" viewBox="0 0 24 24"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4h-4z"/></svg>
-            <span>Collection System</span>
-          </span>
-          <svg class="ops-nav-chev" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
-        </a>
+        <a class="ops-nav-sub" href="../KMC_Billing/index.php" target="_blank"><span>↳ Open Full Billing System</span><span>↗</span></a>
       <?php endif; ?>
 
-      <!-- 6. Operations System (Expandable: Approval Center + Audit / Tax / Monthly Teams) -->
-      <button type="button" class="ops-nav-item" id="opsSubToggle" onclick="this.classList.toggle('open');document.getElementById('opsTeamsSub').classList.toggle('open');">
-        <span class="ops-nav-left">
-          <svg class="ops-nav-ico" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
-          <span>Operations System</span>
-        </span>
-        <span style="display:inline-flex;align-items:center;gap:6px;">
-          <?php if ($pendingApprovalsCount > 0): ?><span class="ops-nav-badge"><?=$pendingApprovalsCount?></span><?php endif; ?>
-          <svg class="ops-nav-chev" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
-        </span>
-      </button>
-      <div class="ops-nav-sub-wrap" id="opsTeamsSub">
-        <button type="button" class="ops-nav-item" data-view="view-approvals" data-title="Approval Center" data-sub="Down Payment Waivers, Quality Review Sign-Offs, Proposals &amp; Escalations">
-          <span class="ops-nav-left"><span>Approval Center</span></span>
-          <?php if ($pendingApprovalsCount > 0): ?><span class="ops-nav-badge"><?=$pendingApprovalsCount?></span><?php endif; ?>
+      <div class="ops-nav-group">Service Delivery Teams</div>
+      <?php if (ops_user_has_dept($me, 'Audit')): ?>
+        <button type="button" class="ops-nav-item" data-view="view-audit" data-title="Audit Department" data-sub="AFS Audit, Working Papers, Team Leader QA &amp; Statutory Filings">
+          <span class="ops-nav-left"><span>🔍</span><span>Audit</span></span>
+          <span class="ops-nav-badge" style="background:#334155;"><?=$deptCounts['Audit']?></span>
         </button>
-        <?php if (ops_user_has_dept($me, 'Audit')): ?>
-          <button type="button" class="ops-nav-item" data-view="view-audit" data-title="Audit Department" data-sub="AFS Audit, Working Papers, Team Leader QA &amp; Statutory Filings">
-            <span class="ops-nav-left"><span>Audit Department</span></span>
-            <span class="ops-nav-badge" style="background:#334155;"><?=$deptCounts['Audit']?></span>
-          </button>
-        <?php endif; ?>
-        <?php if (ops_user_has_dept($me, 'Tax Department')): ?>
-          <button type="button" class="ops-nav-item" data-view="view-tax" data-title="Tax Department" data-sub="BIR LOA Handling, SEC, Business Registration &amp; Tax Compliance">
-            <span class="ops-nav-left"><span>Tax Department</span></span>
-            <span class="ops-nav-badge" style="background:#334155;"><?=$deptCounts['Tax Department']?></span>
-          </button>
-        <?php endif; ?>
-        <?php if (ops_user_has_dept($me, 'Monthly')): ?>
-          <button type="button" class="ops-nav-item" data-view="view-monthly" data-title="Monthly / Bookkeeping" data-sub="Monthly Retainers, QBO Reconciliation, BIR 2550Q / 1601C / 0619E">
-            <span class="ops-nav-left"><span>Monthly / Bookkeeping</span></span>
-            <span class="ops-nav-badge" style="background:#334155;"><?=$deptCounts['Monthly']?></span>
-          </button>
-        <?php endif; ?>
-        <a class="ops-nav-sub" href="../CRM_and_Proposal_Pipeline/index.php" target="_blank"><span>Open Full Marketing Portal</span><span>↗</span></a>
-        <a class="ops-nav-sub" href="../KMC_Billing/index.php" target="_blank"><span>Open Full Billing System</span><span>↗</span></a>
-      </div>
-
-      <!-- 7. Document Archiving -->
-      <button type="button" class="ops-nav-item" data-view="view-documents" data-title="Document Archiving" data-sub="Consolidated Files from Operations, Marketing, Billing &amp; Permanent Archive">
-        <span class="ops-nav-left">
-          <svg class="ops-nav-ico" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/></svg>
-          <span>Document Archiving</span>
-        </span>
-        <svg class="ops-nav-chev" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
-      </button>
-
-      <!-- 8. Employee Management -->
-      <a class="ops-nav-item" href="../Human%20Resources%20Information%20System/index.php">
-        <span class="ops-nav-left">
-          <svg class="ops-nav-ico" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-          <span>Employee Management</span>
-        </span>
-        <svg class="ops-nav-chev" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
-      </a>
-
-      <!-- 9. Payroll System -->
-      <a class="ops-nav-item" href="../KMC_Payroll/index.php">
-        <span class="ops-nav-left">
-          <svg class="ops-nav-ico" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 10h8M8 14h2M14 14h2M8 18h2M14 18h2"/></svg>
-          <span>Payroll System</span>
-        </span>
-        <svg class="ops-nav-chev" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
-      </a>
-
-      <!-- 10. System Settings (Expandable: Reports, User Management, Access Control, System Monitor) -->
-      <button type="button" class="ops-nav-item" id="opsSettingsToggle" onclick="this.classList.toggle('open');document.getElementById('opsSettingsSub').classList.toggle('open');">
-        <span class="ops-nav-left">
-          <svg class="ops-nav-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          <span>System Settings</span>
-        </span>
-        <svg class="ops-nav-chev" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
-      </button>
-      <div class="ops-nav-sub-wrap" id="opsSettingsSub">
-        <button type="button" class="ops-nav-item" data-view="view-reports" data-title="Reports &amp; Audit Trail" data-sub="Department KPIs, Collection Aging, HRIS Activity Log &amp; CSV Exports">
-          <span class="ops-nav-left"><span>Reports &amp; Audit Trail</span></span>
+      <?php endif; ?>
+      <?php if (ops_user_has_dept($me, 'Tax Department')): ?>
+        <button type="button" class="ops-nav-item" data-view="view-tax" data-title="Tax Department" data-sub="BIR LOA Handling, SEC, Business Registration &amp; Tax Compliance">
+          <span class="ops-nav-left"><span>⚖️</span><span>Tax Department</span></span>
+          <span class="ops-nav-badge" style="background:#334155;"><?=$deptCounts['Tax Department']?></span>
         </button>
-        <?php if ($me['can_manage_users'] || $me['is_exec']): ?>
-          <button type="button" class="ops-nav-item" data-view="view-users" data-title="User Management (HRIS Synced)" data-sub="Configure Department Access, QA Approvers &amp; 50% DP Waiver Authority">
-            <span class="ops-nav-left"><span>User Management</span></span>
-          </button>
-          <a class="ops-nav-item" href="../Human%20Resources%20Information%20System/access_control.php">
-            <span class="ops-nav-left"><span>Access Control</span></span>
-          </a>
-        <?php endif; ?>
-        <?php if (!empty($me['is_exec'])): ?>
-          <a class="ops-nav-item" href="../Human%20Resources%20Information%20System/system_monitor.php">
-            <span class="ops-nav-left"><span>KMC System Monitoring</span></span>
-          </a>
-        <?php endif; ?>
-      </div>
+      <?php endif; ?>
+      <?php if (ops_user_has_dept($me, 'Monthly')): ?>
+        <button type="button" class="ops-nav-item" data-view="view-monthly" data-title="Monthly / Bookkeeping" data-sub="Monthly Retainers, QBO Reconciliation, BIR 2550Q / 1601C / 0619E">
+          <span class="ops-nav-left"><span>📅</span><span>Monthly</span></span>
+          <span class="ops-nav-badge" style="background:#334155;"><?=$deptCounts['Monthly']?></span>
+        </button>
+      <?php endif; ?>
+
+      <div class="ops-nav-group">Governance &amp; Admin</div>
+      <button type="button" class="ops-nav-item" data-view="view-reports" data-title="Reports &amp; Audit Trail" data-sub="Department KPIs, Collection Aging, HRIS Activity Log &amp; CSV Exports">
+        <span class="ops-nav-left"><span>📈</span><span>Reports</span></span>
+      </button>
+      <?php if ($me['can_manage_users'] || $me['is_exec']): ?>
+        <button type="button" class="ops-nav-item" data-view="view-users" data-title="User Management (HRIS Synced)" data-sub="Configure Department Access, QA Approvers &amp; 50% DP Waiver Authority">
+          <span class="ops-nav-left"><span>👥</span><span>User Management</span></span>
+        </button>
+      <?php endif; ?>
     </nav>
 
     <div class="ops-sidebar-footer">

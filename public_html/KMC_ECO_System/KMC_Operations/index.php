@@ -777,7 +777,13 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
           </div>
         </div>
 
-        <!-- 4 EXECUTIVE KPI CARDS -->
+        <!-- 4 OPERATIONS-LEVEL KPI CARDS (NO FINANCIAL / MONEY FIGURES) -->
+        <?php
+          $dashTotalUnassigned = $dashDeptStats['Audit']['unassigned'] + $dashDeptStats['Tax Department']['unassigned'] + $dashDeptStats['Monthly']['unassigned'];
+          $dashArchivedCnt     = (int)($stageCounts[12] ?? 0);
+          $dashTotalOpsScope   = max(1, $clearedDeliveryCnt + $dashArchivedCnt);
+          $dashArchivePct      = round(($dashArchivedCnt / $dashTotalOpsScope) * 100, 1);
+        ?>
         <div id="w-kpis" class="ops-kpi-grid">
           <div class="ops-kpi-modern" style="border-top:3px solid #1d4ed8;" onclick="switchOpsTab('view-clients')">
             <div class="ops-kpi-top">
@@ -788,32 +794,32 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
             <div class="ops-kpi-sub"><?=count($engagements)?> total engagements · View 360° →</div>
           </div>
 
-          <div class="ops-kpi-modern" style="border-top:3px solid #059669;" onclick="switchOpsTab('view-reports')">
+          <div class="ops-kpi-modern" style="border-top:3px solid #0284c7;" onclick="switchOpsTab('view-tax')">
             <div class="ops-kpi-top">
-              <div class="ops-kpi-label">Active Contract Value</div>
-              <span class="ops-kpi-icon" style="background:#ecfdf5;color:#059669;">💼</span>
+              <div class="ops-kpi-label">Active Delivery Tickets</div>
+              <span class="ops-kpi-icon" style="background:#e0f2fe;color:#0284c7;">🎫</span>
             </div>
-            <div class="ops-kpi-val" style="color:#059669;">₱<?=number_format($totalContractValue, 0)?></div>
-            <div class="ops-kpi-sub"><?=$clearedDeliveryCnt?> active in ops · <?=$preparingDeliveryCnt?> awaiting billing</div>
+            <div class="ops-kpi-val" style="color:#0284c7;"><?=number_format($clearedDeliveryCnt)?> <span style="font-size:13px;color:#64748b;">active</span></div>
+            <div class="ops-kpi-sub"><?=$dashTotalUnassigned?> unassigned · <?=$preparingDeliveryCnt?> pre-ops</div>
           </div>
 
-          <div class="ops-kpi-modern" style="border-top:3px solid #0284c7;" onclick="switchOpsTab('view-billing')">
+          <div class="ops-kpi-modern" style="border-top:3px solid #059669;" onclick="switchOpsTab('view-documents')">
             <div class="ops-kpi-top">
-              <div class="ops-kpi-label">Billing &amp; Collections</div>
-              <span class="ops-kpi-icon" style="background:#e0f2fe;color:#0284c7;">🧾</span>
+              <div class="ops-kpi-label">Delivered &amp; Archived</div>
+              <span class="ops-kpi-icon" style="background:#ecfdf5;color:#059669;">📦</span>
             </div>
-            <div class="ops-kpi-val" style="color:#0284c7;">₱<?=number_format($totalCollected, 0)?> <span style="font-size:13px;color:#64748b;">(<?=$collectionPct?>%)</span></div>
-            <div class="ops-prog-track" style="margin:6px 0 5px;height:6px;"><div class="ops-prog-fill" style="width:<?=$collectionPct?>%;background:#0284c7;"></div></div>
-            <div class="ops-kpi-sub">Receivable: <b>₱<?=number_format($totalReceivable, 0)?></b> · <?=count($billingRows)?> SOAs</div>
+            <div class="ops-kpi-val" style="color:#059669;"><?=number_format($dashArchivedCnt)?> <span style="font-size:13px;color:#64748b;">(<?=$dashArchivePct?>%)</span></div>
+            <div class="ops-prog-track" style="margin:6px 0 5px;height:6px;"><div class="ops-prog-fill" style="width:<?=$dashArchivePct?>%;background:#059669;"></div></div>
+            <div class="ops-kpi-sub"><?=count($documents)?> files in Document Archiving →</div>
           </div>
 
-          <div class="ops-kpi-modern" style="border-top:3px solid #dc2626;" onclick="switchOpsTab('view-approvals')">
+          <div class="ops-kpi-modern" style="border-top:3px solid #dc2626;" onclick="document.getElementById('w-bottom')?.scrollIntoView({behavior:'smooth'})">
             <div class="ops-kpi-top">
-              <div class="ops-kpi-label">Action Required</div>
+              <div class="ops-kpi-label">SLA &amp; Priority Watch</div>
               <span class="ops-kpi-icon" style="background:#fef2f2;color:#dc2626;">⚡</span>
             </div>
-            <div class="ops-kpi-val" style="color:#dc2626;"><?=$pendingApprovalsCount?> <span style="font-size:13px;color:#64748b;">approvals</span></div>
-            <div class="ops-kpi-sub"><?=$dashOverdueCnt?> overdue · <?=$urgentCount?> urgent tickets →</div>
+            <div class="ops-kpi-val" style="color:#dc2626;"><?=$dashOverdueCnt?> <span style="font-size:13px;color:#64748b;">overdue</span></div>
+            <div class="ops-kpi-sub"><?=$dueSoonCnt?> due in 7d · <?=$urgentCount?> urgent · <?=$qaStageCnt?> in QA</div>
           </div>
         </div>
 

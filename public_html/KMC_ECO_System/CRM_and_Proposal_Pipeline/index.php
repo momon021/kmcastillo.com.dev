@@ -544,6 +544,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $clientName = 'Client';
         $blockedEngagement = false;
+        $engagedProp = null;
         foreach ($store['proposals'] as &$p) {
             if ($p['ref_no'] === $refNo) {
                 $clientName = $p['client_name'];
@@ -554,8 +555,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $flashType = 'err';
                     break;
                 }
-                if (in_array($newStatus, ['Engaged', 'Declined', 'For Follow-up'], true)) {
+                if (in_array($newStatus, ['Engaged', 'Declined', 'For Follow-up', 'Pending Docs'], true)) {
                     $p['status'] = $newStatus;
+                    if ($newStatus === 'Engaged') {
+                        $engagedProp = $p;
+                    }
                 }
                 break;
             }
@@ -594,7 +598,104 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         kmc_mkt_save($store);
-        $flash = "Follow-up for [{$refNo}] ({$clientName}) updated to [{$newStatus}].";
+
+        // Automated Turnover when Status becomes ENGAGED -> One Engagement ID & One Client Database -> Billing + Operations
+        if ($newStatus === 'Engaged' && $engagedProp) {
+            $alreadyTov = false;
+            foreach ($store['turnovers'] as $et) {
+                if (($et['ref_no'] ?? '') === $refNo) {
+                    $alreadyTov = true;
+                    break;
+                }
+            }
+            if (!$alreadyTov) {
+                $clientObj = null;
+                foreach ($store['clients'] as $c) {
+                    if ($c['id'] === ($engagedProp['client_id'] ?? '') || $c['company_name'] === $engagedProp['client_name']) {
+                        $clientObj = $c;
+                        break;
+                    }
+                }
+                $corFile = trim((string)($clientObj['cor_file'] ?? ''));
+                $otherDocs = trim((string)($clientObj['other_docs'] ?? ''));
+                $natLow = strtolower((string)($engagedProp['nature'] ?? ''));
+                $autoTeam = (strpos($natLow, 'audit') !== false)
+                    ? 'Audit Department'
+                    : ((strpos($natLow, 'month') !== false) ? 'Monthly Retainers Department' : 'Tax Department');
+
+                array_unshift($store['turnovers'], [
+                    'turnover_id'      => 'TOV-' . date('Y') . '-' . str_pad((string)(count($store['turnovers']) + 1), 3, '0', STR_PAD_LEFT),
+                    'ref_no'           => $engagedProp['ref_no'],
+                    'client_name'      => $engagedProp['client_name'],
+                    'nature'           => $engagedProp['nature'],
+                    'agreed_pf'        => (float)$engagedProp['final_pf'],
+                    'scope_of_work'    => trim(($engagedProp['scope_summary'] ?? '') . ' — ' . ($engagedProp['scope_details'] ?? ''), ' —'),
+                    'cor_attached'     => $corFile !== '' ? $corFile : 'Pending COR Upload',
+                    'supporting_docs'  => 'Official Approved Proposal ' . $engagedProp['ref_no'] . ($otherDocs !== '' ? ', ' . $otherDocs : ''),
+                    'conforme_file'    => '',
+                    'endorsed_by'      => ($engagedProp['prepared_by'] ?? $me['name']) . ' (Auto-Turnover)',
+                    'endorsed_to_team' => $autoTeam,
+                    'endorsed_at'      => date('Y-m-d H:i'),
+                    'ops_status'       => 'Auto-Turned Over to Billing & Operations',
+                    'acknowledged_by'  => '',
+                    'acknowledged_at'  => '',
+                ]);
+                kmc_mkt_save($store);
+
+                // Push to shared Ecosystem Pipeline (Billing + Operations)
+                $ecoState = kmc_get_state();
+                $isSpec = strpos($natLow, 'audit') !== false || strpos($natLow, 'tax') !== false;
+                array_unshift($ecoState['pipeline'], [
+                    'id'                 => $engagedProp['ref_no'],
+                    'client'             => $engagedProp['client_name'],
+                    'channel'            => $clientObj['source'] ?? 'Automated Marketing Turnover',
+                    'service'            => $engagedProp['scope_summary'] ?? $engagedProp['contract_type'] ?? 'Accounting Service',
+                    'is_special_project' => $isSpec,
+                    'fee'                => (float)$engagedProp['final_pf'],
+                    'paid'               => 0,
+                    'owner_override'     => false,
+                    'assigned_team'      => $autoTeam,
+                    'assignee'           => $engagedProp['prepared_by'] ?? $me['name'],
+                    'priority_tag'       => 'URGENT',
+                    'current_step'       => 6,
+                    'status_label'       => 'Automated Turnover (' . $engagedProp['ref_no'] . ') — Queued for Billing Preparation & Operations Assignment',
+                    'updated_at'         => date('Y-m-d H:i:s'),
+                ]);
+                kmc_add_notification($ecoState, 'billing', 'Automated Turnover', $engagedProp['client_name'], "New Engaged Proposal {$engagedProp['ref_no']} (PF: ₱" . number_format((float)$engagedProp['final_pf']) . "). Ready for Billing preparation & SOA.");
+                kmc_add_notification($ecoState, 'onboarding', 'Automated Turnover', $engagedProp['client_name'], "New Engagement {$engagedProp['ref_no']} assigned to {$autoTeam}. Scope & client documents synced for service execution.");
+                kmc_save_state($ecoState);
+
+                // Auto-initialize QuickBooks client ledger
+                try {
+                    require_once __DIR__ . '/../Bookkeeping_and_Tax_Compliance/qbo_engine.php';
+                    $qboStore = kmc_qbo_load_store();
+                    if (!isset($qboStore['clients'][$engagedProp['client_name']])) {
+                        $qboStore['clients'][$engagedProp['client_name']] = kmc_qbo_seed_transactions($engagedProp['client_name']);
+                        kmc_qbo_save_store($qboStore);
+                    }
+                } catch (Throwable $e) {}
+            }
+
+            // Live-sync One Engagement ID & One Client Database into KMC Operations + Billing MySQL tables immediately
+            try {
+                if (function_exists('kmc_pdo')) {
+                    $opsPdo = kmc_pdo();
+                    if ($opsPdo instanceof PDO) {
+                        require_once __DIR__ . '/../KMC_Operations/ops_engine.php';
+                        if (function_exists('ops_sync_external_portals')) {
+                            ops_sync_external_portals($opsPdo, [
+                                'id'   => (int)($me['id'] ?? 0),
+                                'name' => (string)($me['name'] ?? 'Marketing'),
+                            ]);
+                        }
+                    }
+                }
+            } catch (Throwable $e) {}
+
+            $flash = "Proposal [{$refNo}] ({$clientName}) marked ENGAGED — Automated Turnover completed! Live-synced to Billing (for SOA preparation) and Operations (for team assignment) under One Engagement ID.";
+        } else {
+            $flash = "Follow-up for [{$refNo}] ({$clientName}) updated to [{$newStatus}].";
+        }
         }
     }
 
@@ -711,7 +812,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 kmc_qbo_save_store($qboStore);
             }
 
-            $flash = "Operations Turnover Package for [{$prop['client_name']}] ({$prop['ref_no']}) endorsed to {$targetTeam} and live-synced with Billing/SOA, Onboarding, Scheduling & QuickBooks!";
+            // Live-sync One Engagement ID & One Client Database into KMC Operations + Billing MySQL tables immediately
+            try {
+                if (function_exists('kmc_pdo')) {
+                    $opsPdo = kmc_pdo();
+                    if ($opsPdo instanceof PDO) {
+                        require_once __DIR__ . '/../KMC_Operations/ops_engine.php';
+                        if (function_exists('ops_sync_external_portals')) {
+                            ops_sync_external_portals($opsPdo, [
+                                'id'   => (int)($me['id'] ?? 0),
+                                'name' => (string)($me['name'] ?? 'Marketing'),
+                            ]);
+                        }
+                    }
+                }
+            } catch (Throwable $e) {}
+
+            $flash = "Operations Turnover Package for [{$prop['client_name']}] ({$prop['ref_no']}) endorsed to {$targetTeam} and live-synced with Billing/SOA, Operations, Onboarding & QuickBooks!";
         }
     }
 
@@ -3493,7 +3610,7 @@ function kmc_mkt_status_badge(string $status): string {
                 <select name="new_status" id="pmFuStatus">
                   <option value="For Follow-up">For Follow-up (Pending Client Decision)</option>
                   <option value="Pending Docs">Pending Docs (Waiting for COR / GIS)</option>
-                  <option value="Engaged">Engaged (Signed — Ready for Turnover)</option>
+                  <option value="Engaged">Engaged (Auto-Turnover → Billing &amp; Operations)</option>
                   <option value="Declined">Declined / Closed</option>
                 </select>
               </div>
@@ -3554,7 +3671,7 @@ function kmc_mkt_status_badge(string $status): string {
                   <td style="text-align:right;font-weight:800;white-space:nowrap;">&#8369;<?= number_format((float)$p['final_pf'], 2) ?></td>
                   <td style="max-width:230px;">
                     <?php if ($isEngagedDone): ?>
-                      <span style="display:inline-block;font-size:11px;font-weight:700;color:#15803d;background:#f0fdf4;border:1px solid #bbf7d0;padding:2px 8px;border-radius:999px;">✓ Engaged — No follow-up needed</span>
+                      <span style="display:inline-block;font-size:11px;font-weight:700;color:#15803d;background:#f0fdf4;border:1px solid #bbf7d0;padding:2px 8px;border-radius:999px;">✓ Engaged · Auto-Synced to Billing &amp; Ops</span>
                     <?php elseif ($fu): ?>
                       <span class="date-chip" style="font-size:10.5px;">📅 <?= htmlspecialchars($fu['date_badge'] ?? 'Scheduled') ?></span>
                       <div style="font-size:11.5px;color:#475569;margin-top:3px;"><?= htmlspecialchars($fuText ?: 'Follow-up logged') ?></div>

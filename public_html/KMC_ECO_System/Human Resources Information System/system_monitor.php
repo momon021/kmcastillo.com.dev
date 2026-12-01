@@ -2,8 +2,8 @@
 declare(strict_types=1);
 
 /**
- * KMC Ecosystem — Level 1 System Monitoring, Per-App Audit Logs & OpenPanel Product Analytics Console
- * STRICTLY RESTRICTED TO LEVEL 1 SUPER ADMIN (kmc_main) ONLY.
+ * KMC Ecosystem — Level 1 System Monitor, Per-App Logs & OpenPanel-Style Product Analytics
+ * Inspired by OpenPanel (github.com/openpanel-dev/openpanel) — strictly Level 1 Super Admin ONLY.
  */
 
 require __DIR__ . '/config.php';
@@ -17,7 +17,7 @@ date_default_timezone_set('Asia/Manila');
 $pdo = db();
 $store = kmc_ac_load_store($pdo);
 
-// Strict Level 1 Super Admin resolution (matches portal_select.php & access_control.php)
+// Strict Level 1 Super Admin resolution
 $isTireBridge = !empty($_SESSION['tire_portal_user']) && is_array($_SESSION['tire_portal_user']);
 if ($isTireBridge) {
     $tu = $_SESSION['tire_portal_user'];
@@ -48,19 +48,19 @@ if (!$isSuperAdmin) {
     <head>
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1">
-      <title>403 Access Denied — Level 1 System Monitor</title>
+      <title>403 Access Denied — KMC OpenPanel Monitor</title>
       <style>
-        body { font-family: "Segoe UI", Arial, sans-serif; background: #0B132B; color: #F8FAFC; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; }
-        .box { background: #111C38; border: 1px solid rgba(248,113,113,0.35); border-radius: 16px; max-width: 460px; padding: 32px; text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,0.45); }
-        h1 { font-size: 20px; color: #FCA5A5; margin: 0 0 10px; }
-        p { font-size: 14px; color: #CBD5E1; line-height: 1.6; margin: 0 0 22px; }
-        a { display: inline-block; background: #D4AF37; color: #0B132B; text-decoration: none; font-weight: 800; padding: 10px 22px; border-radius: 10px; font-size: 14px; }
+        body { font-family: Inter, "Segoe UI", system-ui, sans-serif; background: #09090B; color: #FAFAFA; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; }
+        .box { background: #111114; border: 1px solid rgba(255,255,255,0.09); border-radius: 14px; max-width: 440px; padding: 30px; text-align: center; }
+        h1 { font-size: 18px; color: #F87171; margin: 0 0 8px; }
+        p { font-size: 13.5px; color: #A1A1AA; line-height: 1.6; margin: 0 0 20px; }
+        a { display: inline-block; background: #FAFAFA; color: #09090B; text-decoration: none; font-weight: 700; padding: 9px 18px; border-radius: 8px; font-size: 13px; }
       </style>
     </head>
     <body>
       <div class="box">
         <h1>403 — Level 1 Super Admin Only</h1>
-        <p>Your account (<b><?= e($u['email'] ?? 'Unknown') ?></b>) does not have Level 1 Super Admin privileges required to access the System Monitoring &amp; Audit Console.</p>
+        <p>Your account (<b><?= e($u['email'] ?? 'Unknown') ?></b>) does not have Level 1 privileges to access System Monitor &amp; Analytics.</p>
         <a href="portal_select.php">&larr; Return to Portal Hub</a>
       </div>
     </body>
@@ -68,7 +68,6 @@ if (!$isSuperAdmin) {
     exit;
 }
 
-// CSRF token
 if (empty($_SESSION['kmc_monitor_csrf'])) {
     $_SESSION['kmc_monitor_csrf'] = bin2hex(random_bytes(32));
 }
@@ -99,7 +98,58 @@ try {
     ");
 } catch (Throwable $e) {}
 
-// Helpers
+// Global view / range / app filters
+$activeTab = (string)($_GET['tab'] ?? 'analytics');
+$validTabs = ['analytics', 'live', 'funnels', 'profiles', 'logs', 'health', 'security', 'maintenance', 'openpanel'];
+if (!in_array($activeTab, $validTabs, true)) {
+    $activeTab = 'analytics';
+}
+
+$range = (string)($_GET['range'] ?? '7d');
+$rangeDaysMap = ['24h' => 1, '7d' => 7, '14d' => 14, '30d' => 30, '90d' => 90];
+if (!isset($rangeDaysMap[$range])) {
+    $range = '7d';
+}
+$rangeDays = $rangeDaysMap[$range];
+
+$scopeApp = trim((string)($_GET['app'] ?? 'all'));
+$filterQ  = trim((string)($_GET['q'] ?? ''));
+$logLimit = max(50, min(500, (int)($_GET['limit'] ?? 150)));
+
+$appMeta = [
+    'website'              => ['label' => 'KMC Website',     'color' => '#F59E0B'],
+    'portal_hub'           => ['label' => 'Portal Hub',      'color' => '#818CF8'],
+    'portal_auth'          => ['label' => 'Portal Auth',     'color' => '#C084FC'],
+    'hris'                 => ['label' => 'HRIS',            'color' => '#38BDF8'],
+    'payroll'              => ['label' => 'Payroll',         'color' => '#A78BFA'],
+    'operations'           => ['label' => 'KMC Operations',  'color' => '#FBBF24'],
+    'billing'              => ['label' => 'KMC Billing',     'color' => '#34D399'],
+    'crm'                  => ['label' => 'CRM & Proposals', 'color' => '#FB7185'],
+    'tire_inventory'       => ['label' => 'Tire Inventory',  'color' => '#2DD4BF'],
+    'mainsource_inventory' => ['label' => 'MainSource Inv',  'color' => '#60A5FA'],
+    'access_control'       => ['label' => 'Access Control',  'color' => '#F472B6'],
+];
+
+// Lightweight AJAX endpoint for OpenPanel Live Feed & Online Now auto-refresh
+if (!empty($_GET['ajax']) && $_GET['ajax'] === 'live') {
+    header('Content-Type: application/json; charset=UTF-8');
+    $onlineNow = 0;
+    $events = [];
+    try {
+        $onlineNow = (int)$pdo->query("SELECT COUNT(DISTINCT session_hash) FROM kmc_analytics_events WHERE created_at >= DATE_SUB(NOW(), INTERVAL 5 MINUTE)")->fetchColumn();
+        $whereApp = ($scopeApp !== 'all') ? "WHERE app_key = " . $pdo->quote($scopeApp) : "";
+        $events = $pdo->query("
+            SELECT id, event_name, app_key, page_path, element_label, session_hash, user_name, device_type, browser, referrer, ip_address, created_at
+            FROM kmc_analytics_events
+            {$whereApp}
+            ORDER BY id DESC
+            LIMIT 40
+        ")->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {}
+    echo json_encode(['ok' => true, 'online' => $onlineNow, 'events' => $events, 'server_time' => date('g:i:s A')]);
+    exit;
+}
+
 $publicHtmlRoot = realpath(__DIR__ . '/../../..') ?: dirname(__DIR__, 3);
 $serverHost = strtolower($_SERVER['HTTP_HOST'] ?? $_SERVER['SERVER_NAME'] ?? 'localhost');
 $isLocalhost = in_array($serverHost, ['localhost', '127.0.0.1', '::1'], true)
@@ -114,7 +164,7 @@ function mon_probe_db(string $label, callable $connector): array {
     try {
         $conn = $connector();
         if (!$conn instanceof PDO) {
-            return ['label' => $label, 'ok' => false, 'ms' => 0, 'tables' => 0, 'rows' => 0, 'mb' => 0.0, 'db_name' => '-', 'error' => 'Not configured / unreachable', 'pdo' => null];
+            return ['label' => $label, 'ok' => false, 'ms' => 0, 'tables' => 0, 'rows' => 0, 'mb' => 0.0, 'db_name' => '-', 'error' => 'Not configured', 'pdo' => null];
         }
         $dbName = (string)$conn->query('SELECT DATABASE()')->fetchColumn();
         $ms = round((microtime(true) - $t0) * 1000, 1);
@@ -128,32 +178,21 @@ function mon_probe_db(string $label, callable $connector): array {
         $st->execute([$dbName]);
         $stats = $st->fetch(PDO::FETCH_ASSOC) ?: [];
         return [
-            'label'   => $label,
-            'ok'      => true,
-            'ms'      => $ms,
-            'tables'  => (int)($stats['tbl_cnt'] ?? 0),
-            'rows'    => (int)($stats['row_cnt'] ?? 0),
-            'mb'      => (float)($stats['size_mb'] ?? 0),
-            'db_name' => $dbName,
-            'error'   => '',
-            'pdo'     => $conn,
+            'label' => $label, 'ok' => true, 'ms' => $ms,
+            'tables' => (int)($stats['tbl_cnt'] ?? 0),
+            'rows' => (int)($stats['row_cnt'] ?? 0),
+            'mb' => (float)($stats['size_mb'] ?? 0),
+            'db_name' => $dbName, 'error' => '', 'pdo' => $conn,
         ];
     } catch (Throwable $e) {
         return [
-            'label'   => $label,
-            'ok'      => false,
-            'ms'      => round((microtime(true) - $t0) * 1000, 1),
-            'tables'  => 0,
-            'rows'    => 0,
-            'mb'      => 0.0,
-            'db_name' => '-',
-            'error'   => mb_substr($e->getMessage(), 0, 120),
-            'pdo'     => null,
+            'label' => $label, 'ok' => false, 'ms' => round((microtime(true) - $t0) * 1000, 1),
+            'tables' => 0, 'rows' => 0, 'mb' => 0.0, 'db_name' => '-',
+            'error' => mb_substr($e->getMessage(), 0, 110), 'pdo' => null,
         ];
     }
 }
 
-// Load OpenPanel config from kmc_state_store
 function mon_load_openpanel(PDO $pdo): array {
     $def = ['enabled' => false, 'client_id' => '', 'api_url' => 'https://api.openpanel.dev'];
     try {
@@ -174,11 +213,18 @@ function mon_load_openpanel(PDO $pdo): array {
     return $def;
 }
 
+function mon_pct_delta(float $cur, float $prev): array {
+    if ($prev <= 0 && $cur <= 0) return ['text' => '0%', 'cls' => 'flat'];
+    if ($prev <= 0) return ['text' => '+100%', 'cls' => 'up'];
+    $pct = (int)round((($cur - $prev) / $prev) * 100);
+    return ['text' => ($pct > 0 ? '+' : '') . $pct . '%', 'cls' => $pct > 0 ? 'up' : ($pct < 0 ? 'down' : 'flat')];
+}
+
 $flashMsg = '';
 $flashType = 'ok';
 $rlDir = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'kmc_login_rl';
 
-// Handle Level 1 Maintenance & Settings POST actions
+// POST actions (CSRF protected)
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     if (!hash_equals($csrfToken, (string)($_POST['csrf'] ?? ''))) {
         $flashMsg = 'Invalid security token. Please refresh and try again.';
@@ -200,13 +246,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 'updated_at' => date('Y-m-d H:i:s'),
             ], JSON_UNESCAPED_UNICODE);
             try {
-                $stSave = $pdo->prepare("
+                $pdo->prepare("
                     INSERT INTO kmc_state_store (state_key, state_json, updated_at)
                     VALUES ('kmc_openpanel_config_v1', ?, NOW())
                     ON DUPLICATE KEY UPDATE state_json = VALUES(state_json), updated_at = NOW()
-                ");
-                $stSave->execute([$json]);
-                $flashMsg = 'OpenPanel integration settings saved successfully.';
+                ")->execute([$json]);
+                $flashMsg = 'OpenPanel connector settings saved.';
             } catch (Throwable $e) {
                 $flashMsg = 'Failed to save OpenPanel settings: ' . $e->getMessage();
                 $flashType = 'err';
@@ -215,9 +260,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $fname = basename((string)($_POST['rl_file'] ?? ''));
             if ($fname !== '' && preg_match('/^[a-f0-9]{64}\.json$/', $fname)) {
                 $full = $rlDir . DIRECTORY_SEPARATOR . $fname;
-                if (is_file($full) && @unlink($full)) {
-                    $flashMsg = 'Rate-limit lockout cleared successfully.';
-                }
+                if (is_file($full) && @unlink($full)) $flashMsg = 'Rate-limit lockout unlocked.';
             }
         } elseif ($act === 'clear_all_rl') {
             $cleared = 0;
@@ -232,8 +275,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $days = max(7, min(365, (int)($_POST['prune_days'] ?? 90)));
                 $stP = $pdo->prepare("DELETE FROM kmc_analytics_events WHERE created_at < DATE_SUB(NOW(), INTERVAL ? DAY)");
                 $stP->execute([$days]);
-                $deleted = $stP->rowCount();
-                $flashMsg = "Pruned {$deleted} analytics event(s) older than {$days} days.";
+                $flashMsg = "Pruned {$stP->rowCount()} analytics event(s) older than {$days} days.";
             } catch (Throwable $e) {
                 $flashMsg = 'Failed to prune analytics: ' . $e->getMessage();
                 $flashType = 'err';
@@ -244,9 +286,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 
 $openPanelCfg = mon_load_openpanel($pdo);
 
-// 1. Probe all 3 Databases
+// 1. DB Probes
 $dbEco = mon_probe_db('KMC Ecosystem & HRIS DB', fn() => $pdo);
-
 $dbTire = mon_probe_db('Tire Inventory DB', function () use ($publicHtmlRoot, $isLocalhost) {
     $prodCfg = $publicHtmlRoot . '/Inventory System/Tire_Inventory/config.production.php';
     $cfg = (!$isLocalhost && is_file($prodCfg)) ? require $prodCfg : [];
@@ -255,12 +296,9 @@ $dbTire = mon_probe_db('Tire Inventory DB', function () use ($publicHtmlRoot, $i
     $user = $isLocalhost ? 'root' : ($cfg['user'] ?? (getenv('DB_USER') ?: 'u893272946_KMC_Tire'));
     $pass = $isLocalhost ? '' : ($cfg['pass'] ?? (getenv('DB_PASS') ?: 'Concrete.Pancake2026!'));
     return new PDO("mysql:host={$host};dbname={$name};charset=utf8mb4", $user, $pass, [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        PDO::ATTR_TIMEOUT => 3,
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_TIMEOUT => 3,
     ]);
 });
-
 $dbMs = mon_probe_db('MainSource Inventory DB', function () use ($publicHtmlRoot, $isLocalhost) {
     $prodCfg = $publicHtmlRoot . '/Inventory System/MainSource_Inventory/config.production.php';
     $cfg = (!$isLocalhost && is_file($prodCfg)) ? require $prodCfg : [];
@@ -269,24 +307,220 @@ $dbMs = mon_probe_db('MainSource Inventory DB', function () use ($publicHtmlRoot
     $user = $isLocalhost ? 'root' : ($cfg['user'] ?? (getenv('GMFO_DB_USER') ?: 'u893272946_MS_user'));
     $pass = $isLocalhost ? '' : ($cfg['pass'] ?? (getenv('GMFO_DB_PASS') ?: 'Concete.ms2026!'));
     return new PDO("mysql:host={$host};dbname={$name};charset=utf8mb4", $user, $pass, [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        PDO::ATTR_TIMEOUT => 3,
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_TIMEOUT => 3,
     ]);
 });
-
 $dbProbes = [$dbEco, $dbTire, $dbMs];
 
-// 2. Collect Unified Per-Application Action Logs
-$filterApp = trim((string)($_GET['app'] ?? 'all'));
-$filterQ   = trim((string)($_GET['q'] ?? ''));
-$logLimit  = max(50, min(500, (int)($_GET['limit'] ?? 150)));
-$activeTab = (string)($_GET['tab'] ?? 'overview');
-$validTabs = ['overview', 'logs', 'analytics', 'security', 'maintenance', 'openpanel'];
-if (!in_array($activeTab, $validTabs, true)) {
-    $activeTab = 'overview';
-}
+// 2. OpenPanel Product Analytics Queries (Current + Previous Period for % Deltas)
+$appSql = ($scopeApp !== 'all') ? " AND app_key = :app_key" : "";
+$bindApp = ($scopeApp !== 'all') ? [':app_key' => $scopeApp] : [];
 
+$onlineNow = 0;
+$curKpi = ['visitors' => 0, 'pageviews' => 0, 'clicks' => 0, 'conversions' => 0, 'total' => 0, 'bounce_pct' => 0, 'views_per_session' => 0.0];
+$prevKpi = ['visitors' => 0, 'pageviews' => 0, 'clicks' => 0, 'conversions' => 0];
+$series = [];
+$topPages = [];
+$topReferrers = [];
+$topEvents = [];
+$byDevice = [];
+$byBrowser = [];
+$byApp = [];
+$liveEvents = [];
+$profiles = [];
+$webFunnel = ['visits' => 0, 'engaged' => 0, 'submitted' => 0];
+$portalFunnel = ['hub_visits' => 0, 'app_clicks' => 0, 'actions' => 0];
+
+try {
+    $onlineNow = (int)$pdo->query("SELECT COUNT(DISTINCT session_hash) FROM kmc_analytics_events WHERE created_at >= DATE_SUB(NOW(), INTERVAL 5 MINUTE)")->fetchColumn();
+
+    $stCur = $pdo->prepare("
+        SELECT COUNT(*) AS total,
+               COUNT(DISTINCT session_hash) AS visitors,
+               SUM(CASE WHEN event_name = 'page_view' THEN 1 ELSE 0 END) AS pageviews,
+               SUM(CASE WHEN event_name IN ('feature_click','cta_consultation_click') THEN 1 ELSE 0 END) AS clicks,
+               SUM(CASE WHEN event_name = 'form_submit' THEN 1 ELSE 0 END) AS conversions
+        FROM kmc_analytics_events
+        WHERE created_at >= DATE_SUB(NOW(), INTERVAL {$rangeDays} DAY) {$appSql}
+    ");
+    $stCur->execute($bindApp);
+    $rC = $stCur->fetch(PDO::FETCH_ASSOC) ?: [];
+    $curKpi['total']       = (int)($rC['total'] ?? 0);
+    $curKpi['visitors']    = (int)($rC['visitors'] ?? 0);
+    $curKpi['pageviews']   = (int)($rC['pageviews'] ?? 0);
+    $curKpi['clicks']      = (int)($rC['clicks'] ?? 0);
+    $curKpi['conversions'] = (int)($rC['conversions'] ?? 0);
+    $curKpi['views_per_session'] = $curKpi['visitors'] > 0 ? round($curKpi['pageviews'] / $curKpi['visitors'], 2) : 0.0;
+
+    // Bounce rate (sessions with only 1 event in range)
+    $stB = $pdo->prepare("
+        SELECT COUNT(*) FROM (
+            SELECT session_hash FROM kmc_analytics_events
+            WHERE created_at >= DATE_SUB(NOW(), INTERVAL {$rangeDays} DAY) {$appSql}
+            GROUP BY session_hash HAVING COUNT(*) = 1
+        ) t
+    ");
+    $stB->execute($bindApp);
+    $singleSess = (int)$stB->fetchColumn();
+    $curKpi['bounce_pct'] = $curKpi['visitors'] > 0 ? (int)round(($singleSess / $curKpi['visitors']) * 100) : 0;
+
+    // Previous period for delta %
+    $prevSpan = $rangeDays * 2;
+    $stPrev = $pdo->prepare("
+        SELECT COUNT(DISTINCT session_hash) AS visitors,
+               SUM(CASE WHEN event_name = 'page_view' THEN 1 ELSE 0 END) AS pageviews,
+               SUM(CASE WHEN event_name IN ('feature_click','cta_consultation_click') THEN 1 ELSE 0 END) AS clicks,
+               SUM(CASE WHEN event_name = 'form_submit' THEN 1 ELSE 0 END) AS conversions
+        FROM kmc_analytics_events
+        WHERE created_at >= DATE_SUB(NOW(), INTERVAL {$prevSpan} DAY)
+          AND created_at < DATE_SUB(NOW(), INTERVAL {$rangeDays} DAY) {$appSql}
+    ");
+    $stPrev->execute($bindApp);
+    $rP = $stPrev->fetch(PDO::FETCH_ASSOC) ?: [];
+    $prevKpi['visitors']    = (int)($rP['visitors'] ?? 0);
+    $prevKpi['pageviews']   = (int)($rP['pageviews'] ?? 0);
+    $prevKpi['clicks']      = (int)($rP['clicks'] ?? 0);
+    $prevKpi['conversions'] = (int)($rP['conversions'] ?? 0);
+
+    // Time series (hourly for 24h, daily for 7d/14d/30d/90d)
+    if ($range === '24h') {
+        $bucketMap = [];
+        for ($i = 23; $i >= 0; $i--) {
+            $k = date('Y-m-d H:00', strtotime("-{$i} hours"));
+            $bucketMap[$k] = ['key' => $k, 'label' => date('ga', strtotime($k)), 'visitors' => 0, 'pageviews' => 0, 'clicks' => 0];
+        }
+        $stS = $pdo->prepare("
+            SELECT DATE_FORMAT(created_at, '%Y-%m-%d %H:00') AS b,
+                   COUNT(DISTINCT session_hash) AS v,
+                   SUM(CASE WHEN event_name = 'page_view' THEN 1 ELSE 0 END) AS pv,
+                   SUM(CASE WHEN event_name <> 'page_view' THEN 1 ELSE 0 END) AS ck
+            FROM kmc_analytics_events
+            WHERE created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR) {$appSql}
+            GROUP BY b
+        ");
+        $stS->execute($bindApp);
+        foreach ($stS->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            if (isset($bucketMap[$row['b']])) {
+                $bucketMap[$row['b']]['visitors']  = (int)$row['v'];
+                $bucketMap[$row['b']]['pageviews'] = (int)$row['pv'];
+                $bucketMap[$row['b']]['clicks']    = (int)$row['ck'];
+            }
+        }
+        $series = array_values($bucketMap);
+    } else {
+        $bucketMap = [];
+        for ($i = $rangeDays - 1; $i >= 0; $i--) {
+            $k = date('Y-m-d', strtotime("-{$i} days"));
+            $bucketMap[$k] = ['key' => $k, 'label' => date('M j', strtotime($k)), 'visitors' => 0, 'pageviews' => 0, 'clicks' => 0];
+        }
+        $stS = $pdo->prepare("
+            SELECT DATE(created_at) AS b,
+                   COUNT(DISTINCT session_hash) AS v,
+                   SUM(CASE WHEN event_name = 'page_view' THEN 1 ELSE 0 END) AS pv,
+                   SUM(CASE WHEN event_name <> 'page_view' THEN 1 ELSE 0 END) AS ck
+            FROM kmc_analytics_events
+            WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL " . ($rangeDays - 1) . " DAY) {$appSql}
+            GROUP BY b
+        ");
+        $stS->execute($bindApp);
+        foreach ($stS->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            if (isset($bucketMap[$row['b']])) {
+                $bucketMap[$row['b']]['visitors']  = (int)$row['v'];
+                $bucketMap[$row['b']]['pageviews'] = (int)$row['pv'];
+                $bucketMap[$row['b']]['clicks']    = (int)$row['ck'];
+            }
+        }
+        $series = array_values($bucketMap);
+    }
+
+    // Breakdowns
+    $stPages = $pdo->prepare("
+        SELECT page_path, app_key, COUNT(*) AS hits, COUNT(DISTINCT session_hash) AS uniq
+        FROM kmc_analytics_events
+        WHERE event_name = 'page_view' AND created_at >= DATE_SUB(NOW(), INTERVAL {$rangeDays} DAY) {$appSql}
+        GROUP BY page_path, app_key ORDER BY hits DESC LIMIT 10
+    ");
+    $stPages->execute($bindApp);
+    $topPages = $stPages->fetchAll(PDO::FETCH_ASSOC);
+
+    $stRef = $pdo->prepare("
+        SELECT COALESCE(NULLIF(SUBSTRING_INDEX(SUBSTRING_INDEX(REPLACE(REPLACE(referrer,'https://',''),'http://',''), '/', 1), '?', 1), ''), 'Direct / None') AS ref_host,
+               COUNT(DISTINCT session_hash) AS uniq, COUNT(*) AS hits
+        FROM kmc_analytics_events
+        WHERE event_name = 'page_view' AND created_at >= DATE_SUB(NOW(), INTERVAL {$rangeDays} DAY) {$appSql}
+        GROUP BY ref_host ORDER BY uniq DESC LIMIT 10
+    ");
+    $stRef->execute($bindApp);
+    $topReferrers = $stRef->fetchAll(PDO::FETCH_ASSOC);
+
+    $stEv = $pdo->prepare("
+        SELECT event_name, COALESCE(NULLIF(element_label,''), page_path) AS lbl, app_key, COUNT(*) AS hits
+        FROM kmc_analytics_events
+        WHERE event_name <> 'page_view' AND created_at >= DATE_SUB(NOW(), INTERVAL {$rangeDays} DAY) {$appSql}
+        GROUP BY event_name, lbl, app_key ORDER BY hits DESC LIMIT 12
+    ");
+    $stEv->execute($bindApp);
+    $topEvents = $stEv->fetchAll(PDO::FETCH_ASSOC);
+
+    $stDev = $pdo->prepare("SELECT device_type AS name, COUNT(DISTINCT session_hash) AS hits FROM kmc_analytics_events WHERE created_at >= DATE_SUB(NOW(), INTERVAL {$rangeDays} DAY) {$appSql} GROUP BY device_type ORDER BY hits DESC");
+    $stDev->execute($bindApp);
+    $byDevice = $stDev->fetchAll(PDO::FETCH_ASSOC);
+
+    $stBr = $pdo->prepare("SELECT browser AS name, COUNT(DISTINCT session_hash) AS hits FROM kmc_analytics_events WHERE created_at >= DATE_SUB(NOW(), INTERVAL {$rangeDays} DAY) {$appSql} GROUP BY browser ORDER BY hits DESC");
+    $stBr->execute($bindApp);
+    $byBrowser = $stBr->fetchAll(PDO::FETCH_ASSOC);
+
+    $stByApp = $pdo->prepare("SELECT app_key AS name, COUNT(*) AS hits, COUNT(DISTINCT session_hash) AS uniq FROM kmc_analytics_events WHERE created_at >= DATE_SUB(NOW(), INTERVAL {$rangeDays} DAY) GROUP BY app_key ORDER BY hits DESC");
+    $stByApp->execute();
+    $byApp = $stByApp->fetchAll(PDO::FETCH_ASSOC);
+
+    $stLive = $pdo->prepare("
+        SELECT id, event_name, app_key, page_path, element_label, session_hash, user_name, device_type, browser, referrer, ip_address, created_at
+        FROM kmc_analytics_events
+        WHERE 1=1 {$appSql}
+        ORDER BY id DESC LIMIT 40
+    ");
+    $stLive->execute($bindApp);
+    $liveEvents = $stLive->fetchAll(PDO::FETCH_ASSOC);
+
+    // User Profiles (OpenPanel Profiles)
+    $stProf = $pdo->prepare("
+        SELECT COALESCE(NULLIF(user_name,''), CONCAT('Visitor #', LEFT(session_hash, 8))) AS profile_name,
+               MAX(user_id) AS uid,
+               MAX(device_type) AS device_type,
+               MAX(browser) AS browser,
+               COUNT(*) AS total_events,
+               COUNT(DISTINCT app_key) AS apps_used,
+               GROUP_CONCAT(DISTINCT app_key ORDER BY app_key SEPARATOR ',') AS app_list,
+               MAX(created_at) AS last_seen
+        FROM kmc_analytics_events
+        WHERE created_at >= DATE_SUB(NOW(), INTERVAL {$rangeDays} DAY) {$appSql}
+        GROUP BY profile_name
+        ORDER BY last_seen DESC
+        LIMIT 40
+    ");
+    $stProf->execute($bindApp);
+    $profiles = $stProf->fetchAll(PDO::FETCH_ASSOC);
+
+    // Funnels
+    $fW = $pdo->query("
+        SELECT COUNT(DISTINCT CASE WHEN app_key='website' AND event_name='page_view' THEN session_hash END) AS visits,
+               COUNT(DISTINCT CASE WHEN app_key='website' AND event_name IN ('cta_consultation_click','feature_click') THEN session_hash END) AS engaged,
+               COUNT(DISTINCT CASE WHEN app_key='website' AND event_name='form_submit' THEN session_hash END) AS submitted
+        FROM kmc_analytics_events WHERE created_at >= DATE_SUB(NOW(), INTERVAL {$rangeDays} DAY)
+    ")->fetch(PDO::FETCH_ASSOC) ?: [];
+    $webFunnel = ['visits' => (int)($fW['visits'] ?? 0), 'engaged' => (int)($fW['engaged'] ?? 0), 'submitted' => (int)($fW['submitted'] ?? 0)];
+
+    $fP = $pdo->query("
+        SELECT COUNT(DISTINCT CASE WHEN app_key='portal_hub' AND event_name='page_view' THEN session_hash END) AS hub_visits,
+               COUNT(DISTINCT CASE WHEN app_key='portal_hub' AND event_name='feature_click' THEN session_hash END) AS app_clicks,
+               COUNT(DISTINCT CASE WHEN app_key NOT IN ('website','portal_hub') THEN session_hash END) AS actions
+        FROM kmc_analytics_events WHERE created_at >= DATE_SUB(NOW(), INTERVAL {$rangeDays} DAY)
+    ")->fetch(PDO::FETCH_ASSOC) ?: [];
+    $portalFunnel = ['hub_visits' => (int)($fP['hub_visits'] ?? 0), 'app_clicks' => (int)($fP['app_clicks'] ?? 0), 'actions' => (int)($fP['actions'] ?? 0)];
+} catch (Throwable $e) {}
+
+// 3. Unified Per-App Audit Logs
 function mon_classify_eco_app(string $action, string $targetType): string {
     $s = strtolower($action . ' ' . $targetType);
     if (strpos($s, 'payroll') !== false || strpos($s, 'payslip') !== false || strpos($s, 'salary') !== false) return 'payroll';
@@ -298,23 +532,7 @@ function mon_classify_eco_app(string $action, string $targetType): string {
     return 'hris';
 }
 
-$appMeta = [
-    'hris'           => ['label' => 'HRIS', 'color' => '#38BDF8'],
-    'payroll'        => ['label' => 'Payroll', 'color' => '#A78BFA'],
-    'operations'     => ['label' => 'KMC Operations', 'color' => '#FBBF24'],
-    'billing'        => ['label' => 'KMC Billing', 'color' => '#34D399'],
-    'crm'            => ['label' => 'CRM & Proposals', 'color' => '#FB7185'],
-    'tire_inventory' => ['label' => 'Tire Inventory', 'color' => '#2DD4BF'],
-    'mainsource_inventory' => ['label' => 'MainSource Inv', 'color' => '#60A5FA'],
-    'website'        => ['label' => 'KMC Website', 'color' => '#F59E0B'],
-    'portal_auth'    => ['label' => 'Portal Auth', 'color' => '#C084FC'],
-    'portal_hub'     => ['label' => 'Portal Hub', 'color' => '#818CF8'],
-    'access_control' => ['label' => 'Access Control', 'color' => '#F472B6'],
-];
-
 $unifiedLogs = [];
-
-// A. Ecosystem activity_logs
 try {
     $stEcoLogs = $pdo->query("
         SELECT a.action, a.target_type, a.target_id, a.details, a.ip_address, a.created_at,
@@ -322,115 +540,68 @@ try {
         FROM activity_logs a
         LEFT JOIN users u ON u.id = a.actor_id
         LEFT JOIN employees e ON e.user_id = u.id
-        ORDER BY a.created_at DESC
-        LIMIT 250
+        ORDER BY a.created_at DESC LIMIT 250
     ");
     foreach ($stEcoLogs ? $stEcoLogs->fetchAll(PDO::FETCH_ASSOC) : [] as $r) {
-        $appKey = mon_classify_eco_app((string)($r['action'] ?? ''), (string)($r['target_type'] ?? ''));
         $unifiedLogs[] = [
-            'ts'      => (string)($r['created_at'] ?? ''),
-            'app'     => $appKey,
-            'actor'   => (string)($r['actor_name'] ?? 'System'),
-            'action'  => (string)($r['action'] ?? ''),
+            'ts' => (string)($r['created_at'] ?? ''),
+            'app' => mon_classify_eco_app((string)($r['action'] ?? ''), (string)($r['target_type'] ?? '')),
+            'actor' => (string)($r['actor_name'] ?? 'System'),
+            'action' => (string)($r['action'] ?? ''),
             'details' => trim(((string)($r['target_type'] ?? '') !== '' ? '[' . $r['target_type'] . ($r['target_id'] ? ' #' . $r['target_id'] : '') . '] ' : '') . (string)($r['details'] ?? '')),
-            'ip'      => (string)($r['ip_address'] ?? '-'),
-            'source'  => 'Ecosystem DB',
+            'ip' => (string)($r['ip_address'] ?? '-'),
+            'source' => 'Ecosystem DB',
         ];
     }
 } catch (Throwable $e) {}
 
-// B. Tire Inventory audit_logs
 if ($dbTire['ok'] && $dbTire['pdo'] instanceof PDO) {
     try {
         $stTLogs = $dbTire['pdo']->query("
             SELECT a.action, a.details, a.ip_address, a.created_at,
-                   COALESCE(u.name, u.username, 'System') AS actor_name,
-                   b.name AS branch_name
+                   COALESCE(u.name, u.username, 'System') AS actor_name, b.name AS branch_name
             FROM audit_logs a
             LEFT JOIN users u ON u.id = a.user_id
             LEFT JOIN branches b ON b.id = a.branch_id
-            ORDER BY a.created_at DESC
-            LIMIT 250
+            ORDER BY a.created_at DESC LIMIT 250
         ");
         foreach ($stTLogs ? $stTLogs->fetchAll(PDO::FETCH_ASSOC) : [] as $r) {
-            $det = (string)($r['details'] ?? '');
-            if (!empty($r['branch_name'])) {
-                $det = '[' . $r['branch_name'] . '] ' . $det;
-            }
+            $det = (!empty($r['branch_name']) ? '[' . $r['branch_name'] . '] ' : '') . (string)($r['details'] ?? '');
             $unifiedLogs[] = [
-                'ts'      => (string)($r['created_at'] ?? ''),
-                'app'     => 'tire_inventory',
-                'actor'   => (string)($r['actor_name'] ?? 'System'),
-                'action'  => (string)($r['action'] ?? ''),
-                'details' => trim($det),
-                'ip'      => (string)($r['ip_address'] ?? '-'),
-                'source'  => 'Tire Inventory DB',
+                'ts' => (string)($r['created_at'] ?? ''), 'app' => 'tire_inventory',
+                'actor' => (string)($r['actor_name'] ?? 'System'), 'action' => (string)($r['action'] ?? ''),
+                'details' => trim($det), 'ip' => (string)($r['ip_address'] ?? '-'), 'source' => 'Tire DB',
             ];
         }
     } catch (Throwable $e) {}
 }
 
-// C. KMC Website inquiries_log.json
 $inqFile = $publicHtmlRoot . '/KMC Website/inquiries_log.json';
 if (is_file($inqFile)) {
-    $inqRaw = @file_get_contents($inqFile);
-    $inqArr = json_decode((string)$inqRaw, true);
+    $inqArr = json_decode((string)@file_get_contents($inqFile), true);
     if (is_array($inqArr)) {
         foreach (array_slice(array_reverse($inqArr), 0, 80) as $inq) {
             if (!is_array($inq)) continue;
             $unifiedLogs[] = [
-                'ts'      => (string)($inq['timestamp'] ?? $inq['created_at'] ?? $inq['date'] ?? ''),
-                'app'     => 'website',
-                'actor'   => (string)($inq['name'] ?? $inq['email'] ?? 'Website Visitor'),
-                'action'  => 'Website Inquiry: ' . (string)($inq['service'] ?? 'General Consultation'),
+                'ts' => (string)($inq['timestamp'] ?? $inq['created_at'] ?? $inq['date'] ?? ''),
+                'app' => 'website', 'actor' => (string)($inq['name'] ?? $inq['email'] ?? 'Visitor'),
+                'action' => 'Inquiry: ' . (string)($inq['service'] ?? 'Consultation'),
                 'details' => mb_substr((string)($inq['message'] ?? $inq['email'] ?? ''), 0, 140),
-                'ip'      => (string)($inq['ip'] ?? '-'),
-                'source'  => 'KMC Website',
+                'ip' => (string)($inq['ip'] ?? '-'), 'source' => 'Website',
             ];
         }
     }
 }
 
-// D. Non-pageview Telemetry feature/form actions
-try {
-    $stTelAct = $pdo->query("
-        SELECT event_name, app_key, page_path, element_label, user_name, ip_address, created_at
-        FROM kmc_analytics_events
-        WHERE event_name <> 'page_view'
-        ORDER BY created_at DESC
-        LIMIT 120
-    ");
-    foreach ($stTelAct ? $stTelAct->fetchAll(PDO::FETCH_ASSOC) : [] as $r) {
-        $unifiedLogs[] = [
-            'ts'      => (string)($r['created_at'] ?? ''),
-            'app'     => (string)($r['app_key'] ?? 'website'),
-            'actor'   => (string)($r['user_name'] ?: 'Visitor'),
-            'action'  => (string)($r['event_name'] ?? 'event'),
-            'details' => trim((string)($r['element_label'] ?? '') . ' (' . (string)($r['page_path'] ?? '/') . ')'),
-            'ip'      => (string)($r['ip_address'] ?? '-'),
-            'source'  => 'Telemetry',
-        ];
-    }
-} catch (Throwable $e) {}
-
-// Sort newest first
 usort($unifiedLogs, fn($a, $b) => strcmp($b['ts'], $a['ts']));
 
-// Per-app counts (before filter)
 $appLogCounts = [];
-$actions24h = 0;
-$cut24h = date('Y-m-d H:i:s', time() - 86400);
 foreach ($unifiedLogs as $lg) {
-    $k = $lg['app'];
-    $appLogCounts[$k] = ($appLogCounts[$k] ?? 0) + 1;
-    if ($lg['ts'] >= $cut24h) {
-        $actions24h++;
-    }
+    $appLogCounts[$lg['app']] = ($appLogCounts[$lg['app']] ?? 0) + 1;
 }
 
-// Filter logs
-$filteredLogs = array_values(array_filter($unifiedLogs, function ($lg) use ($filterApp, $filterQ) {
-    if ($filterApp !== 'all' && $lg['app'] !== $filterApp) return false;
+$filteredLogs = array_values(array_filter($unifiedLogs, function ($lg) use ($scopeApp, $filterQ) {
+    if ($scopeApp !== 'all' && $lg['app'] !== $scopeApp) return false;
     if ($filterQ !== '') {
         $hay = strtolower($lg['actor'] . ' ' . $lg['action'] . ' ' . $lg['details'] . ' ' . $lg['ip'] . ' ' . $lg['app']);
         if (strpos($hay, strtolower($filterQ)) === false) return false;
@@ -438,132 +609,19 @@ $filteredLogs = array_values(array_filter($unifiedLogs, function ($lg) use ($fil
     return true;
 }));
 
-// CSV Export for Unified Logs
 if (!empty($_GET['export']) && $_GET['export'] === 'logs_csv') {
     header('Content-Type: text/csv; charset=UTF-8');
-    header('Content-Disposition: attachment; filename="kmc_unified_logs_' . date('Ymd_His') . '.csv"');
+    header('Content-Disposition: attachment; filename="kmc_logs_' . date('Ymd_His') . '.csv"');
     $out = fopen('php://output', 'w');
     fputcsv($out, ['Timestamp', 'Application', 'Actor', 'Action', 'Details', 'IP Address', 'Source']);
     foreach ($filteredLogs as $lg) {
-        fputcsv($out, [
-            $lg['ts'],
-            $appMeta[$lg['app']]['label'] ?? $lg['app'],
-            $lg['actor'],
-            $lg['action'],
-            $lg['details'],
-            $lg['ip'],
-            $lg['source'],
-        ]);
+        fputcsv($out, [$lg['ts'], $appMeta[$lg['app']]['label'] ?? $lg['app'], $lg['actor'], $lg['action'], $lg['details'], $lg['ip'], $lg['source']]);
     }
     fclose($out);
     exit;
 }
 
-// 3. Product Analytics (OpenPanel-style metrics)
-$anStats = [
-    'total_7d' => 0, 'sessions_7d' => 0, 'pageviews_7d' => 0, 'clicks_7d' => 0, 'forms_7d' => 0,
-    'mobile_pct' => 0, 'daily' => [], 'top_pages' => [], 'top_features' => [],
-    'by_app' => [], 'devices' => [], 'browsers' => [], 'recent_events' => [],
-    'funnel' => ['visits' => 0, 'cta_clicks' => 0, 'inquiries' => 0],
-];
-try {
-    $rowSum = $pdo->query("
-        SELECT COUNT(*) AS total_cnt,
-               COUNT(DISTINCT session_hash) AS sess_cnt,
-               SUM(CASE WHEN event_name = 'page_view' THEN 1 ELSE 0 END) AS pv_cnt,
-               SUM(CASE WHEN event_name IN ('feature_click','cta_consultation_click') THEN 1 ELSE 0 END) AS clk_cnt,
-               SUM(CASE WHEN event_name = 'form_submit' THEN 1 ELSE 0 END) AS frm_cnt,
-               SUM(CASE WHEN device_type IN ('Mobile','Tablet') THEN 1 ELSE 0 END) AS mob_cnt
-        FROM kmc_analytics_events
-        WHERE created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
-    ")->fetch(PDO::FETCH_ASSOC) ?: [];
-
-    $anStats['total_7d']     = (int)($rowSum['total_cnt'] ?? 0);
-    $anStats['sessions_7d']  = (int)($rowSum['sess_cnt'] ?? 0);
-    $anStats['pageviews_7d'] = (int)($rowSum['pv_cnt'] ?? 0);
-    $anStats['clicks_7d']    = (int)($rowSum['clk_cnt'] ?? 0);
-    $anStats['forms_7d']     = (int)($rowSum['frm_cnt'] ?? 0);
-    $anStats['mobile_pct']   = $anStats['total_7d'] > 0 ? (int)round(((int)($rowSum['mob_cnt'] ?? 0) / $anStats['total_7d']) * 100) : 0;
-
-    // 14-day daily chart
-    $dailyMap = [];
-    for ($i = 13; $i >= 0; $i--) {
-        $d = date('Y-m-d', strtotime("-{$i} days"));
-        $dailyMap[$d] = ['date' => $d, 'label' => date('M j', strtotime($d)), 'events' => 0, 'sessions' => 0];
-    }
-    $stDaily = $pdo->query("
-        SELECT DATE(created_at) AS d, COUNT(*) AS ev, COUNT(DISTINCT session_hash) AS se
-        FROM kmc_analytics_events
-        WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 13 DAY)
-        GROUP BY DATE(created_at)
-    ");
-    foreach ($stDaily ? $stDaily->fetchAll(PDO::FETCH_ASSOC) : [] as $r) {
-        if (isset($dailyMap[$r['d']])) {
-            $dailyMap[$r['d']]['events']   = (int)$r['ev'];
-            $dailyMap[$r['d']]['sessions'] = (int)$r['se'];
-        }
-    }
-    $anStats['daily'] = array_values($dailyMap);
-
-    $anStats['top_pages'] = $pdo->query("
-        SELECT page_path, app_key, COUNT(*) AS hits, COUNT(DISTINCT session_hash) AS uniq
-        FROM kmc_analytics_events
-        WHERE event_name = 'page_view' AND created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
-        GROUP BY page_path, app_key
-        ORDER BY hits DESC
-        LIMIT 10
-    ")->fetchAll(PDO::FETCH_ASSOC);
-
-    $anStats['top_features'] = $pdo->query("
-        SELECT element_label, event_name, app_key, COUNT(*) AS hits
-        FROM kmc_analytics_events
-        WHERE event_name <> 'page_view' AND element_label IS NOT NULL AND element_label <> ''
-          AND created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
-        GROUP BY element_label, event_name, app_key
-        ORDER BY hits DESC
-        LIMIT 10
-    ")->fetchAll(PDO::FETCH_ASSOC);
-
-    $anStats['by_app'] = $pdo->query("
-        SELECT app_key, COUNT(*) AS hits, COUNT(DISTINCT session_hash) AS uniq
-        FROM kmc_analytics_events
-        WHERE created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
-        GROUP BY app_key
-        ORDER BY hits DESC
-    ")->fetchAll(PDO::FETCH_ASSOC);
-
-    $anStats['devices'] = $pdo->query("
-        SELECT device_type, COUNT(*) AS hits
-        FROM kmc_analytics_events
-        WHERE created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
-        GROUP BY device_type
-        ORDER BY hits DESC
-    ")->fetchAll(PDO::FETCH_ASSOC);
-
-    $anStats['recent_events'] = $pdo->query("
-        SELECT event_name, app_key, page_path, element_label, user_name, device_type, browser, created_at
-        FROM kmc_analytics_events
-        ORDER BY created_at DESC
-        LIMIT 25
-    ")->fetchAll(PDO::FETCH_ASSOC);
-
-    // Website conversion funnel (30d)
-    $fRow = $pdo->query("
-        SELECT
-            COUNT(DISTINCT CASE WHEN app_key = 'website' AND event_name = 'page_view' THEN session_hash END) AS visits,
-            COUNT(DISTINCT CASE WHEN app_key = 'website' AND event_name IN ('cta_consultation_click','feature_click') THEN session_hash END) AS cta_clicks,
-            COUNT(DISTINCT CASE WHEN app_key = 'website' AND event_name = 'form_submit' THEN session_hash END) AS inquiries
-        FROM kmc_analytics_events
-        WHERE created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
-    ")->fetch(PDO::FETCH_ASSOC) ?: [];
-    $anStats['funnel'] = [
-        'visits'     => (int)($fRow['visits'] ?? 0),
-        'cta_clicks' => (int)($fRow['cta_clicks'] ?? 0),
-        'inquiries'  => (int)($fRow['inquiries'] ?? 0),
-    ];
-} catch (Throwable $e) {}
-
-// 4. Rate-Limit Lockouts & Recent Logins
+// 4. Security, Rate Limits, Server Diagnostics, Tables, Error Logs
 $rlEntries = [];
 $activeLockouts = 0;
 if (is_dir($rlDir)) {
@@ -577,11 +635,9 @@ if (is_dir($rlDir)) {
         $attempts = array_filter((array)($d['attempts'] ?? []), fn($ts) => ($now - (int)$ts) < 900);
         if (!$isLocked && empty($attempts)) continue;
         $rlEntries[] = [
-            'file'          => basename($f),
-            'attempts'      => count($attempts),
-            'locked'        => $isLocked,
+            'file' => basename($f), 'attempts' => count($attempts), 'locked' => $isLocked,
             'remaining_min' => $isLocked ? max(1, (int)ceil(($until - $now) / 60)) : 0,
-            'updated_at'    => date('Y-m-d H:i:s', @filemtime($f) ?: $now),
+            'updated_at' => date('Y-m-d H:i:s', @filemtime($f) ?: $now),
         ];
     }
 }
@@ -590,15 +646,11 @@ $recentLogins = [];
 try {
     $recentLogins = $pdo->query("
         SELECT u.email, u.role, u.last_login_at, u.is_active, COALESCE(e.full_name, u.email) AS full_name
-        FROM users u
-        LEFT JOIN employees e ON e.user_id = u.id
-        WHERE u.last_login_at IS NOT NULL
-        ORDER BY u.last_login_at DESC
-        LIMIT 15
+        FROM users u LEFT JOIN employees e ON e.user_id = u.id
+        WHERE u.last_login_at IS NOT NULL ORDER BY u.last_login_at DESC LIMIT 15
     ")->fetchAll(PDO::FETCH_ASSOC);
 } catch (Throwable $e) {}
 
-// 5. Server & Security Health Checks
 $diskTotal = @disk_total_space($publicHtmlRoot) ?: 0;
 $diskFree  = @disk_free_space($publicHtmlRoot) ?: 0;
 $diskUsedPct = $diskTotal > 0 ? round((($diskTotal - $diskFree) / $diskTotal) * 100, 1) : 0;
@@ -606,36 +658,30 @@ $memUsedMb = round(memory_get_usage(true) / 1048576, 1);
 $memLimit  = (string)ini_get('memory_limit');
 
 $securityChecks = [
-    ['label' => 'Root .htaccess Security & Routing', 'ok' => is_file($publicHtmlRoot . '/.htaccess'), 'detail' => 'public_html/.htaccess'],
-    ['label' => 'Shared Folder HTTP Protection', 'ok' => is_file($publicHtmlRoot . '/KMC_ECO_System/shared/.htaccess'), 'detail' => 'KMC_ECO_System/shared/.htaccess'],
-    ['label' => 'HTTPS / TLS Transport', 'ok' => $isHttps, 'detail' => $isHttps ? 'HTTPS Active' : ($isLocalhost ? 'HTTP (Local XAMPP Dev)' : 'HTTP (Enable SSL on Hostinger)')],
-    ['label' => 'Session HttpOnly Cookies', 'ok' => (bool)ini_get('session.cookie_httponly'), 'detail' => 'session.cookie_httponly=' . (ini_get('session.cookie_httponly') ?: '0')],
-    ['label' => 'PHP display_errors Disabled (Prod)', 'ok' => $isLocalhost || !filter_var(ini_get('display_errors'), FILTER_VALIDATE_BOOLEAN), 'detail' => 'display_errors=' . (ini_get('display_errors') ?: '0')],
-    ['label' => 'OpenPanel / Telemetry Tracker Active', 'ok' => is_file($publicHtmlRoot . '/KMC_ECO_System/shared/kmc_telemetry.js'), 'detail' => $openPanelCfg['enabled'] ? 'Self-Hosted + OpenPanel Cloud/Self-Host Connected' : 'Self-Hosted Telemetry Active'],
+    ['label' => 'Root .htaccess Protection', 'ok' => is_file($publicHtmlRoot . '/.htaccess'), 'detail' => 'public_html/.htaccess'],
+    ['label' => 'Shared Folder HTTP Deny', 'ok' => is_file($publicHtmlRoot . '/KMC_ECO_System/shared/.htaccess'), 'detail' => 'KMC_ECO_System/shared/.htaccess'],
+    ['label' => 'HTTPS / TLS Active', 'ok' => $isHttps, 'detail' => $isHttps ? 'TLS Enabled' : ($isLocalhost ? 'HTTP (XAMPP Local)' : 'Enable SSL')],
+    ['label' => 'HttpOnly Session Cookies', 'ok' => (bool)ini_get('session.cookie_httponly'), 'detail' => 'cookie_httponly=' . (ini_get('session.cookie_httponly') ?: '0')],
+    ['label' => 'Production Error Hiding', 'ok' => $isLocalhost || !filter_var(ini_get('display_errors'), FILTER_VALIDATE_BOOLEAN), 'detail' => 'display_errors=' . (ini_get('display_errors') ?: '0')],
+    ['label' => 'OpenPanel / Telemetry Script', 'ok' => is_file($publicHtmlRoot . '/KMC_ECO_System/shared/kmc_telemetry.js'), 'detail' => $openPanelCfg['enabled'] ? 'Self-Hosted + OpenPanel Connected' : 'Self-Hosted Active'],
 ];
 
 $healthyDbs = count(array_filter($dbProbes, fn($d) => $d['ok']));
 $passedSec  = count(array_filter($securityChecks, fn($c) => $c['ok']));
 $healthScore = (int)round((($healthyDbs / max(1, count($dbProbes))) * 50) + (($passedSec / max(1, count($securityChecks))) * 50));
 
-// 6. Database Table Sizes (Ecosystem DB)
 $ecoTables = [];
 try {
     $dbCur = (string)$pdo->query('SELECT DATABASE()')->fetchColumn();
     $stT = $pdo->prepare("
-        SELECT TABLE_NAME, TABLE_ROWS,
-               ROUND((DATA_LENGTH + INDEX_LENGTH) / 1048576, 2) AS size_mb,
-               UPDATE_TIME
-        FROM information_schema.TABLES
-        WHERE TABLE_SCHEMA = ?
-        ORDER BY (DATA_LENGTH + INDEX_LENGTH) DESC
-        LIMIT 15
+        SELECT TABLE_NAME, TABLE_ROWS, ROUND((DATA_LENGTH + INDEX_LENGTH) / 1048576, 2) AS size_mb
+        FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?
+        ORDER BY (DATA_LENGTH + INDEX_LENGTH) DESC LIMIT 15
     ");
     $stT->execute([$dbCur]);
     $ecoTables = $stT->fetchAll(PDO::FETCH_ASSOC);
 } catch (Throwable $e) {}
 
-// 7. PHP Error Log Tail
 $errorLogPath = (string)ini_get('error_log');
 if ($errorLogPath === '' || !is_file($errorLogPath)) {
     foreach (['C:/xampp/php/logs/php_error_log', 'C:/xampp/apache/logs/error.log', '/tmp/php_errors.log'] as $cand) {
@@ -644,547 +690,535 @@ if ($errorLogPath === '' || !is_file($errorLogPath)) {
 }
 $errorLogLines = [];
 if ($errorLogPath !== '' && is_file($errorLogPath) && is_readable($errorLogPath)) {
-    $rawLines = @file($errorLogPath, FILE_IGNORE_NEW_LINES) ?: [];
-    $errorLogLines = array_slice($rawLines, -100);
+    $errorLogLines = array_slice(@file($errorLogPath, FILE_IGNORE_NEW_LINES) ?: [], -100);
 }
 
-// Diagnostic JSON Export
 if (!empty($_GET['export']) && $_GET['export'] === 'diagnostics_json') {
     header('Content-Type: application/json; charset=UTF-8');
     header('Content-Disposition: attachment; filename="kmc_diagnostics_' . date('Ymd_His') . '.json"');
     echo json_encode([
-        'generated_at' => date('c'),
-        'environment'  => $isLocalhost ? 'Local XAMPP' : 'Hostinger Production',
-        'php_version'  => PHP_VERSION,
-        'health_score' => $healthScore,
-        'disk_used_pct'=> $diskUsedPct,
-        'databases'    => array_map(fn($d) => array_diff_key($d, ['pdo' => true]), $dbProbes),
-        'security'     => $securityChecks,
-        'active_lockouts' => $activeLockouts,
-        'analytics_7d' => array_intersect_key($anStats, array_flip(['total_7d','sessions_7d','pageviews_7d','clicks_7d','forms_7d','mobile_pct'])),
+        'generated_at' => date('c'), 'environment' => $isLocalhost ? 'Local XAMPP' : 'Hostinger Live',
+        'php_version' => PHP_VERSION, 'health_score' => $healthScore, 'disk_used_pct' => $diskUsedPct,
+        'databases' => array_map(fn($d) => array_diff_key($d, ['pdo' => true]), $dbProbes),
+        'security' => $securityChecks, 'active_lockouts' => $activeLockouts, 'kpi' => $curKpi,
     ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
     exit;
 }
 
-$maxDailyEvents = 1;
-foreach ($anStats['daily'] as $d) {
-    if ($d['events'] > $maxDailyEvents) $maxDailyEvents = $d['events'];
+$dVis = mon_pct_delta($curKpi['visitors'], $prevKpi['visitors']);
+$dPv  = mon_pct_delta($curKpi['pageviews'], $prevKpi['pageviews']);
+$dClk = mon_pct_delta($curKpi['clicks'], $prevKpi['clicks']);
+$dCnv = mon_pct_delta($curKpi['conversions'], $prevKpi['conversions']);
+
+function mon_url(array $override = []): string {
+    global $activeTab, $range, $scopeApp;
+    $params = array_merge(['tab' => $activeTab, 'range' => $range, 'app' => $scopeApp], $override);
+    return '?' . http_build_query($params);
 }
 ?><!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>System Monitoring &amp; Analytics Console (Level 1) — KMC Ecosystem</title>
+  <title>KMC OpenPanel — System Monitor &amp; Product Analytics (L1)</title>
   <style>
     :root {
-      --bg: #0B132B;
-      --surface: #111C38;
-      --surface-2: #162447;
-      --border: rgba(148, 163, 184, 0.16);
-      --text: #F8FAFC;
-      --muted: #94A3B8;
-      --gold: #D4AF37;
-      --green: #10B981;
-      --red: #F87171;
-      --blue: #38BDF8;
+      --bg: #09090B;
+      --sidebar: #0C0C0F;
+      --card: #111114;
+      --card-hover: #16161A;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
+      --text: #FAFAFA;
+      --muted: #A1A1AA;
+      --subtle: #71717A;
+      --accent: #3B82F6;
+      --accent-soft: rgba(59, 130, 246, 0.14);
+      --emerald: #10B981;
+      --emerald-soft: rgba(16, 185, 129, 0.14);
+      --red: #EF4444;
+      --red-soft: rgba(239, 68, 68, 0.14);
       --amber: #F59E0B;
+      --amber-soft: rgba(245, 158, 11, 0.14);
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
+      font-size: 13.5px;
       line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
     }
-    .topbar {
-      background: rgba(11, 19, 43, 0.92);
-      border-bottom: 1px solid var(--border);
-      padding: 14px 24px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-      flex-wrap: wrap;
-      position: sticky;
-      top: 0;
-      z-index: 40;
-      backdrop-filter: blur(10px);
+    .app-shell { display: flex; min-height: 100vh; }
+
+    /* OpenPanel-style Minimal Left Rail */
+    .rail {
+      width: 244px; flex-shrink: 0;
+      background: var(--sidebar);
+      border-right: 1px solid var(--border);
+      display: flex; flex-direction: column;
+      position: sticky; top: 0; height: 100vh;
+      padding: 14px 12px;
     }
-    .brand { display: flex; align-items: center; gap: 12px; }
-    .brand-badge {
-      background: linear-gradient(135deg, #D4AF37, #F59E0B);
-      color: #0B132B;
-      font-weight: 900;
-      font-size: 11px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      letter-spacing: 0.6px;
+    .rail-brand {
+      display: flex; align-items: center; gap: 10px;
+      padding: 6px 8px 14px; border-bottom: 1px solid var(--border); margin-bottom: 12px;
     }
-    .brand h1 { margin: 0; font-size: 18px; font-weight: 800; }
-    .brand small { display: block; color: var(--muted); font-size: 12px; }
-    .top-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .op-logo {
+      width: 28px; height: 28px; border-radius: 7px;
+      background: linear-gradient(135deg, #FFFFFF 0%, #A1A1AA 100%);
+      color: #09090B; display: grid; place-items: center;
+      font-weight: 900; font-size: 13px; letter-spacing: -0.5px; flex-shrink: 0;
+    }
+    .rail-brand b { font-size: 14px; font-weight: 700; letter-spacing: -0.2px; display: block; }
+    .rail-brand small { font-size: 11px; color: var(--subtle); display: block; }
+
+    .rail-group { font-size: 10.5px; font-weight: 600; letter-spacing: 0.08em; color: var(--subtle); padding: 10px 10px 6px; text-transform: uppercase; }
+    .rail-nav { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: auto; }
+    .rail-link {
+      display: flex; align-items: center; gap: 9px;
+      padding: 8px 10px; border-radius: 8px; color: var(--muted);
+      text-decoration: none; font-weight: 500; font-size: 13px;
+      transition: background 0.12s, color 0.12s;
+    }
+    .rail-link svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.8; flex-shrink: 0; opacity: 0.8; }
+    .rail-link:hover { background: rgba(255,255,255,0.04); color: var(--text); }
+    .rail-link.active { background: rgba(255,255,255,0.08); color: var(--text); font-weight: 600; }
+    .rail-link.active svg { opacity: 1; color: #FFFFFF; }
+    .rail-count {
+      margin-left: auto; font-size: 11px; font-variant-numeric: tabular-nums;
+      color: var(--subtle); background: rgba(255,255,255,0.05); padding: 1px 7px; border-radius: 999px;
+    }
+    .rail-count.alert { background: var(--red-soft); color: #FCA5A5; }
+
+    .rail-foot {
+      border-top: 1px solid var(--border); padding-top: 12px; margin-top: 10px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .back-btn {
+      display: flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 8px 12px; border-radius: 8px; background: #FAFAFA; color: #09090B;
+      text-decoration: none; font-weight: 700; font-size: 12.5px;
+    }
+    .back-btn:hover { background: #E4E4E7; }
+
+    /* Main Content Area */
+    .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .header {
+      height: 58px; border-bottom: 1px solid var(--border);
+      padding: 0 24px; display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; background: rgba(9,9,11,0.85); backdrop-filter: blur(10px);
+      position: sticky; top: 0; z-index: 30; flex-wrap: wrap;
+    }
+    .header-left { display: flex; align-items: center; gap: 12px; }
+    .header-left h1 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: -0.2px; }
+    .live-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+      background: var(--emerald-soft); color: #6EE7B7; border: 1px solid rgba(16,185,129,0.25);
+      font-variant-numeric: tabular-nums;
+    }
+    .live-dot {
+      width: 7px; height: 7px; border-radius: 50%; background: var(--emerald);
+      box-shadow: 0 0 0 0 rgba(16,185,129,0.7); animation: pulse 1.8s infinite;
+    }
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(16,185,129,0.7); }
+      70% { box-shadow: 0 0 0 6px rgba(16,185,129,0); }
+      100% { box-shadow: 0 0 0 0 rgba(16,185,129,0); }
+    }
+
+    .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .seg {
+      display: inline-flex; background: var(--card); border: 1px solid var(--border);
+      border-radius: 8px; padding: 2px;
+    }
+    .seg a {
+      padding: 4px 9px; border-radius: 6px; font-size: 12px; font-weight: 600;
+      color: var(--muted); text-decoration: none;
+    }
+    .seg a.active { background: #27272A; color: var(--text); }
+    .seg a:hover:not(.active) { color: var(--text); }
+
+    select, .input {
+      background: var(--card); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 10px; font-size: 12.5px; outline: none;
+    }
+    select:focus, .input:focus { border-color: rgba(255,255,255,0.3); }
+
     .btn {
       display: inline-flex; align-items: center; gap: 6px;
-      padding: 8px 14px; border-radius: 9px; font-size: 13px; font-weight: 700;
-      text-decoration: none; border: 1px solid var(--border); cursor: pointer;
-      background: var(--surface-2); color: var(--text); transition: 0.15s ease;
+      padding: 6px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 600;
+      background: var(--card); color: var(--text); border: 1px solid var(--border);
+      text-decoration: none; cursor: pointer;
     }
-    .btn:hover { border-color: rgba(212,175,55,0.5); background: #1d2f5c; }
-    .btn-gold { background: var(--gold); color: #0B132B; border-color: var(--gold); }
-    .btn-gold:hover { background: #e5c158; }
-    .btn-danger { background: rgba(248,113,113,0.14); color: #FCA5A5; border-color: rgba(248,113,113,0.35); }
-    .btn-danger:hover { background: rgba(248,113,113,0.25); }
-    .btn-sm { padding: 5px 10px; font-size: 12px; }
+    .btn:hover { background: var(--card-hover); border-color: var(--border-strong); }
+    .btn-primary { background: #FAFAFA; color: #09090B; border-color: #FAFAFA; }
+    .btn-primary:hover { background: #E4E4E7; }
+    .btn-danger { background: var(--red-soft); color: #FCA5A5; border-color: rgba(239,68,68,0.3); }
 
-    .wrap { max-width: 1380px; margin: 0 auto; padding: 22px 24px 48px; }
-    .tabs {
-      display: flex; gap: 8px; flex-wrap: wrap;
-      border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 22px;
-    }
-    .tab {
-      padding: 9px 15px; border-radius: 10px; font-size: 13px; font-weight: 700;
-      text-decoration: none; color: var(--muted); background: transparent;
-      border: 1px solid transparent; transition: 0.15s ease;
-    }
-    .tab:hover { color: var(--text); background: rgba(255,255,255,0.04); }
-    .tab.active {
-      color: #0B132B; background: var(--gold); border-color: var(--gold);
-    }
+    .content { padding: 22px 24px 48px; max-width: 1360px; width: 100%; margin: 0 auto; }
 
     .flash {
-      padding: 12px 16px; border-radius: 10px; margin-bottom: 18px; font-size: 13px; font-weight: 600;
-      background: rgba(16,185,129,0.14); border: 1px solid rgba(16,185,129,0.35); color: #6EE7B7;
+      padding: 10px 14px; border-radius: 9px; margin-bottom: 16px; font-size: 13px; font-weight: 500;
+      background: var(--emerald-soft); border: 1px solid rgba(16,185,129,0.28); color: #6EE7B7;
     }
-    .flash.err { background: rgba(248,113,113,0.14); border-color: rgba(248,113,113,0.35); color: #FCA5A5; }
+    .flash.err { background: var(--red-soft); border-color: rgba(239,68,68,0.28); color: #FCA5A5; }
 
-    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 22px; }
-    .kpi {
-      background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px;
+    /* OpenPanel Metric Strip (Unified bordered card with dividers) */
+    .op-metrics {
+      display: grid; grid-template-columns: repeat(6, 1fr);
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      overflow: hidden; margin-bottom: 18px;
     }
-    .kpi label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.7px; color: var(--muted); font-weight: 700; }
-    .kpi .val { font-size: 26px; font-weight: 900; margin-top: 6px; color: var(--text); }
-    .kpi .sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .op-metric {
+      padding: 16px 18px; border-right: 1px solid var(--border);
+      transition: background 0.12s;
+    }
+    .op-metric:last-child { border-right: none; }
+    .op-metric:hover { background: var(--card-hover); }
+    .op-metric label { font-size: 11.5px; color: var(--muted); font-weight: 500; display: block; }
+    .op-metric .num-row { display: flex; align-items: baseline; gap: 8px; margin-top: 6px; }
+    .op-metric .num { font-size: 24px; font-weight: 700; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; }
+    .delta { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 999px; font-variant-numeric: tabular-nums; }
+    .delta.up { background: var(--emerald-soft); color: #6EE7B7; }
+    .delta.down { background: var(--red-soft); color: #FCA5A5; }
+    .delta.flat { background: rgba(255,255,255,0.06); color: var(--muted); }
 
-    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 18px; margin-bottom: 20px; }
+    /* Cards & OpenPanel Horizontal Bar Rows */
     .card {
-      background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; margin-bottom: 18px;
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 16px 18px; margin-bottom: 18px;
     }
     .card-head {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-      margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      margin-bottom: 14px; flex-wrap: wrap;
     }
-    .card-head h2 { margin: 0; font-size: 15px; font-weight: 800; }
-    .pill {
-      display: inline-flex; align-items: center; gap: 5px;
-      font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 999px;
-      background: rgba(56,189,248,0.14); color: #7DD3FC; border: 1px solid rgba(56,189,248,0.28);
-    }
-    .pill.ok { background: rgba(16,185,129,0.15); color: #6EE7B7; border-color: rgba(16,185,129,0.35); }
-    .pill.err { background: rgba(248,113,113,0.15); color: #FCA5A5; border-color: rgba(248,113,113,0.35); }
-    .pill.warn { background: rgba(245,158,11,0.15); color: #FCD34D; border-color: rgba(245,158,11,0.35); }
+    .card-head h2 { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--text); }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { padding: 10px 10px; text-align: left; border-bottom: 1px solid rgba(148,163,184,0.12); vertical-align: top; }
-    th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); font-weight: 700; }
-    tr:hover td { background: rgba(255,255,255,0.02); }
+    .bar-list { display: flex; flex-direction: column; gap: 6px; }
+    .bar-row {
+      position: relative; display: flex; align-items: center; justify-content: space-between;
+      padding: 7px 10px; border-radius: 7px; overflow: hidden;
+      background: rgba(255,255,255,0.02); font-size: 12.5px;
+    }
+    .bar-row .bg-fill {
+      position: absolute; inset: 0 auto 0 0;
+      background: rgba(59, 130, 246, 0.14); border-radius: 7px; pointer-events: none;
+    }
+    .bar-row .lbl { position: relative; z-index: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 74%; }
+    .bar-row .val { position: relative; z-index: 1; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); }
+
+    /* SVG Area Chart */
+    .chart-wrap { position: relative; width: 100%; height: 240px; }
+    .chart-svg { width: 100%; height: 100%; display: block; overflow: visible; }
+    .chart-tooltip {
+      position: absolute; display: none; pointer-events: none; z-index: 20;
+      background: #18181B; border: 1px solid var(--border-strong); border-radius: 8px;
+      padding: 8px 11px; font-size: 12px; box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+      min-width: 145px;
+    }
+
+    /* Tables & Pills */
     .table-scroll { overflow-x: auto; }
-
-    .filter-bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
-    .input, select {
-      background: #0B132B; color: var(--text); border: 1px solid var(--border);
-      border-radius: 9px; padding: 8px 12px; font-size: 13px; outline: none;
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--subtle); font-weight: 600; }
+    tr:hover td { background: rgba(255,255,255,0.02); }
+    .pill {
+      display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600;
+      padding: 2px 8px; border-radius: 999px; background: rgba(255,255,255,0.06); color: var(--muted);
+      border: 1px solid var(--border);
     }
-    .input:focus, select:focus { border-color: var(--gold); }
-
-    .bar-chart { display: flex; align-items: flex-end; gap: 8px; height: 180px; padding: 14px 6px 4px; }
-    .bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 28px; }
-    .bar-fill {
-      width: 100%; max-width: 34px; border-radius: 6px 6px 2px 2px;
-      background: linear-gradient(180deg, #D4AF37, #38BDF8); min-height: 4px; transition: 0.2s;
-    }
-    .bar-val { font-size: 10px; color: var(--muted); font-weight: 700; }
-    .bar-lbl { font-size: 10px; color: var(--muted); white-space: nowrap; }
-
-    .progress-track { height: 8px; background: rgba(148,163,184,0.16); border-radius: 999px; overflow: hidden; margin-top: 6px; }
-    .progress-bar { height: 100%; background: linear-gradient(90deg, #10B981, #38BDF8); border-radius: 999px; }
+    .pill.ok { background: var(--emerald-soft); color: #6EE7B7; border-color: rgba(16,185,129,0.28); }
+    .pill.err { background: var(--red-soft); color: #FCA5A5; border-color: rgba(239,68,68,0.28); }
+    .pill.warn { background: var(--amber-soft); color: #FCD34D; border-color: rgba(245,158,11,0.28); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
     .log-pre {
-      background: #070D1D; border: 1px solid var(--border); border-radius: 10px;
-      padding: 14px; font-family: Consolas, monospace; font-size: 12px; color: #CBD5E1;
-      max-height: 380px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+      background: #070709; border: 1px solid var(--border); border-radius: 9px;
+      padding: 12px 14px; font-family: ui-monospace, Consolas, monospace; font-size: 11.5px;
+      color: #D4D4D8; max-height: 380px; overflow: auto; white-space: pre-wrap; word-break: break-word;
     }
-    @media (max-width: 720px) {
+
+    /* Funnel Steps */
+    .funnel-step {
+      display: grid; grid-template-columns: 180px 1fr 120px; align-items: center; gap: 14px;
+      padding: 12px 0; border-bottom: 1px solid var(--border);
+    }
+    .funnel-step:last-child { border-bottom: none; }
+    .funnel-track { height: 28px; background: rgba(255,255,255,0.04); border-radius: 7px; overflow: hidden; }
+    .funnel-bar {
+      height: 100%; background: linear-gradient(90deg, #3B82F6, #60A5FA); border-radius: 7px;
+      display: flex; align-items: center; padding-left: 10px; font-size: 11.5px; font-weight: 700; color: #fff;
+      min-width: 36px;
+    }
+
+    @media (max-width: 1120px) {
+      .op-metrics { grid-template-columns: repeat(3, 1fr); }
+      .op-metric { border-bottom: 1px solid var(--border); }
+    }
+    @media (max-width: 860px) {
+      .app-shell { flex-direction: column; }
+      .rail { width: 100%; height: auto; position: static; border-right: none; border-bottom: 1px solid var(--border); }
+      .rail-nav { flex-direction: row; flex-wrap: wrap; }
+      .rail-group { display: none; }
       .grid-2 { grid-template-columns: 1fr; }
-      .wrap { padding: 14px; }
+      .op-metrics { grid-template-columns: repeat(2, 1fr); }
+      .funnel-step { grid-template-columns: 1fr; gap: 6px; }
     }
   </style>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
+<div class="app-shell">
+  <!-- OpenPanel-Style Sidebar Rail -->
+  <aside class="rail">
+    <div class="rail-brand">
+      <div class="op-logo">OP</div>
       <div>
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <h1>KMC System Monitor &amp; Analytics</h1>
-          <span class="brand-badge">LEVEL 1 ONLY</span>
-          <span class="pill <?= $isLocalhost ? 'warn' : 'ok' ?>"><?= $isLocalhost ? 'Local XAMPP Dev' : 'Hostinger Live' ?></span>
-        </div>
-        <small>Signed in as <?= e($u['name'] ?? $u['email']) ?> &bull; <?= date('M j, Y g:i A') ?> (Asia/Manila)</small>
+        <b>KMC OpenPanel</b>
+        <small>Level 1 &bull; <?= $isLocalhost ? 'XAMPP Dev' : 'Hostinger Live' ?></small>
       </div>
     </div>
-    <div class="top-actions">
-      <a class="btn" href="?export=diagnostics_json">Download Diagnostics JSON</a>
-      <a class="btn" href="?tab=<?= e($activeTab) ?>">Refresh</a>
-      <a class="btn btn-gold" href="portal_select.php">&larr; Back to Portal Hub</a>
-    </div>
-  </header>
 
-  <main class="wrap">
-    <?php if ($flashMsg !== ''): ?>
-      <div class="flash <?= $flashType === 'err' ? 'err' : '' ?>"><?= e($flashMsg) ?></div>
-    <?php endif; ?>
+    <nav class="rail-nav">
+      <div class="rail-group">Product Analytics</div>
+      <a class="rail-link <?= $activeTab === 'analytics' ? 'active' : '' ?>" href="<?= e(mon_url(['tab' => 'analytics'])) ?>">
+        <svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+        <span>Overview</span>
+      </a>
+      <a class="rail-link <?= $activeTab === 'live' ? 'active' : '' ?>" href="<?= e(mon_url(['tab' => 'live'])) ?>">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4"/></svg>
+        <span>Live Events</span>
+        <span class="rail-count" id="railOnlineBadge"><?= $onlineNow ?></span>
+      </a>
+      <a class="rail-link <?= $activeTab === 'funnels' ? 'active' : '' ?>" href="<?= e(mon_url(['tab' => 'funnels'])) ?>">
+        <svg viewBox="0 0 24 24"><path d="M3 4h18l-7 8v6l-4 2v-8L3 4z"/></svg>
+        <span>Funnels</span>
+      </a>
+      <a class="rail-link <?= $activeTab === 'profiles' ? 'active' : '' ?>" href="<?= e(mon_url(['tab' => 'profiles'])) ?>">
+        <svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span>Profiles</span>
+        <span class="rail-count"><?= count($profiles) ?></span>
+      </a>
 
-    <nav class="tabs">
-      <a class="tab <?= $activeTab === 'overview' ? 'active' : '' ?>" href="?tab=overview">Overview &amp; Health</a>
-      <a class="tab <?= $activeTab === 'logs' ? 'active' : '' ?>" href="?tab=logs">Per-App Action Logs (<?= count($unifiedLogs) ?>)</a>
-      <a class="tab <?= $activeTab === 'analytics' ? 'active' : '' ?>" href="?tab=analytics">Product Analytics (OpenPanel)</a>
-      <a class="tab <?= $activeTab === 'security' ? 'active' : '' ?>" href="?tab=security">Security &amp; Rate Limits<?= $activeLockouts > 0 ? " ({$activeLockouts})" : '' ?></a>
-      <a class="tab <?= $activeTab === 'maintenance' ? 'active' : '' ?>" href="?tab=maintenance">Maintenance &amp; Error Logs</a>
-      <a class="tab <?= $activeTab === 'openpanel' ? 'active' : '' ?>" href="?tab=openpanel">OpenPanel Setup</a>
+      <div class="rail-group">System Monitoring</div>
+      <a class="rail-link <?= $activeTab === 'logs' ? 'active' : '' ?>" href="<?= e(mon_url(['tab' => 'logs'])) ?>">
+        <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
+        <span>Per-App Logs</span>
+        <span class="rail-count"><?= count($unifiedLogs) ?></span>
+      </a>
+      <a class="rail-link <?= $activeTab === 'health' ? 'active' : '' ?>" href="<?= e(mon_url(['tab' => 'health'])) ?>">
+        <svg viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+        <span>System Health</span>
+        <span class="rail-count"><?= $healthScore ?>%</span>
+      </a>
+      <a class="rail-link <?= $activeTab === 'security' ? 'active' : '' ?>" href="<?= e(mon_url(['tab' => 'security'])) ?>">
+        <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <span>Security &amp; Locks</span>
+        <?php if ($activeLockouts > 0): ?><span class="rail-count alert"><?= $activeLockouts ?></span><?php endif; ?>
+      </a>
+      <a class="rail-link <?= $activeTab === 'maintenance' ? 'active' : '' ?>" href="<?= e(mon_url(['tab' => 'maintenance'])) ?>">
+        <svg viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+        <span>Maintenance</span>
+      </a>
+
+      <div class="rail-group">Integrations</div>
+      <a class="rail-link <?= $activeTab === 'openpanel' ? 'active' : '' ?>" href="<?= e(mon_url(['tab' => 'openpanel'])) ?>">
+        <svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+        <span>OpenPanel Bridge</span>
+        <span class="rail-count"><?= $openPanelCfg['enabled'] ? 'ON' : 'LOCAL' ?></span>
+      </a>
     </nav>
 
-    <?php if ($activeTab === 'overview'): ?>
-      <section class="kpi-grid">
-        <div class="kpi">
-          <label>System Health Score</label>
-          <div class="val" style="color: <?= $healthScore >= 80 ? '#10B981' : ($healthScore >= 60 ? '#F59E0B' : '#F87171') ?>;"><?= $healthScore ?>%</div>
-          <div class="sub"><?= $healthyDbs ?>/<?= count($dbProbes) ?> DBs online &bull; <?= $passedSec ?>/<?= count($securityChecks) ?> security checks</div>
-        </div>
-        <div class="kpi">
-          <label>Actions Logged (24h)</label>
-          <div class="val"><?= number_format($actions24h) ?></div>
-          <div class="sub"><?= number_format(count($unifiedLogs)) ?> total recent events across all apps</div>
-        </div>
-        <div class="kpi">
-          <label>Analytics Events (7d)</label>
-          <div class="val"><?= number_format($anStats['total_7d']) ?></div>
-          <div class="sub"><?= number_format($anStats['sessions_7d']) ?> unique sessions &bull; <?= $anStats['mobile_pct'] ?>% mobile</div>
-        </div>
-        <div class="kpi">
-          <label>Active Brute-Force Lockouts</label>
-          <div class="val" style="color: <?= $activeLockouts > 0 ? '#F87171' : '#10B981' ?>;"><?= $activeLockouts ?></div>
-          <div class="sub">5 failed logins / 15 min throttle</div>
-        </div>
-        <div class="kpi">
-          <label>Server Disk Used</label>
-          <div class="val"><?= $diskUsedPct ?>%</div>
-          <div class="sub"><?= round($diskFree / 1073741824, 1) ?> GB free of <?= round($diskTotal / 1073741824, 1) ?> GB</div>
-        </div>
-      </section>
+    <div class="rail-foot">
+      <div style="font-size:11.5px;color:var(--subtle);padding:0 4px;">
+        Signed in as <b style="color:var(--text);"><?= e($u['name'] ?? $u['email']) ?></b>
+      </div>
+      <a class="back-btn" href="portal_select.php">&larr; Portal Hub</a>
+    </div>
+  </aside>
 
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-head">
-            <h2>Live Database Health Monitor</h2>
-            <span class="pill <?= $healthyDbs === count($dbProbes) ? 'ok' : 'warn' ?>"><?= $healthyDbs ?>/<?= count($dbProbes) ?> Healthy</span>
-          </div>
-          <div class="table-scroll">
-            <table>
-              <thead><tr><th>Database</th><th>Status</th><th>Latency</th><th>Tables</th><th>Size</th></tr></thead>
-              <tbody>
-                <?php foreach ($dbProbes as $db): ?>
-                  <tr>
-                    <td>
-                      <b><?= e($db['label']) ?></b><br>
-                      <small style="color:var(--muted);"><?= e($db['db_name']) ?></small>
-                      <?php if (!$db['ok'] && $db['error'] !== ''): ?>
-                        <div style="color:#FCA5A5;font-size:11px;margin-top:2px;"><?= e($db['error']) ?></div>
-                      <?php endif; ?>
-                    </td>
-                    <td><span class="pill <?= $db['ok'] ? 'ok' : 'err' ?>"><?= $db['ok'] ? 'Online' : 'Offline' ?></span></td>
-                    <td><?= $db['ms'] ?> ms</td>
-                    <td><?= number_format($db['tables']) ?> <small style="color:var(--muted);">(<?= number_format($db['rows']) ?> rows)</small></td>
-                    <td><?= $db['mb'] ?> MB</td>
-                  </tr>
-                <?php endforeach; ?>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-head">
-            <h2>Security &amp; Runtime Posture</h2>
-            <span class="pill">PHP <?= e(PHP_VERSION) ?></span>
-          </div>
-          <div class="table-scroll">
-            <table>
-              <thead><tr><th>Check</th><th>Status</th><th>Details</th></tr></thead>
-              <tbody>
-                <?php foreach ($securityChecks as $sc): ?>
-                  <tr>
-                    <td><b><?= e($sc['label']) ?></b></td>
-                    <td><span class="pill <?= $sc['ok'] ? 'ok' : 'warn' ?>"><?= $sc['ok'] ? 'PASS' : 'REVIEW' ?></span></td>
-                    <td style="color:var(--muted);font-size:12px;"><?= e($sc['detail']) ?></td>
-                  </tr>
-                <?php endforeach; ?>
-                <tr>
-                  <td><b>PHP Memory Usage</b></td>
-                  <td><span class="pill ok">OK</span></td>
-                  <td style="color:var(--muted);font-size:12px;"><?= $memUsedMb ?> MB used / <?= e($memLimit) ?> limit</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
+  <!-- Main Workspace -->
+  <div class="main">
+    <header class="header">
+      <div class="header-left">
+        <h1><?= [
+          'analytics' => 'Analytics Overview', 'live' => 'Live Event Stream', 'funnels' => 'Conversion Funnels',
+          'profiles' => 'User Profiles', 'logs' => 'Per-App Action Logs', 'health' => 'System Health & DBs',
+          'security' => 'Security & Rate Limits', 'maintenance' => 'Maintenance & Error Logs', 'openpanel' => 'OpenPanel Integration',
+        ][$activeTab] ?></h1>
+        <span class="live-pill" id="headerOnlinePill"><span class="live-dot"></span> <span id="headerOnlineNum"><?= $onlineNow ?></span> online</span>
       </div>
 
-      <div class="card">
-        <div class="card-head">
-          <h2>Activity Volume by Application</h2>
-          <a class="btn btn-sm" href="?tab=logs">Open Full Per-App Logs &rarr;</a>
-        </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;">
-          <?php foreach ($appMeta as $k => $m): $cnt = $appLogCounts[$k] ?? 0; ?>
-            <a href="?tab=logs&amp;app=<?= e($k) ?>" style="text-decoration:none;color:inherit;background:#0B132B;border:1px solid var(--border);border-radius:10px;padding:12px 14px;display:block;">
-              <div style="display:flex;align-items:center;justify-content:space-between;">
-                <span style="font-size:12px;font-weight:700;color:<?= e($m['color']) ?>;"><?= e($m['label']) ?></span>
-                <span style="font-size:16px;font-weight:900;"><?= $cnt ?></span>
-              </div>
-              <div style="font-size:11px;color:var(--muted);margin-top:4px;">View application logs &rarr;</div>
-            </a>
-          <?php endforeach; ?>
-        </div>
-      </div>
-
-    <?php elseif ($activeTab === 'logs'): ?>
-      <div class="card">
-        <div class="card-head">
-          <h2>Unified Per-Application Action &amp; Audit Logs</h2>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <a class="btn btn-sm btn-gold" href="?export=logs_csv&amp;app=<?= urlencode($filterApp) ?>&amp;q=<?= urlencode($filterQ) ?>">Export CSV</a>
-          </div>
-        </div>
-
-        <form method="get" class="filter-bar">
-          <input type="hidden" name="tab" value="logs">
-          <select name="app">
-            <option value="all" <?= $filterApp === 'all' ? 'selected' : '' ?>>All Applications (<?= count($unifiedLogs) ?>)</option>
+      <div class="controls">
+        <form method="get" style="display:flex;gap:8px;align-items:center;">
+          <input type="hidden" name="tab" value="<?= e($activeTab) ?>">
+          <input type="hidden" name="range" value="<?= e($range) ?>">
+          <select name="app" onchange="this.form.submit()">
+            <option value="all" <?= $scopeApp === 'all' ? 'selected' : '' ?>>All Applications</option>
             <?php foreach ($appMeta as $k => $m): ?>
-              <option value="<?= e($k) ?>" <?= $filterApp === $k ? 'selected' : '' ?>><?= e($m['label']) ?> (<?= $appLogCounts[$k] ?? 0 ?>)</option>
+              <option value="<?= e($k) ?>" <?= $scopeApp === $k ? 'selected' : '' ?>><?= e($m['label']) ?></option>
             <?php endforeach; ?>
           </select>
-          <input class="input" type="text" name="q" value="<?= e($filterQ) ?>" placeholder="Search actor, action, IP, details..." style="min-width:250px;flex:1;">
-          <select name="limit">
-            <?php foreach ([50, 150, 300, 500] as $lim): ?>
-              <option value="<?= $lim ?>" <?= $logLimit === $lim ? 'selected' : '' ?>>Show <?= $lim ?></option>
-            <?php endforeach; ?>
-          </select>
-          <button class="btn btn-gold" type="submit">Filter</button>
-          <?php if ($filterApp !== 'all' || $filterQ !== ''): ?>
-            <a class="btn" href="?tab=logs">Reset</a>
-          <?php endif; ?>
         </form>
 
-        <div class="table-scroll">
-          <table>
-            <thead>
-              <tr><th>Timestamp</th><th>Application</th><th>User / Actor</th><th>Action</th><th>Details</th><th>IP</th></tr>
-            </thead>
-            <tbody>
-              <?php $shown = array_slice($filteredLogs, 0, $logLimit); ?>
-              <?php if (empty($shown)): ?>
-                <tr><td colspan="6" style="text-align:center;color:var(--muted);padding:26px;">No matching log records found.</td></tr>
-              <?php else: ?>
-                <?php foreach ($shown as $lg): $am = $appMeta[$lg['app']] ?? ['label' => $lg['app'], 'color' => '#94A3B8']; ?>
-                  <tr>
-                    <td style="white-space:nowrap;color:var(--muted);font-size:12px;"><?= e($lg['ts']) ?></td>
-                    <td><span class="pill" style="color:<?= e($am['color']) ?>;border-color:<?= e($am['color']) ?>44;background:<?= e($am['color']) ?>18;"><?= e($am['label']) ?></span></td>
-                    <td><b><?= e($lg['actor']) ?></b></td>
-                    <td><?= e($lg['action']) ?></td>
-                    <td style="color:var(--muted);max-width:360px;word-break:break-word;"><?= e($lg['details']) ?></td>
-                    <td style="font-family:Consolas,monospace;font-size:12px;color:var(--muted);"><?= e($lg['ip']) ?></td>
-                  </tr>
-                <?php endforeach; ?>
-              <?php endif; ?>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-    <?php elseif ($activeTab === 'analytics'): ?>
-      <section class="kpi-grid">
-        <div class="kpi"><label>Page Views (7d)</label><div class="val"><?= number_format($anStats['pageviews_7d']) ?></div><div class="sub">Across Website &amp; Ecosystem</div></div>
-        <div class="kpi"><label>Unique Sessions (7d)</label><div class="val"><?= number_format($anStats['sessions_7d']) ?></div><div class="sub">Anonymous session tracking</div></div>
-        <div class="kpi"><label>Feature / CTA Clicks (7d)</label><div class="val"><?= number_format($anStats['clicks_7d']) ?></div><div class="sub">Buttons, menus, modals</div></div>
-        <div class="kpi"><label>Form Submissions (7d)</label><div class="val"><?= number_format($anStats['forms_7d']) ?></div><div class="sub">Inquiries, quotes, logins</div></div>
-        <div class="kpi"><label>OpenPanel Bridge</label><div class="val" style="font-size:18px;color:<?= $openPanelCfg['enabled'] ? '#10B981' : '#F59E0B' ?>;"><?= $openPanelCfg['enabled'] ? 'Connected' : 'Self-Hosted Only' ?></div><div class="sub"><a href="?tab=openpanel" style="color:#38BDF8;">Configure OpenPanel &rarr;</a></div></div>
-      </section>
-
-      <div class="card">
-        <div class="card-head">
-          <h2>14-Day Traffic &amp; Feature Activity Trend</h2>
-          <span class="pill">Live Telemetry</span>
-        </div>
-        <div class="bar-chart">
-          <?php foreach ($anStats['daily'] as $d):
-            $hPct = $maxDailyEvents > 0 ? max(4, (int)round(($d['events'] / $maxDailyEvents) * 130)) : 4;
-          ?>
-            <div class="bar-col" title="<?= e($d['date']) ?>: <?= $d['events'] ?> events, <?= $d['sessions'] ?> sessions">
-              <div class="bar-val"><?= $d['events'] ?></div>
-              <div class="bar-fill" style="height:<?= $hPct ?>px;"></div>
-              <div class="bar-lbl"><?= e($d['label']) ?></div>
-            </div>
+        <div class="seg">
+          <?php foreach (['24h', '7d', '14d', '30d', '90d'] as $r): ?>
+            <a class="<?= $range === $r ? 'active' : '' ?>" href="<?= e(mon_url(['range' => $r])) ?>"><?= $r ?></a>
           <?php endforeach; ?>
         </div>
+
+        <a class="btn" href="?export=diagnostics_json">Diagnostics JSON</a>
       </div>
+    </header>
 
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-head"><h2>Website Conversion &amp; Drop-Off Funnel (30d)</h2><span class="pill">OpenPanel-Style</span></div>
-          <?php
-            $fv = max(1, $anStats['funnel']['visits']);
-            $fcPct = (int)round(($anStats['funnel']['cta_clicks'] / $fv) * 100);
-            $fiPct = (int)round(($anStats['funnel']['inquiries'] / $fv) * 100);
-          ?>
-          <div style="margin-bottom:14px;">
-            <div style="display:flex;justify-content:space-between;font-size:13px;"><b>1. Website Visitors</b><span><?= number_format($anStats['funnel']['visits']) ?> sessions (100%)</span></div>
-            <div class="progress-track"><div class="progress-bar" style="width:100%;"></div></div>
-          </div>
-          <div style="margin-bottom:14px;">
-            <div style="display:flex;justify-content:space-between;font-size:13px;"><b>2. Engaged / CTA Clicks</b><span><?= number_format($anStats['funnel']['cta_clicks']) ?> sessions (<?= $fcPct ?>%)</span></div>
-            <div class="progress-track"><div class="progress-bar" style="width:<?= min(100, $fcPct) ?>%;"></div></div>
-          </div>
-          <div>
-            <div style="display:flex;justify-content:space-between;font-size:13px;"><b>3. Form / Inquiry Submitted</b><span><?= number_format($anStats['funnel']['inquiries']) ?> sessions (<?= $fiPct ?>%)</span></div>
-            <div class="progress-track"><div class="progress-bar" style="width:<?= min(100, $fiPct) ?>%;"></div></div>
-          </div>
-        </div>
+    <div class="content">
+      <?php if ($flashMsg !== ''): ?>
+        <div class="flash <?= $flashType === 'err' ? 'err' : '' ?>"><?= e($flashMsg) ?></div>
+      <?php endif; ?>
 
-        <div class="card">
-          <div class="card-head"><h2>Usage by Application (30d)</h2><span class="pill">Multi-App</span></div>
-          <div class="table-scroll">
-            <table>
-              <thead><tr><th>Application</th><th>Events</th><th>Unique Sessions</th></tr></thead>
-              <tbody>
-                <?php if (empty($anStats['by_app'])): ?>
-                  <tr><td colspan="3" style="color:var(--muted);text-align:center;">No telemetry recorded yet. Visit KMC Website or Portal Hub to populate live data.</td></tr>
-                <?php else: foreach ($anStats['by_app'] as $row): $am = $appMeta[$row['app_key']] ?? ['label' => $row['app_key'], 'color' => '#94A3B8']; ?>
-                  <tr>
-                    <td><span class="pill" style="color:<?= e($am['color']) ?>;border-color:<?= e($am['color']) ?>44;background:<?= e($am['color']) ?>18;"><?= e($am['label']) ?></span></td>
-                    <td><b><?= number_format((int)$row['hits']) ?></b></td>
-                    <td><?= number_format((int)$row['uniq']) ?></td>
-                  </tr>
-                <?php endforeach; endif; ?>
-              </tbody>
-            </table>
+      <?php if ($activeTab === 'analytics'): ?>
+        <!-- OpenPanel Metric Strip -->
+        <section class="op-metrics">
+          <div class="op-metric">
+            <label>Unique Visitors</label>
+            <div class="num-row"><span class="num"><?= number_format($curKpi['visitors']) ?></span><span class="delta <?= $dVis['cls'] ?>"><?= $dVis['text'] ?></span></div>
           </div>
-        </div>
-      </div>
-
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-head"><h2>Top Pages (30d)</h2></div>
-          <div class="table-scroll">
-            <table>
-              <thead><tr><th>Path</th><th>App</th><th>Views</th><th>Unique</th></tr></thead>
-              <tbody>
-                <?php if (empty($anStats['top_pages'])): ?>
-                  <tr><td colspan="4" style="color:var(--muted);text-align:center;">No page views yet.</td></tr>
-                <?php else: foreach ($anStats['top_pages'] as $tp): ?>
-                  <tr>
-                    <td style="font-family:Consolas,monospace;font-size:12px;"><?= e($tp['page_path']) ?></td>
-                    <td><?= e($appMeta[$tp['app_key']]['label'] ?? $tp['app_key']) ?></td>
-                    <td><b><?= number_format((int)$tp['hits']) ?></b></td>
-                    <td><?= number_format((int)$tp['uniq']) ?></td>
-                  </tr>
-                <?php endforeach; endif; ?>
-              </tbody>
-            </table>
+          <div class="op-metric">
+            <label>Total Page Views</label>
+            <div class="num-row"><span class="num"><?= number_format($curKpi['pageviews']) ?></span><span class="delta <?= $dPv['cls'] ?>"><?= $dPv['text'] ?></span></div>
           </div>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h2>Top Clicked Features &amp; Buttons (30d)</h2></div>
-          <div class="table-scroll">
-            <table>
-              <thead><tr><th>Feature / Button</th><th>Event</th><th>Clicks</th></tr></thead>
-              <tbody>
-                <?php if (empty($anStats['top_features'])): ?>
-                  <tr><td colspan="3" style="color:var(--muted);text-align:center;">No feature click events yet.</td></tr>
-                <?php else: foreach ($anStats['top_features'] as $tf): ?>
-                  <tr>
-                    <td><b><?= e($tf['element_label']) ?></b></td>
-                    <td style="color:var(--muted);font-size:12px;"><?= e($tf['event_name']) ?></td>
-                    <td><b><?= number_format((int)$tf['hits']) ?></b></td>
-                  </tr>
-                <?php endforeach; endif; ?>
-              </tbody>
-            </table>
+          <div class="op-metric">
+            <label>Views / Session</label>
+            <div class="num-row"><span class="num"><?= $curKpi['views_per_session'] ?></span></div>
           </div>
-        </div>
-      </div>
+          <div class="op-metric">
+            <label>Feature / CTA Clicks</label>
+            <div class="num-row"><span class="num"><?= number_format($curKpi['clicks']) ?></span><span class="delta <?= $dClk['cls'] ?>"><?= $dClk['text'] ?></span></div>
+          </div>
+          <div class="op-metric">
+            <label>Form Conversions</label>
+            <div class="num-row"><span class="num"><?= number_format($curKpi['conversions']) ?></span><span class="delta <?= $dCnv['cls'] ?>"><?= $dCnv['text'] ?></span></div>
+          </div>
+          <div class="op-metric">
+            <label>Bounce Rate</label>
+            <div class="num-row"><span class="num"><?= $curKpi['bounce_pct'] ?>%</span></div>
+          </div>
+        </section>
 
-      <div class="card">
-        <div class="card-head"><h2>Live Event Stream (Latest 25)</h2></div>
-        <div class="table-scroll">
-          <table>
-            <thead><tr><th>Time</th><th>Event</th><th>App</th><th>Path / Feature</th><th>User</th><th>Device</th></tr></thead>
-            <tbody>
-              <?php if (empty($anStats['recent_events'])): ?>
-                <tr><td colspan="6" style="color:var(--muted);text-align:center;">Waiting for live events...</td></tr>
-              <?php else: foreach ($anStats['recent_events'] as $ev): ?>
-                <tr>
-                  <td style="white-space:nowrap;color:var(--muted);font-size:12px;"><?= e($ev['created_at']) ?></td>
-                  <td><span class="pill"><?= e($ev['event_name']) ?></span></td>
-                  <td><?= e($appMeta[$ev['app_key']]['label'] ?? $ev['app_key']) ?></td>
-                  <td style="font-size:12px;"><?= e(($ev['element_label'] ? $ev['element_label'] . ' — ' : '') . $ev['page_path']) ?></td>
-                  <td><?= e($ev['user_name'] ?: 'Visitor') ?></td>
-                  <td style="color:var(--muted);font-size:12px;"><?= e($ev['device_type'] . ' / ' . $ev['browser']) ?></td>
-                </tr>
-              <?php endforeach; endif; ?>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-    <?php elseif ($activeTab === 'security'): ?>
-      <div class="grid-2">
+        <!-- OpenPanel Smooth SVG Area Chart -->
         <div class="card">
           <div class="card-head">
-            <h2>Brute-Force Rate-Limit Lockouts</h2>
-            <form method="post" onsubmit="return confirm('Clear all active login rate-limit trackers?');">
-              <input type="hidden" name="csrf" value="<?= e($csrfToken) ?>">
-              <input type="hidden" name="mon_action" value="clear_all_rl">
-              <button class="btn btn-sm btn-danger" type="submit">Clear All Lockouts</button>
-            </form>
+            <h2>Visitors &amp; Page Views (<?= e(strtoupper($range)) ?>)</h2>
+            <div style="display:flex;gap:12px;font-size:12px;color:var(--muted);">
+              <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#3B82F6;margin-right:5px;"></span>Page Views</span>
+              <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#10B981;margin-right:5px;"></span>Unique Visitors</span>
+            </div>
+          </div>
+          <div class="chart-wrap" id="opChartWrap">
+            <svg class="chart-svg" id="opAreaChart"></svg>
+            <div class="chart-tooltip" id="opTooltip"></div>
+          </div>
+        </div>
+
+        <!-- OpenPanel 2x2 Breakdown Grid -->
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h2>Top Pages</h2><span class="pill">Views</span></div>
+            <div class="bar-list">
+              <?php if (empty($topPages)): ?>
+                <div style="color:var(--subtle);padding:16px 0;text-align:center;">No page views recorded in this range yet.</div>
+              <?php else: $maxP = max(1, (int)$topPages[0]['hits']); foreach ($topPages as $p): $pct = (int)round(((int)$p['hits'] / $maxP) * 100); ?>
+                <div class="bar-row">
+                  <div class="bg-fill" style="width:<?= $pct ?>%;"></div>
+                  <span class="lbl mono" title="<?= e($p['page_path']) ?>"><?= e($p['page_path']) ?></span>
+                  <span class="val"><?= number_format((int)$p['hits']) ?></span>
+                </div>
+              <?php endforeach; endif; ?>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h2>Referrers &amp; Sources</h2><span class="pill">Visitors</span></div>
+            <div class="bar-list">
+              <?php if (empty($topReferrers)): ?>
+                <div style="color:var(--subtle);padding:16px 0;text-align:center;">No referrer data yet.</div>
+              <?php else: $maxR = max(1, (int)$topReferrers[0]['uniq']); foreach ($topReferrers as $r): $pct = (int)round(((int)$r['uniq'] / $maxR) * 100); ?>
+                <div class="bar-row">
+                  <div class="bg-fill" style="width:<?= $pct ?>%;background:rgba(16,185,129,0.14);"></div>
+                  <span class="lbl"><?= e($r['ref_host']) ?></span>
+                  <span class="val"><?= number_format((int)$r['uniq']) ?></span>
+                </div>
+              <?php endforeach; endif; ?>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h2>Top Events &amp; Feature Clicks</h2><span class="pill">Count</span></div>
+            <div class="bar-list">
+              <?php if (empty($topEvents)): ?>
+                <div style="color:var(--subtle);padding:16px 0;text-align:center;">No button or feature events recorded yet.</div>
+              <?php else: $maxE = max(1, (int)$topEvents[0]['hits']); foreach ($topEvents as $ev): $pct = (int)round(((int)$ev['hits'] / $maxE) * 100); ?>
+                <div class="bar-row">
+                  <div class="bg-fill" style="width:<?= $pct ?>%;background:rgba(168,85,247,0.16);"></div>
+                  <span class="lbl"><span class="pill" style="margin-right:6px;"><?= e($ev['event_name']) ?></span><?= e($ev['lbl']) ?></span>
+                  <span class="val"><?= number_format((int)$ev['hits']) ?></span>
+                </div>
+              <?php endforeach; endif; ?>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>Devices, Browsers &amp; Apps</h2>
+              <div class="seg" id="bdSwitch">
+                <a href="#" class="active" onclick="event.preventDefault();switchBd('dev',this);">Devices</a>
+                <a href="#" onclick="event.preventDefault();switchBd('br',this);">Browsers</a>
+                <a href="#" onclick="event.preventDefault();switchBd('apps',this);">Apps</a>
+              </div>
+            </div>
+            <div id="bd-dev" class="bar-list">
+              <?php if (empty($byDevice)): ?><div style="color:var(--subtle);padding:16px 0;text-align:center;">No device data yet.</div><?php else: $mD = max(1,(int)$byDevice[0]['hits']); foreach ($byDevice as $d): ?>
+                <div class="bar-row"><div class="bg-fill" style="width:<?= (int)round(((int)$d['hits']/$mD)*100) ?>%;"></div><span class="lbl"><?= e($d['name']) ?></span><span class="val"><?= number_format((int)$d['hits']) ?></span></div>
+              <?php endforeach; endif; ?>
+            </div>
+            <div id="bd-br" class="bar-list" style="display:none;">
+              <?php if (empty($byBrowser)): ?><div style="color:var(--subtle);padding:16px 0;text-align:center;">No browser data yet.</div><?php else: $mB = max(1,(int)$byBrowser[0]['hits']); foreach ($byBrowser as $b): ?>
+                <div class="bar-row"><div class="bg-fill" style="width:<?= (int)round(((int)$b['hits']/$mB)*100) ?>%;"></div><span class="lbl"><?= e($b['name']) ?></span><span class="val"><?= number_format((int)$b['hits']) ?></span></div>
+              <?php endforeach; endif; ?>
+            </div>
+            <div id="bd-apps" class="bar-list" style="display:none;">
+              <?php if (empty($byApp)): ?><div style="color:var(--subtle);padding:16px 0;text-align:center;">No app data yet.</div><?php else: $mA = max(1,(int)$byApp[0]['hits']); foreach ($byApp as $a): ?>
+                <div class="bar-row"><div class="bg-fill" style="width:<?= (int)round(((int)$a['hits']/$mA)*100) ?>%;"></div><span class="lbl"><?= e($appMeta[$a['name']]['label'] ?? $a['name']) ?></span><span class="val"><?= number_format((int)$a['hits']) ?></span></div>
+              <?php endforeach; endif; ?>
+            </div>
+          </div>
+        </div>
+
+      <?php elseif ($activeTab === 'live'): ?>
+        <div class="card">
+          <div class="card-head">
+            <h2>Real-Time Event Stream <span style="color:var(--subtle);font-weight:400;margin-left:6px;" id="liveUpdatedAt">Auto-refreshes every 15s</span></h2>
+            <button class="btn" type="button" onclick="refreshLiveEvents()">Refresh Now</button>
           </div>
           <div class="table-scroll">
             <table>
-              <thead><tr><th>Bucket Hash</th><th>Attempts</th><th>Status</th><th>Updated</th><th>Action</th></tr></thead>
-              <tbody>
-                <?php if (empty($rlEntries)): ?>
-                  <tr><td colspan="5" style="color:var(--muted);text-align:center;padding:20px;">No active brute-force lockouts or recent failed login bursts.</td></tr>
-                <?php else: foreach ($rlEntries as $rl): ?>
+              <thead><tr><th>Time</th><th>Event</th><th>App</th><th>Path / Feature</th><th>Profile</th><th>Device / Browser</th><th>IP</th></tr></thead>
+              <tbody id="liveEventsBody">
+                <?php if (empty($liveEvents)): ?>
+                  <tr><td colspan="7" style="text-align:center;color:var(--subtle);padding:26px;">Waiting for live events...</td></tr>
+                <?php else: foreach ($liveEvents as $ev): $am = $appMeta[$ev['app_key']] ?? ['label' => $ev['app_key'], 'color' => '#A1A1AA']; ?>
                   <tr>
-                    <td style="font-family:Consolas,monospace;font-size:11px;"><?= e(substr($rl['file'], 0, 14)) ?>...</td>
-                    <td><b><?= $rl['attempts'] ?></b> / 5</td>
-                    <td>
-                      <?php if ($rl['locked']): ?>
-                        <span class="pill err">LOCKED (<?= $rl['remaining_min'] ?>m left)</span>
-                      <?php else: ?>
-                        <span class="pill warn">Tracking</span>
-                      <?php endif; ?>
-                    </td>
-                    <td style="font-size:12px;color:var(--muted);"><?= e($rl['updated_at']) ?></td>
-                    <td>
-                      <form method="post">
-                        <input type="hidden" name="csrf" value="<?= e($csrfToken) ?>">
-                        <input type="hidden" name="mon_action" value="unlock_rl_file">
-                        <input type="hidden" name="rl_file" value="<?= e($rl['file']) ?>">
-                        <button class="btn btn-sm" type="submit">Unlock</button>
-                      </form>
-                    </td>
+                    <td class="mono" style="color:var(--muted);white-space:nowrap;"><?= e($ev['created_at']) ?></td>
+                    <td><span class="pill"><?= e($ev['event_name']) ?></span></td>
+                    <td><span class="pill" style="color:<?= e($am['color']) ?>;border-color:<?= e($am['color']) ?>44;"><?= e($am['label']) ?></span></td>
+                    <td class="mono" style="max-width:320px;overflow:hidden;text-overflow:ellipsis;"><?= e(($ev['element_label'] ? $ev['element_label'] . ' — ' : '') . $ev['page_path']) ?></td>
+                    <td><b><?= e($ev['user_name'] ?: ('Visitor #' . substr((string)$ev['session_hash'], 0, 6))) ?></b></td>
+                    <td style="color:var(--muted);"><?= e($ev['device_type'] . ' · ' . $ev['browser']) ?></td>
+                    <td class="mono" style="color:var(--subtle);"><?= e($ev['ip_address'] ?: '-') ?></td>
                   </tr>
                 <?php endforeach; endif; ?>
               </tbody>
@@ -1192,143 +1226,467 @@ foreach ($anStats['daily'] as $d) {
           </div>
         </div>
 
+      <?php elseif ($activeTab === 'funnels'): ?>
         <div class="card">
-          <div class="card-head"><h2>Recent Authenticated Logins (Ecosystem)</h2></div>
+          <div class="card-head"><h2>Website Lead Conversion Funnel (<?= e(strtoupper($range)) ?>)</h2><span class="pill">Drop-off Analysis</span></div>
+          <?php
+            $w1 = max(0, $webFunnel['visits']); $wBase = max(1, $w1);
+            $w2 = $webFunnel['engaged']; $w3 = $webFunnel['submitted'];
+            $p2 = (int)round(($w2 / $wBase) * 100); $p3 = (int)round(($w3 / $wBase) * 100);
+          ?>
+          <div class="funnel-step">
+            <div><b>1. Website Visit</b><br><small style="color:var(--subtle);">Landing / Homepage</small></div>
+            <div class="funnel-track"><div class="funnel-bar" style="width:100%;">100%</div></div>
+            <div style="text-align:right;"><b><?= number_format($w1) ?></b> <small style="color:var(--subtle);">sessions</small></div>
+          </div>
+          <div class="funnel-step">
+            <div><b>2. CTA / Feature Click</b><br><small style="color:var(--subtle);">Drop-off: <?= max(0, 100 - $p2) ?>%</small></div>
+            <div class="funnel-track"><div class="funnel-bar" style="width:<?= max(6, min(100, $p2)) ?>%;background:linear-gradient(90deg,#6366F1,#818CF8);"><?= $p2 ?>%</div></div>
+            <div style="text-align:right;"><b><?= number_format($w2) ?></b> <small style="color:var(--subtle);">sessions</small></div>
+          </div>
+          <div class="funnel-step">
+            <div><b>3. Form / Inquiry Submit</b><br><small style="color:var(--subtle);">Overall Conv: <?= $p3 ?>%</small></div>
+            <div class="funnel-track"><div class="funnel-bar" style="width:<?= max(6, min(100, $p3)) ?>%;background:linear-gradient(90deg,#10B981,#34D399);"><?= $p3 ?>%</div></div>
+            <div style="text-align:right;"><b><?= number_format($w3) ?></b> <small style="color:var(--subtle);">sessions</small></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Portal Hub Adoption Funnel (<?= e(strtoupper($range)) ?>)</h2><span class="pill">Internal Apps</span></div>
+          <?php
+            $h1 = max(0, $portalFunnel['hub_visits']); $hBase = max(1, $h1);
+            $h2 = $portalFunnel['app_clicks']; $h3 = $portalFunnel['actions'];
+            $hp2 = (int)round(($h2 / $hBase) * 100); $hp3 = (int)round(($h3 / $hBase) * 100);
+          ?>
+          <div class="funnel-step">
+            <div><b>1. Portal Hub Visit</b><br><small style="color:var(--subtle);">Signed-in session</small></div>
+            <div class="funnel-track"><div class="funnel-bar" style="width:100%;">100%</div></div>
+            <div style="text-align:right;"><b><?= number_format($h1) ?></b> <small style="color:var(--subtle);">sessions</small></div>
+          </div>
+          <div class="funnel-step">
+            <div><b>2. Module Navigation Click</b><br><small style="color:var(--subtle);">Drop-off: <?= max(0, 100 - $hp2) ?>%</small></div>
+            <div class="funnel-track"><div class="funnel-bar" style="width:<?= max(6, min(100, $hp2)) ?>%;background:linear-gradient(90deg,#F59E0B,#FBBF24);"><?= $hp2 ?>%</div></div>
+            <div style="text-align:right;"><b><?= number_format($h2) ?></b> <small style="color:var(--subtle);">sessions</small></div>
+          </div>
+          <div class="funnel-step">
+            <div><b>3. Active App Usage</b><br><small style="color:var(--subtle);">HRIS / Ops / Inv</small></div>
+            <div class="funnel-track"><div class="funnel-bar" style="width:<?= max(6, min(100, $hp3)) ?>%;background:linear-gradient(90deg,#10B981,#34D399);"><?= $hp3 ?>%</div></div>
+            <div style="text-align:right;"><b><?= number_format($h3) ?></b> <small style="color:var(--subtle);">sessions</small></div>
+          </div>
+        </div>
+
+      <?php elseif ($activeTab === 'profiles'): ?>
+        <div class="card">
+          <div class="card-head"><h2>Active User &amp; Visitor Profiles (<?= e(strtoupper($range)) ?>)</h2><span class="pill"><?= count($profiles) ?> profiles</span></div>
           <div class="table-scroll">
             <table>
-              <thead><tr><th>User</th><th>Role</th><th>Status</th><th>Last Login</th></tr></thead>
+              <thead><tr><th>Profile</th><th>Apps Visited</th><th>Total Events</th><th>Device / Browser</th><th>Last Seen</th></tr></thead>
               <tbody>
-                <?php if (empty($recentLogins)): ?>
-                  <tr><td colspan="4" style="color:var(--muted);text-align:center;">No login timestamps recorded.</td></tr>
-                <?php else: foreach ($recentLogins as $rl): ?>
+                <?php if (empty($profiles)): ?>
+                  <tr><td colspan="5" style="text-align:center;color:var(--subtle);padding:26px;">No profile sessions recorded yet.</td></tr>
+                <?php else: foreach ($profiles as $pr): ?>
                   <tr>
-                    <td><b><?= e($rl['full_name']) ?></b><br><small style="color:var(--muted);"><?= e($rl['email']) ?></small></td>
-                    <td><span class="pill"><?= e(strtoupper((string)$rl['role'])) ?></span></td>
-                    <td><span class="pill <?= !empty($rl['is_active']) ? 'ok' : 'err' ?>"><?= !empty($rl['is_active']) ? 'Active' : 'Disabled' ?></span></td>
-                    <td style="font-size:12px;color:var(--muted);"><?= e($rl['last_login_at']) ?></td>
+                    <td><b><?= e($pr['profile_name']) ?></b></td>
+                    <td>
+                      <?php foreach (explode(',', (string)$pr['app_list']) as $ak): if ($ak === '') continue; $am = $appMeta[$ak] ?? ['label' => $ak, 'color' => '#A1A1AA']; ?>
+                        <span class="pill" style="color:<?= e($am['color']) ?>;margin-right:4px;"><?= e($am['label']) ?></span>
+                      <?php endforeach; ?>
+                    </td>
+                    <td><b><?= number_format((int)$pr['total_events']) ?></b></td>
+                    <td style="color:var(--muted);"><?= e($pr['device_type'] . ' · ' . $pr['browser']) ?></td>
+                    <td class="mono" style="color:var(--muted);"><?= e($pr['last_seen']) ?></td>
                   </tr>
                 <?php endforeach; endif; ?>
               </tbody>
             </table>
           </div>
         </div>
-      </div>
 
-    <?php elseif ($activeTab === 'maintenance'): ?>
-      <div class="grid-2">
+      <?php elseif ($activeTab === 'logs'): ?>
         <div class="card">
-          <div class="card-head"><h2>Database Storage Breakdown (Top 15 Tables)</h2></div>
+          <div class="card-head">
+            <h2>Unified Per-Application Action &amp; Audit Logs</h2>
+            <a class="btn btn-primary" href="?export=logs_csv&amp;app=<?= urlencode($scopeApp) ?>&amp;q=<?= urlencode($filterQ) ?>">Export CSV</a>
+          </div>
+          <form method="get" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+            <input type="hidden" name="tab" value="logs">
+            <input type="hidden" name="range" value="<?= e($range) ?>">
+            <select name="app">
+              <option value="all" <?= $scopeApp === 'all' ? 'selected' : '' ?>>All Applications (<?= count($unifiedLogs) ?>)</option>
+              <?php foreach ($appMeta as $k => $m): ?>
+                <option value="<?= e($k) ?>" <?= $scopeApp === $k ? 'selected' : '' ?>><?= e($m['label']) ?> (<?= $appLogCounts[$k] ?? 0 ?>)</option>
+              <?php endforeach; ?>
+            </select>
+            <input class="input" type="text" name="q" value="<?= e($filterQ) ?>" placeholder="Search actor, action, IP, details..." style="flex:1;min-width:220px;">
+            <select name="limit">
+              <?php foreach ([50, 150, 300, 500] as $lim): ?><option value="<?= $lim ?>" <?= $logLimit === $lim ? 'selected' : '' ?>>Show <?= $lim ?></option><?php endforeach; ?>
+            </select>
+            <button class="btn btn-primary" type="submit">Filter</button>
+          </form>
           <div class="table-scroll">
             <table>
-              <thead><tr><th>Table Name</th><th>Approx Rows</th><th>Size (MB)</th></tr></thead>
+              <thead><tr><th>Timestamp</th><th>App</th><th>User / Actor</th><th>Action</th><th>Details</th><th>IP</th></tr></thead>
               <tbody>
-                <?php foreach ($ecoTables as $tb): ?>
+                <?php $shown = array_slice($filteredLogs, 0, $logLimit); if (empty($shown)): ?>
+                  <tr><td colspan="6" style="text-align:center;color:var(--subtle);padding:26px;">No matching audit logs found.</td></tr>
+                <?php else: foreach ($shown as $lg): $am = $appMeta[$lg['app']] ?? ['label' => $lg['app'], 'color' => '#A1A1AA']; ?>
                   <tr>
-                    <td style="font-family:Consolas,monospace;font-size:12px;"><?= e($tb['TABLE_NAME']) ?></td>
-                    <td><?= number_format((int)$tb['TABLE_ROWS']) ?></td>
-                    <td><b><?= e((string)$tb['size_mb']) ?> MB</b></td>
+                    <td class="mono" style="color:var(--muted);white-space:nowrap;"><?= e($lg['ts']) ?></td>
+                    <td><span class="pill" style="color:<?= e($am['color']) ?>;border-color:<?= e($am['color']) ?>44;"><?= e($am['label']) ?></span></td>
+                    <td><b><?= e($lg['actor']) ?></b></td>
+                    <td><?= e($lg['action']) ?></td>
+                    <td style="color:var(--muted);max-width:340px;word-break:break-word;"><?= e($lg['details']) ?></td>
+                    <td class="mono" style="color:var(--subtle);"><?= e($lg['ip']) ?></td>
                   </tr>
-                <?php endforeach; ?>
+                <?php endforeach; endif; ?>
               </tbody>
             </table>
           </div>
         </div>
 
-        <div class="card">
-          <div class="card-head"><h2>One-Click Maintenance Tools</h2></div>
-          <div style="display:flex;flex-direction:column;gap:14px;">
-            <form method="post" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#0B132B;padding:14px;border-radius:10px;border:1px solid var(--border);">
+      <?php elseif ($activeTab === 'health'): ?>
+        <section class="op-metrics" style="grid-template-columns:repeat(4,1fr);">
+          <div class="op-metric"><label>System Health Score</label><div class="num-row"><span class="num" style="color:<?= $healthScore>=80?'#10B981':'#F59E0B' ?>;"><?= $healthScore ?>%</span></div></div>
+          <div class="op-metric"><label>Databases Online</label><div class="num-row"><span class="num"><?= $healthyDbs ?>/<?= count($dbProbes) ?></span></div></div>
+          <div class="op-metric"><label>Disk Used</label><div class="num-row"><span class="num"><?= $diskUsedPct ?>%</span></div></div>
+          <div class="op-metric"><label>PHP Runtime</label><div class="num-row"><span class="num" style="font-size:20px;"><?= e(PHP_VERSION) ?></span></div></div>
+        </section>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h2>Database Connections &amp; Latency</h2><span class="pill ok"><?= $healthyDbs ?>/<?= count($dbProbes) ?> Online</span></div>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th>Database</th><th>Status</th><th>Latency</th><th>Tables / Rows</th><th>Size</th></tr></thead>
+                <tbody>
+                  <?php foreach ($dbProbes as $db): ?>
+                    <tr>
+                      <td><b><?= e($db['label']) ?></b><br><small class="mono" style="color:var(--subtle);"><?= e($db['db_name']) ?></small></td>
+                      <td><span class="pill <?= $db['ok'] ? 'ok' : 'err' ?>"><?= $db['ok'] ? 'Online' : 'Offline' ?></span></td>
+                      <td class="mono"><?= $db['ms'] ?> ms</td>
+                      <td><?= number_format($db['tables']) ?> <small style="color:var(--subtle);">(<?= number_format($db['rows']) ?>)</small></td>
+                      <td class="mono"><?= $db['mb'] ?> MB</td>
+                    </tr>
+                  <?php endforeach; ?>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h2>Runtime &amp; Security Checks</h2><span class="pill"><?= $memUsedMb ?> MB / <?= e($memLimit) ?></span></div>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th>Check</th><th>Status</th><th>Details</th></tr></thead>
+                <tbody>
+                  <?php foreach ($securityChecks as $sc): ?>
+                    <tr>
+                      <td><b><?= e($sc['label']) ?></b></td>
+                      <td><span class="pill <?= $sc['ok'] ? 'ok' : 'warn' ?>"><?= $sc['ok'] ? 'PASS' : 'REVIEW' ?></span></td>
+                      <td class="mono" style="color:var(--muted);"><?= e($sc['detail']) ?></td>
+                    </tr>
+                  <?php endforeach; ?>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+      <?php elseif ($activeTab === 'security'): ?>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h2>Brute-Force Rate-Limit Lockouts</h2>
+              <form method="post" onsubmit="return confirm('Clear all rate-limit lockouts?');">
+                <input type="hidden" name="csrf" value="<?= e($csrfToken) ?>">
+                <input type="hidden" name="mon_action" value="clear_all_rl">
+                <button class="btn btn-danger" type="submit">Clear All</button>
+              </form>
+            </div>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th>Bucket</th><th>Attempts</th><th>Status</th><th>Updated</th><th>Action</th></tr></thead>
+                <tbody>
+                  <?php if (empty($rlEntries)): ?>
+                    <tr><td colspan="5" style="text-align:center;color:var(--subtle);padding:20px;">No active brute-force lockouts.</td></tr>
+                  <?php else: foreach ($rlEntries as $rl): ?>
+                    <tr>
+                      <td class="mono"><?= e(substr($rl['file'], 0, 12)) ?>...</td>
+                      <td><b><?= $rl['attempts'] ?></b> / 5</td>
+                      <td><span class="pill <?= $rl['locked'] ? 'err' : 'warn' ?>"><?= $rl['locked'] ? "LOCKED ({$rl['remaining_min']}m)" : 'Tracking' ?></span></td>
+                      <td class="mono" style="color:var(--muted);"><?= e($rl['updated_at']) ?></td>
+                      <td>
+                        <form method="post">
+                          <input type="hidden" name="csrf" value="<?= e($csrfToken) ?>">
+                          <input type="hidden" name="mon_action" value="unlock_rl_file">
+                          <input type="hidden" name="rl_file" value="<?= e($rl['file']) ?>">
+                          <button class="btn" type="submit">Unlock</button>
+                        </form>
+                      </td>
+                    </tr>
+                  <?php endforeach; endif; ?>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h2>Recent Authenticated Logins</h2></div>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th>User</th><th>Role</th><th>Status</th><th>Last Login</th></tr></thead>
+                <tbody>
+                  <?php foreach ($recentLogins as $rl): ?>
+                    <tr>
+                      <td><b><?= e($rl['full_name']) ?></b><br><small style="color:var(--subtle);"><?= e($rl['email']) ?></small></td>
+                      <td><span class="pill"><?= e(strtoupper((string)$rl['role'])) ?></span></td>
+                      <td><span class="pill <?= !empty($rl['is_active']) ? 'ok' : 'err' ?>"><?= !empty($rl['is_active']) ? 'Active' : 'Disabled' ?></span></td>
+                      <td class="mono" style="color:var(--muted);"><?= e($rl['last_login_at']) ?></td>
+                    </tr>
+                  <?php endforeach; ?>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+      <?php elseif ($activeTab === 'maintenance'): ?>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h2>Top 15 Largest Database Tables</h2></div>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th>Table</th><th>Rows</th><th>Size</th></tr></thead>
+                <tbody>
+                  <?php foreach ($ecoTables as $tb): ?>
+                    <tr><td class="mono"><?= e($tb['TABLE_NAME']) ?></td><td><?= number_format((int)$tb['TABLE_ROWS']) ?></td><td class="mono"><b><?= e((string)$tb['size_mb']) ?> MB</b></td></tr>
+                  <?php endforeach; ?>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Maintenance Operations</h2></div>
+            <form method="post" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px;border:1px solid var(--border);border-radius:9px;margin-bottom:12px;">
               <input type="hidden" name="csrf" value="<?= e($csrfToken) ?>">
               <input type="hidden" name="mon_action" value="prune_analytics">
-              <div style="flex:1;min-width:200px;">
-                <b>Prune Old Analytics Events</b><br>
-                <small style="color:var(--muted);">Keep `kmc_analytics_events` fast and lean on Hostinger.</small>
-              </div>
-              <select name="prune_days">
-                <option value="30">Older than 30 days</option>
-                <option value="90" selected>Older than 90 days</option>
-                <option value="180">Older than 180 days</option>
-              </select>
-              <button class="btn btn-danger btn-sm" type="submit">Prune</button>
+              <div style="flex:1;min-width:180px;"><b>Prune Old Telemetry</b><br><small style="color:var(--subtle);">Keep analytics fast on Hostinger MySQL.</small></div>
+              <select name="prune_days"><option value="30">30+ days</option><option value="90" selected>90+ days</option><option value="180">180+ days</option></select>
+              <button class="btn btn-danger" type="submit">Prune</button>
             </form>
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:12px;border:1px solid var(--border);border-radius:9px;">
+              <div><b>Diagnostics Snapshot</b><br><small style="color:var(--subtle);">Export full server, DB &amp; KPI report as JSON.</small></div>
+              <a class="btn btn-primary" href="?export=diagnostics_json">Download JSON</a>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>PHP Error Log (Last 100 Lines)</h2><span class="pill mono"><?= e($errorLogPath ?: 'Not configured') ?></span></div>
+          <?php if (empty($errorLogLines)): ?>
+            <div style="color:var(--subtle);">No PHP error log entries found.</div>
+          <?php else: ?>
+            <pre class="log-pre"><?= e(implode("\n", $errorLogLines)) ?></pre>
+          <?php endif; ?>
+        </div>
 
-            <div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:#0B132B;padding:14px;border-radius:10px;border:1px solid var(--border);">
+      <?php elseif ($activeTab === 'openpanel'): ?>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h2>OpenPanel Cloud / Self-Host Connector</h2>
+              <span class="pill <?= $openPanelCfg['enabled'] ? 'ok' : 'warn' ?>"><?= $openPanelCfg['enabled'] ? 'Connected' : 'Self-Hosted Only' ?></span>
+            </div>
+            <p style="color:var(--muted);margin-top:0;">
+              This console already gives you an OpenPanel-style dashboard stored locally in your MySQL database (100% free on Hostinger).
+              To also mirror events to <a href="https://github.com/openpanel-dev/openpanel" target="_blank" rel="noopener" style="color:#60A5FA;">OpenPanel</a>, enter your Client ID below:
+            </p>
+            <form method="post" style="display:flex;flex-direction:column;gap:12px;">
+              <input type="hidden" name="csrf" value="<?= e($csrfToken) ?>">
+              <input type="hidden" name="mon_action" value="save_openpanel">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;">
+                <input type="checkbox" name="openpanel_enabled" value="1" <?= $openPanelCfg['enabled'] ? 'checked' : '' ?>>
+                Forward events to OpenPanel API
+              </label>
               <div>
-                <b>Export Full Diagnostics Snapshot (JSON)</b><br>
-                <small style="color:var(--muted);">Server health, DB latency, security checks, and 7-day metrics.</small>
+                <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">OpenPanel Client ID</label>
+                <input class="input" type="text" name="openpanel_client_id" value="<?= e($openPanelCfg['client_id']) ?>" placeholder="op_client_..." style="width:100%;">
               </div>
-              <a class="btn btn-gold btn-sm" href="?export=diagnostics_json">Download JSON</a>
-            </div>
+              <div>
+                <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">OpenPanel API Endpoint</label>
+                <input class="input" type="url" name="openpanel_api_url" value="<?= e($openPanelCfg['api_url']) ?>" placeholder="https://api.openpanel.dev" style="width:100%;">
+              </div>
+              <div><button class="btn btn-primary" type="submit">Save Settings</button></div>
+            </form>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Custom Event Tracking API</h2></div>
+            <p style="color:var(--muted);margin-top:0;">Trigger custom product events from any KMC page with one line of JS:</p>
+            <pre class="log-pre">window.kmcTrack('proposal_pdf_exported', 'Client Proposal', { ref: 'KMC-2026' });</pre>
+            <p style="color:var(--muted);font-size:12px;margin-top:12px;">Events are saved immediately to `kmc_analytics_events` and forwarded to OpenPanel if enabled.</p>
           </div>
         </div>
-      </div>
+      <?php endif; ?>
+    </div>
+  </div>
+</div>
 
-      <div class="card">
-        <div class="card-head">
-          <h2>PHP Error Log Viewer (Last 100 Lines)</h2>
-          <span class="pill"><?= e($errorLogPath ?: 'Not configured') ?></span>
-        </div>
-        <?php if (empty($errorLogLines)): ?>
-          <div style="color:var(--muted);font-size:13px;">No PHP error log entries found (or log file is empty/unreadable).</div>
-        <?php else: ?>
-          <pre class="log-pre"><?= e(implode("\n", $errorLogLines)) ?></pre>
-        <?php endif; ?>
-      </div>
+<script>
+  // Breakdown card switcher (Devices / Browsers / Apps)
+  function switchBd(key, el) {
+    ['dev', 'br', 'apps'].forEach(function (k) {
+      var box = document.getElementById('bd-' + k);
+      if (box) box.style.display = (k === key) ? 'flex' : 'none';
+    });
+    if (el && el.parentElement) {
+      el.parentElement.querySelectorAll('a').forEach(function (a) { a.classList.remove('active'); });
+      el.classList.add('active');
+    }
+  }
 
-    <?php elseif ($activeTab === 'openpanel'): ?>
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-head">
-            <h2>OpenPanel Integration Settings</h2>
-            <span class="pill <?= $openPanelCfg['enabled'] ? 'ok' : 'warn' ?>"><?= $openPanelCfg['enabled'] ? 'Enabled' : 'Not Connected' ?></span>
-          </div>
-          <p style="font-size:13px;color:var(--muted);margin-top:0;">
-            KMC already records first-party analytics locally in MySQL (100% free on Hostinger). You can <b>optionally</b> also connect
-            <a href="https://github.com/Openpanel-dev/openpanel" target="_blank" rel="noopener" style="color:#38BDF8;">OpenPanel (github.com/Openpanel-dev/openpanel)</a>
-            to stream the exact same visitor, CTA, and feature events to your OpenPanel Cloud or self-hosted OpenPanel dashboard.
-          </p>
-          <form method="post" style="display:flex;flex-direction:column;gap:12px;">
-            <input type="hidden" name="csrf" value="<?= e($csrfToken) ?>">
-            <input type="hidden" name="mon_action" value="save_openpanel">
+  // OpenPanel-style Smooth SVG Area Chart with Hover Tooltip
+  (function renderOpChart() {
+    var svg = document.getElementById('opAreaChart');
+    var wrap = document.getElementById('opChartWrap');
+    var tip = document.getElementById('opTooltip');
+    if (!svg || !wrap) return;
 
-            <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;cursor:pointer;">
-              <input type="checkbox" name="openpanel_enabled" value="1" <?= $openPanelCfg['enabled'] ? 'checked' : '' ?> style="width:16px;height:16px;">
-              Enable OpenPanel Event Forwarding
-            </label>
+    var data = <?= json_encode($series, JSON_UNESCAPED_UNICODE) ?>;
+    if (!data || !data.length) return;
 
-            <div>
-              <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">OpenPanel Client ID</label>
-              <input class="input" type="text" name="openpanel_client_id" value="<?= e($openPanelCfg['client_id']) ?>" placeholder="e.g. op_client_xxxxxxxxx" style="width:100%;">
-            </div>
+    var W = wrap.clientWidth || 900;
+    var H = 220;
+    var padL = 36, padR = 14, padT = 16, padB = 28;
+    var plotW = Math.max(100, W - padL - padR);
+    var plotH = H - padT - padB;
 
-            <div>
-              <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">OpenPanel API Endpoint URL</label>
-              <input class="input" type="url" name="openpanel_api_url" value="<?= e($openPanelCfg['api_url']) ?>" placeholder="https://api.openpanel.dev" style="width:100%;">
-            </div>
+    var maxY = 1;
+    data.forEach(function (d) {
+      if (d.pageviews > maxY) maxY = d.pageviews;
+      if (d.visitors > maxY) maxY = d.visitors;
+    });
+    maxY = Math.ceil(maxY * 1.15);
 
-            <div>
-              <button class="btn btn-gold" type="submit">Save OpenPanel Settings</button>
-            </div>
-          </form>
-        </div>
+    function xPos(i) { return padL + (data.length === 1 ? plotW / 2 : (i / (data.length - 1)) * plotW); }
+    function yPos(v) { return padT + plotH - (v / maxY) * plotH; }
 
-        <div class="card">
-          <div class="card-head"><h2>How to Connect OpenPanel</h2></div>
-          <ol style="font-size:13px;color:#CBD5E1;padding-left:18px;line-height:1.75;margin-top:0;">
-            <li>Create a free project at <b>openpanel.dev</b> (or self-host from <code>github.com/Openpanel-dev/openpanel</code> on a Docker VPS).</li>
-            <li>Copy your project's <b>Client ID</b> from OpenPanel Settings &rarr; Clients.</li>
-            <li>Paste the Client ID on the left, check <b>Enable OpenPanel Event Forwarding</b>, and click <b>Save</b>.</li>
-            <li>Every page that includes <code>/KMC_ECO_System/shared/kmc_telemetry.js</code> will automatically stream <code>page_view</code>, <code>cta_consultation_click</code>, <code>feature_click</code>, and <code>form_submit</code> events to both KMC's built-in dashboard and OpenPanel!</li>
-          </ol>
-          <div style="margin-top:12px;">
-            <div style="font-size:12px;color:var(--muted);margin-bottom:6px;"><b>Custom Event Helper (usable in any KMC page JS):</b></div>
-            <pre class="log-pre" style="max-height:120px;">window.kmcTrack('proposal_exported', 'PDF Download', { ref: 'KMC-2026' });</pre>
-          </div>
-        </div>
-      </div>
-    <?php endif; ?>
-  </main>
+    var pvPts = data.map(function (d, i) { return [xPos(i), yPos(d.pageviews)]; });
+    var viPts = data.map(function (d, i) { return [xPos(i), yPos(d.visitors)]; });
 
-  <script defer src="../shared/kmc_telemetry.js"></script>
+    function pathFrom(pts) {
+      return pts.map(function (p, i) { return (i === 0 ? 'M' : 'L') + p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join(' ');
+    }
+    function areaFrom(pts) {
+      if (!pts.length) return '';
+      var base = padT + plotH;
+      return pathFrom(pts) + ' L' + pts[pts.length - 1][0].toFixed(1) + ',' + base + ' L' + pts[0][0].toFixed(1) + ',' + base + ' Z';
+    }
+
+    var gridHtml = '';
+    for (var g = 0; g <= 4; g++) {
+      var gy = padT + (plotH / 4) * g;
+      var gv = Math.round(maxY - (maxY / 4) * g);
+      gridHtml += '<line x1="' + padL + '" y1="' + gy + '" x2="' + (W - padR) + '" y2="' + gy + '" stroke="rgba(255,255,255,0.06)" stroke-dasharray="3,3"/>';
+      gridHtml += '<text x="' + (padL - 8) + '" y="' + (gy + 4) + '" fill="#71717A" font-size="10.5" text-anchor="end">' + gv + '</text>';
+    }
+
+    var stepLbl = Math.max(1, Math.ceil(data.length / 8));
+    var xLblHtml = '';
+    data.forEach(function (d, i) {
+      if (i % stepLbl === 0 || i === data.length - 1) {
+        xLblHtml += '<text x="' + xPos(i) + '" y="' + (H - 6) + '" fill="#71717A" font-size="10.5" text-anchor="middle">' + d.label + '</text>';
+      }
+    });
+
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    svg.innerHTML =
+      '<defs>' +
+        '<linearGradient id="pvGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#3B82F6" stop-opacity="0.32"/><stop offset="100%" stop-color="#3B82F6" stop-opacity="0.01"/></linearGradient>' +
+        '<linearGradient id="viGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#10B981" stop-opacity="0.26"/><stop offset="100%" stop-color="#10B981" stop-opacity="0.01"/></linearGradient>' +
+      '</defs>' +
+      gridHtml + xLblHtml +
+      '<path d="' + areaFrom(pvPts) + '" fill="url(#pvGrad)"/>' +
+      '<path d="' + pathFrom(pvPts) + '" fill="none" stroke="#3B82F6" stroke-width="2"/>' +
+      '<path d="' + areaFrom(viPts) + '" fill="url(#viGrad)"/>' +
+      '<path d="' + pathFrom(viPts) + '" fill="none" stroke="#10B981" stroke-width="2"/>' +
+      '<line id="opHoverLine" x1="0" y1="' + padT + '" x2="0" y2="' + (padT + plotH) + '" stroke="rgba(255,255,255,0.2)" style="display:none;"/>' +
+      '<circle id="opDotPv" r="4" fill="#3B82F6" stroke="#09090B" stroke-width="2" style="display:none;"/>' +
+      '<circle id="opDotVi" r="4" fill="#10B981" stroke="#09090B" stroke-width="2" style="display:none;"/>';
+
+    wrap.addEventListener('mousemove', function (e) {
+      var rect = wrap.getBoundingClientRect();
+      var mx = e.clientX - rect.left;
+      var idx = Math.round(((mx - padL) / plotW) * (data.length - 1));
+      idx = Math.max(0, Math.min(data.length - 1, idx));
+      var d = data[idx];
+      var px = xPos(idx);
+
+      var hl = document.getElementById('opHoverLine');
+      var dp = document.getElementById('opDotPv');
+      var dv = document.getElementById('opDotVi');
+      if (hl) { hl.setAttribute('x1', px); hl.setAttribute('x2', px); hl.style.display = 'block'; }
+      if (dp) { dp.setAttribute('cx', px); dp.setAttribute('cy', yPos(d.pageviews)); dp.style.display = 'block'; }
+      if (dv) { dv.setAttribute('cx', px); dv.setAttribute('cy', yPos(d.visitors)); dv.style.display = 'block'; }
+
+      tip.innerHTML =
+        '<div style="font-weight:700;margin-bottom:4px;color:#FAFAFA;">' + d.label + '</div>' +
+        '<div style="color:#93C5FD;">Page Views: <b>' + d.pageviews + '</b></div>' +
+        '<div style="color:#6EE7B7;">Visitors: <b>' + d.visitors + '</b></div>' +
+        '<div style="color:#D8B4FE;">Feature Clicks: <b>' + d.clicks + '</b></div>';
+      tip.style.display = 'block';
+      tip.style.left = Math.min(rect.width - 165, Math.max(8, px + 12)) + 'px';
+      tip.style.top = '14px';
+    });
+    wrap.addEventListener('mouseleave', function () {
+      tip.style.display = 'none';
+      ['opHoverLine', 'opDotPv', 'opDotVi'].forEach(function (id) {
+        var el = document.getElementById(id); if (el) el.style.display = 'none';
+      });
+    });
+  })();
+
+  // Live Events Auto-Refresh (every 15 seconds)
+  function escHtml(s) {
+    return String(s || '').replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+  }
+  function refreshLiveEvents() {
+    var url = '?ajax=live&app=' + encodeURIComponent(<?= json_encode($scopeApp) ?>);
+    fetch(url, { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d || !d.ok) return;
+        var n1 = document.getElementById('headerOnlineNum');
+        var n2 = document.getElementById('railOnlineBadge');
+        if (n1) n1.textContent = d.online;
+        if (n2) n2.textContent = d.online;
+        var upd = document.getElementById('liveUpdatedAt');
+        if (upd) upd.textContent = 'Updated ' + d.server_time;
+
+        var tbody = document.getElementById('liveEventsBody');
+        if (!tbody || !Array.isArray(d.events)) return;
+        if (!d.events.length) {
+          tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#71717A;padding:26px;">Waiting for live events...</td></tr>';
+          return;
+        }
+        tbody.innerHTML = d.events.map(function (ev) {
+          var prof = ev.user_name || ('Visitor #' + String(ev.session_hash || '').slice(0, 6));
+          var desc = (ev.element_label ? ev.element_label + ' — ' : '') + (ev.page_path || '/');
+          return '<tr>' +
+            '<td class="mono" style="color:#A1A1AA;white-space:nowrap;">' + escHtml(ev.created_at) + '</td>' +
+            '<td><span class="pill">' + escHtml(ev.event_name) + '</span></td>' +
+            '<td><span class="pill">' + escHtml(ev.app_key) + '</span></td>' +
+            '<td class="mono" style="max-width:320px;overflow:hidden;text-overflow:ellipsis;">' + escHtml(desc) + '</td>' +
+            '<td><b>' + escHtml(prof) + '</b></td>' +
+            '<td style="color:#A1A1AA;">' + escHtml((ev.device_type || '') + ' · ' + (ev.browser || '')) + '</td>' +
+            '<td class="mono" style="color:#71717A;">' + escHtml(ev.ip_address || '-') + '</td>' +
+          '</tr>';
+        }).join('');
+      })
+      .catch(function () {});
+  }
+  setInterval(refreshLiveEvents, 15000);
+</script>
+<script defer src="../shared/kmc_telemetry.js"></script>
 </body>
 </html>

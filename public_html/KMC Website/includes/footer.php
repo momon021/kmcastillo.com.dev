@@ -178,5 +178,6 @@ require_once __DIR__ . '/config.php';
 
   <!-- Core JavaScript -->
   <script src="assets/js/main.js?v=<?php echo @filemtime(__DIR__ . '/../assets/js/main.js') ?: time(); ?>"></script>
+  <script defer src="/KMC_ECO_System/shared/kmc_telemetry.js"></script>
 </body>
 </html>

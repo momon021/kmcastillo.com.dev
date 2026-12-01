@@ -1763,6 +1763,11 @@ foreach ($companySections as $csRow) {
         <span>Issue Reports</span>
         <span style="margin-left:auto;font-size:9px;font-weight:800;background:rgba(248,113,113,0.18);color:#FCA5A5;border:1px solid rgba(248,113,113,0.35);padding:1px 6px;border-radius:999px;">L1</span>
       </a>
+      <a href="system_monitor.php">
+        <svg viewBox="0 0 24 24"><path d="M3 13h4l3-9 4 18 3-9h4v-2h-5.4l-1.6 4.8L10 2.2 5.6 11H3v2z"/></svg>
+        <span>System Monitor</span>
+        <span style="margin-left:auto;font-size:9px;font-weight:800;background:rgba(56,189,248,0.18);color:#7DD3FC;border:1px solid rgba(56,189,248,0.35);padding:1px 6px;border-radius:999px;">L1</span>
+      </a>
       <?php endif; ?>
       <?php
         $canOpenAccessControl = $isAdmin || $isHr || ($isTireBridge && (($_SESSION['tire_portal_user']['role'] ?? '') === 'Admin'));
@@ -2627,5 +2632,6 @@ foreach ($companySections as $csRow) {
       <button type="button" class="support-close" onclick="document.getElementById('supportModalBg').style.display='none';">Close</button>
     </div>
   </div>
+  <script defer src="../shared/kmc_telemetry.js"></script>
 </body>
 </html>

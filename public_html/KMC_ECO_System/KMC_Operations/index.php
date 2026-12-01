@@ -683,10 +683,14 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
           $dashStaffLoad = [];
           foreach ($hrisUsers as $hu) {
             $uid = (int)$hu['id'];
+            $rawDepts = $hu['ops_depts'] ?? [];
+            $deptArr = is_array($rawDepts)
+              ? array_values(array_filter(array_map('trim', $rawDepts)))
+              : array_values(array_filter(array_map('trim', explode(',', (string)$rawDepts))));
             $dashStaffLoad[$uid] = [
               'name'     => (string)$hu['full_name'],
               'role'     => (string)($hu['ops_role'] ?: $hu['position'] ?: 'Team Member'),
-              'depts'    => array_filter(array_map('trim', explode(',', (string)($hu['ops_depts'] ?? '')))),
+              'depts'    => $deptArr,
               'active'   => 0,
               'qa'       => 0,
               'archived' => 0,
@@ -818,27 +822,27 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
           <div class="ops-card-body">
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;margin-bottom:16px;">
               <div onclick="switchOpsTab('view-marketing')" style="cursor:pointer;padding:13px 14px;border-radius:10px;background:#f0fdf4;border:1.5px solid #bbf7d0;">
-                <div style="font-size:10.5px;font-weight:800;color:#15803d;text-transform:uppercase;">1. Marketing</div>
+                <div style="font-size:10.5px;font-weight:800;color:#15803d;text-transform:uppercase;">Marketing</div>
                 <div style="font-size:24px;font-weight:900;color:#0f172a;margin:4px 0 2px;"><?=$mktActiveCnt?></div>
                 <div style="font-size:11px;color:#475569;">Inquiries &amp; proposals</div>
               </div>
               <div onclick="switchOpsTab('view-billing')" style="cursor:pointer;padding:13px 14px;border-radius:10px;background:#f0f9ff;border:1.5px solid #bae6fd;">
-                <div style="font-size:10.5px;font-weight:800;color:#0369a1;text-transform:uppercase;">2. Billing &amp; SOA</div>
+                <div style="font-size:10.5px;font-weight:800;color:#0369a1;text-transform:uppercase;">Billing &amp; SOA</div>
                 <div style="font-size:24px;font-weight:900;color:#0f172a;margin:4px 0 2px;"><?=$billStageCnt?></div>
                 <div style="font-size:11px;color:#475569;"><?=$unroutedBillingCnt?> pending clearance</div>
               </div>
               <div onclick="switchOpsTab('view-tax')" style="cursor:pointer;padding:13px 14px;border-radius:10px;background:#eff6ff;border:1.5px solid #bfdbfe;">
-                <div style="font-size:10.5px;font-weight:800;color:#1d4ed8;text-transform:uppercase;">3. Active Execution</div>
+                <div style="font-size:10.5px;font-weight:800;color:#1d4ed8;text-transform:uppercase;">Active Execution</div>
                 <div style="font-size:24px;font-weight:900;color:#0f172a;margin:4px 0 2px;"><?=$execStageCnt?></div>
                 <div style="font-size:11px;color:#475569;">Onboarding &amp; service work</div>
               </div>
               <div onclick="switchOpsTab('view-approvals')" style="cursor:pointer;padding:13px 14px;border-radius:10px;background:#f5f3ff;border:1.5px solid #ddd6fe;">
-                <div style="font-size:10.5px;font-weight:800;color:#6d28d9;text-transform:uppercase;">4. Quality Review</div>
+                <div style="font-size:10.5px;font-weight:800;color:#6d28d9;text-transform:uppercase;">Quality Review</div>
                 <div style="font-size:24px;font-weight:900;color:#0f172a;margin:4px 0 2px;"><?=$qaStageCnt?></div>
                 <div style="font-size:11px;color:#475569;">Awaiting Team Leader QA</div>
               </div>
               <div onclick="switchOpsTab('view-documents')" style="cursor:pointer;padding:13px 14px;border-radius:10px;background:#fffbeb;border:1.5px solid #fde68a;">
-                <div style="font-size:10.5px;font-weight:800;color:#b45309;text-transform:uppercase;">5. Delivered &amp; Archived</div>
+                <div style="font-size:10.5px;font-weight:800;color:#b45309;text-transform:uppercase;">Delivered &amp; Archived</div>
                 <div style="font-size:24px;font-weight:900;color:#0f172a;margin:4px 0 2px;"><?=$delArchCnt?></div>
                 <div style="font-size:11px;color:#475569;"><?=count($documents)?> archived files</div>
               </div>

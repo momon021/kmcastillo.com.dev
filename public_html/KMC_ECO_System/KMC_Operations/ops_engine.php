@@ -832,6 +832,23 @@ function ops_ensure_billing_record(PDO $pdo, array $eng, int $actorId): ?int {
     return (int)$pdo->lastInsertId();
 }
 
+function ops_get_hris_staff(PDO $pdo): array {
+    try {
+        return $pdo->query("
+            SELECT u.id, u.email, u.role,
+                   COALESCE(e.full_name, u.email) AS full_name,
+                   COALESCE(e.department, 'Operations') AS department,
+                   COALESCE(e.position, u.role) AS position
+            FROM users u
+            LEFT JOIN employees e ON e.user_id = u.id
+            WHERE u.is_active = 1
+            ORDER BY full_name ASC
+        ")->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    } catch (Throwable $e) {
+        return [];
+    }
+}
+
 function ops_assign_ticket_no(PDO $pdo, int $engId, string $serviceLine): string {
     $stEx = $pdo->prepare('SELECT ops_ticket_no FROM ops_engagements WHERE id = ? LIMIT 1');
     $stEx->execute([$engId]);

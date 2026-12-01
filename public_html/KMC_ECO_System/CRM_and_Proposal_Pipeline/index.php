@@ -3603,89 +3603,121 @@ function kmc_mkt_status_badge(string $status): string {
          TAB 4: APPROVAL CENTER & SMTP DISPATCH GATE (STEP 2)
          ===================================================================== -->
     <section class="mkt-view <?= $activeTab === 'view-approval-center' ? 'active' : '' ?>" id="view-approval-center">
-      <div class="m-card">
-        <div class="m-card-head">
-          <h3>Owner Approval Center (Kenneth Castillo) &amp; Client Email Dispatch</h3>
+      <div class="m-card" style="margin-bottom:14px;padding:16px 18px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px;">
+          <div>
+            <h3 style="margin:0;font-size:16px;">Owner Approval Center (<?= htmlspecialchars($branding['approver_name']) ?>) &amp; Client Email Dispatch</h3>
+            <div style="font-size:12px;color:#64748b;margin-top:2px;">
+              Proposals prepared by Marketing Specialists are routed here for final approval. Showing <b id="apprVisibleCount">0</b> proposal(s).
+            </div>
+          </div>
           <span class="st-pill <?= $isAdmin ? 'st-engaged' : 'st-approval' ?>">
-            <?= $isAdmin ? 'Logged in as Admin (' . htmlspecialchars($me['name']) . ') — Final Approval Unlocked' : 'Logged in as Marketing (' . htmlspecialchars($me['name']) . ') — Awaiting Kenneth Approval' ?>
+            <?= $isAdmin ? 'Admin Mode (' . htmlspecialchars($me['name']) . ') — Final Approval Unlocked' : 'Marketing Mode (' . htmlspecialchars($me['name']) . ') — Awaiting Owner Approval' ?>
           </span>
         </div>
-        <p style="font-size:13px;color:#475569;margin-top:0;">
-          <b>Owner Policy:</b> Proposals prepared by <b>Angel, Sheila, Beyonce, and Kayla</b> are routed here for <b>Kenneth Castillo's</b> approval. Once approved, the <b>✉️ Email Client</b> button unlocks and the official KMC Proposal serves as the final engagement contract.
-        </p>
 
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
-          <div style="display:flex;gap:6px;align-items:center;">
-            <button type="button" class="nature-pill-btn active" id="btnApprPending" onclick="filterApprovalTable('For Approval', this)">⏳ Pending Approval (<?= count(array_filter($store['proposals'], fn($p) => $p['status'] === 'For Approval')) ?>)</button>
-            <button type="button" class="nature-pill-btn" id="btnApprAll" onclick="filterApprovalTable('ALL', this)">All Proposals (<?= count($store['proposals']) ?>)</button>
-            <button type="button" class="nature-pill-btn" id="btnApprApproved" onclick="filterApprovalTable('Approved', this)">✔ Approved / Unlocked (<?= count(array_filter($store['proposals'], fn($p) => in_array($p['status'], ['Approved', 'Sent', 'For Follow-up']))) ?>)</button>
+        <!-- Top Search & Filter Bar -->
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0;">
+          <div style="position:relative;flex:1;min-width:250px;">
+            <span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:14px;color:#64748b;pointer-events:none;">🔍</span>
+            <input type="text" id="apprSearchInput" oninput="applyApprovalFilters()" placeholder="Search Ref. No., Client Name, Email, Scope, or Specialist..." style="width:100%;padding:9px 14px 9px 36px;border:1.5px solid #cbd5e1;border-radius:10px;font-size:13px;background:#fff;box-sizing:border-box;">
           </div>
+          <select id="apprNatureFilter" onchange="applyApprovalFilters()" style="padding:9px 12px;border:1.5px solid #cbd5e1;border-radius:10px;font-size:12.5px;font-weight:700;color:#1e293b;background:#fff;">
+            <option value="ALL">All Service Lines</option>
+            <option value="Audit">Audit</option>
+            <option value="Tax Department">Tax Department</option>
+            <option value="Monthly">Monthly Retainers</option>
+          </select>
         </div>
 
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <button type="button" class="nature-pill-btn active" id="btnApprPending" onclick="filterApprovalTable('For Approval', this)">⏳ Pending Approval (<?= count(array_filter($store['proposals'], fn($p) => $p['status'] === 'For Approval')) ?>)</button>
+          <button type="button" class="nature-pill-btn" id="btnApprApproved" onclick="filterApprovalTable('Approved', this)">✔ Approved / Unlocked (<?= count(array_filter($store['proposals'], fn($p) => in_array($p['status'], ['Approved', 'Sent', 'For Follow-up']))) ?>)</button>
+          <button type="button" class="nature-pill-btn" id="btnApprAll" onclick="filterApprovalTable('ALL', this)">All Proposals (<?= count($store['proposals']) ?>)</button>
+        </div>
+      </div>
+
+      <div class="m-card">
+        <div style="overflow-x:auto;">
         <table class="mkt-table searchable-table" id="approvalTable">
           <thead>
             <tr>
-              <th>Ref. No.</th>
+              <th>Ref. No. &amp; Date</th>
               <th>Client &amp; Email</th>
-              <th>Nature &amp; Specialist</th>
-              <th>Scope of Work</th>
-              <th style="text-align:right;">Auto PF</th>
-              <th style="text-align:right;">Final PF</th>
+              <th>Service Line &amp; Scope</th>
+              <th style="text-align:right;">Fee</th>
               <th style="text-align:center;">Status</th>
-              <th>Kenneth (Owner) Approval</th>
-              <th>Automated Proposal &amp; Email</th>
+              <th style="min-width:225px;">Owner Decision</th>
+              <th>Proposal &amp; Dispatch</th>
             </tr>
           </thead>
           <tbody>
             <?php foreach ($store['proposals'] as $p):
               $canEmail = in_array($p['status'], ['Approved', 'Sent', 'For Follow-up'], true);
+              $aNatRaw = (string)($p['nature'] ?? '');
+              $aNatClean = ($aNatRaw === 'Audit') ? 'Audit' : (($aNatRaw === 'Monthly') ? 'Monthly Retainers' : 'Tax Department');
+              $rawRem = trim((string)($p['admin_remarks'] ?? ''));
+              $isAutoRem = (stripos($rawRem, 'Prepared by ') === 0 && stripos($rawRem, 'Pending') !== false);
+              $editRemVal = $isAutoRem ? '' : $rawRem;
             ?>
-              <tr data-status="<?= htmlspecialchars($p['status']) ?>">
-                <td><b><?= htmlspecialchars($p['ref_no']) ?></b><br><small style="color:#64748b;"><?= htmlspecialchars($p['created_at']) ?></small></td>
-                <td><b><?= htmlspecialchars($p['client_name']) ?></b><br><small style="color:#2563eb;"><?= htmlspecialchars($p['client_email']) ?></small></td>
-                <td>
-                  <b style="color:#1e3a8a;"><?= htmlspecialchars($p['nature']) ?></b><br>
-                  <small style="color:#475569;">👤 <?= htmlspecialchars($p['prepared_by']) ?> (<?= htmlspecialchars($p['contract_type'] ?? 'Proposal') ?>)</small>
+              <tr data-status="<?= htmlspecialchars($p['status']) ?>" data-nature="<?= htmlspecialchars($aNatRaw) ?>">
+                <td style="white-space:nowrap;">
+                  <b style="color:#0f172a;"><?= htmlspecialchars($p['ref_no']) ?></b><br>
+                  <small style="color:#64748b;"><?= !empty($p['created_at']) ? htmlspecialchars(date('M d, Y', strtotime((string)$p['created_at']))) : '—' ?></small>
                 </td>
-                <td>
-                  <b><?= htmlspecialchars($p['scope_summary']) ?></b>
+                <td style="min-width:170px;">
+                  <b style="color:#0f172a;font-size:13px;"><?= htmlspecialchars($p['client_name']) ?></b><br>
+                  <small style="color:#2563eb;"><?= htmlspecialchars($p['client_email']) ?></small>
+                </td>
+                <td style="min-width:220px;">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:3px;">
+                    <span style="font-size:10.5px;font-weight:700;color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe;padding:1px 8px;border-radius:999px;"><?= htmlspecialchars($aNatClean) ?></span>
+                    <small style="color:#15803d;font-weight:700;">👤 <?= htmlspecialchars($p['prepared_by'] ?? '—') ?></small>
+                  </div>
+                  <div style="font-weight:700;color:#0f172a;font-size:12.5px;"><?= htmlspecialchars($p['scope_summary']) ?></div>
                   <?php if (!empty($p['is_negotiated'])): ?>
-                    <br><span style="color:#b45309;font-size:11px;font-weight:700;">&#9888; Negotiated Rate</span>
+                    <span style="display:inline-block;margin-top:2px;color:#b45309;font-size:10.5px;font-weight:700;background:#fffbeb;border:1px solid #fde68a;padding:1px 6px;border-radius:6px;">⚠ Negotiated Rate</span>
                   <?php endif; ?>
-                  <br><small style="color:#64748b;"><?= htmlspecialchars($p['admin_remarks']) ?></small>
+                  <?php if ($editRemVal !== ''): ?>
+                    <div style="font-size:11px;color:#64748b;margin-top:2px;">Note: <?= htmlspecialchars($editRemVal) ?></div>
+                  <?php endif; ?>
                 </td>
-                <td style="text-align:right;color:#64748b;">&#8369;<?= number_format((float)$p['standard_pf']) ?></td>
-                <td style="text-align:right;font-weight:800;color:#0f172a;">&#8369;<?= number_format((float)$p['final_pf']) ?></td>
-                <td style="text-align:center;"><?= kmc_mkt_status_badge($p['status']) ?></td>
+                <td style="text-align:right;white-space:nowrap;">
+                  <b style="color:#0f172a;font-size:13px;">&#8369;<?= number_format((float)$p['final_pf']) ?></b>
+                  <?php if (!empty($p['is_negotiated']) && abs((float)$p['final_pf'] - (float)$p['standard_pf']) > 0.01): ?>
+                    <br><small style="color:#94a3b8;text-decoration:line-through;">&#8369;<?= number_format((float)$p['standard_pf']) ?></small>
+                  <?php endif; ?>
+                </td>
+                <td style="text-align:center;white-space:nowrap;"><?= kmc_mkt_status_badge($p['status']) ?></td>
                 <td>
                   <?php if ($isAdmin): ?>
-                    <form method="post" style="display:flex;flex-direction:column;gap:5px;">
+                    <form method="post" style="display:flex;flex-direction:column;gap:6px;margin:0;">
                       <input type="hidden" name="mkt_action" value="admin_decision">
                       <input type="hidden" name="return_tab" value="view-approval-center">
                       <input type="hidden" name="ref_no" value="<?= htmlspecialchars($p['ref_no']) ?>">
-                      <input type="text" name="admin_remarks" value="<?= htmlspecialchars($p['admin_remarks'] ?? '') ?>" placeholder="Approval / revision remarks..." style="font-size:11.5px;padding:4px 7px;border:1px solid #cbd5e1;border-radius:5px;width:100%;">
-                      <div style="display:flex;gap:4px;flex-wrap:wrap;">
-                        <button type="submit" name="decision" value="Approved" class="btn btn-green btn-sm">&#10004; Approve</button>
-                        <button type="submit" name="decision" value="Draft / For Revision" class="btn btn-amber btn-sm">&#8634; Revise</button>
-                        <button type="submit" name="decision" value="Declined" class="btn btn-red btn-sm">&#10006; Reject</button>
+                      <input type="text" name="admin_remarks" value="<?= htmlspecialchars($editRemVal) ?>" placeholder="Remarks (optional)..." style="font-size:11.5px;padding:5px 8px;border:1px solid #cbd5e1;border-radius:6px;width:100%;box-sizing:border-box;">
+                      <div style="display:flex;gap:4px;flex-wrap:nowrap;">
+                        <button type="submit" name="decision" value="Approved" class="btn btn-green btn-sm" style="flex:1;padding:5px 7px;font-size:11px;white-space:nowrap;">&#10004; Approve</button>
+                        <button type="submit" name="decision" value="Draft / For Revision" class="btn btn-amber btn-sm" style="flex:1;padding:5px 7px;font-size:11px;white-space:nowrap;">&#8634; Revise</button>
+                        <button type="submit" name="decision" value="Declined" class="btn btn-red btn-sm" style="flex:1;padding:5px 7px;font-size:11px;white-space:nowrap;">&#10006; Reject</button>
                       </div>
                     </form>
                   <?php else: ?>
                     <span style="font-size:11.5px;color:#64748b;font-weight:600;">🔒 <?= htmlspecialchars($branding['approver_name']) ?> Only</span>
                   <?php endif; ?>
                 </td>
-                <td>
-                  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                    <a href="proposal_pdf.php?ref=<?= urlencode($p['ref_no']) ?>" target="_blank" class="btn btn-outline btn-sm">📄 View Automated Proposal</a>
+                <td style="white-space:nowrap;">
+                  <div style="display:flex;flex-direction:column;gap:5px;align-items:stretch;">
+                    <a href="proposal_pdf.php?ref=<?= urlencode($p['ref_no']) ?>" target="_blank" class="btn btn-outline btn-sm" style="text-align:center;padding:5px 9px;font-size:11px;">📄 View PDF</a>
                     <?php if ($canEmail): ?>
                       <form method="post" style="margin:0;">
                         <input type="hidden" name="mkt_action" value="send_proposal_email">
                         <input type="hidden" name="return_tab" value="view-approval-center">
                         <input type="hidden" name="ref_no" value="<?= htmlspecialchars($p['ref_no']) ?>">
-                        <button type="submit" class="btn btn-sm">✉️ Email Client</button>
+                        <button type="submit" class="btn btn-sm" style="width:100%;padding:5px 9px;font-size:11px;">✉️ Email Client</button>
                       </form>
                     <?php else: ?>
-                      <button type="button" class="btn btn-outline btn-sm" disabled style="opacity:0.5;cursor:not-allowed;">🔒 Email Locked</button>
+                      <button type="button" class="btn btn-outline btn-sm" disabled style="opacity:0.5;cursor:not-allowed;padding:5px 9px;font-size:11px;">🔒 Locked</button>
                     <?php endif; ?>
                   </div>
                 </td>
@@ -3693,6 +3725,7 @@ function kmc_mkt_status_badge(string $status): string {
             <?php endforeach; ?>
           </tbody>
         </table>
+        </div>
       </div>
     </section>
 
@@ -5280,21 +5313,40 @@ function filterProposalsByStatus(statusStr) {
   applyMonitoringFilters();
 }
 
+let apprActiveStatus = 'For Approval';
+
 function filterApprovalTable(statusFilter, btnEl) {
+  apprActiveStatus = statusFilter || 'ALL';
   if (btnEl && btnEl.parentElement) {
     btnEl.parentElement.querySelectorAll('.nature-pill-btn').forEach(b => b.classList.remove('active'));
     btnEl.classList.add('active');
   }
+  applyApprovalFilters();
+}
+
+function applyApprovalFilters() {
+  const q = (document.getElementById('apprSearchInput')?.value || '').toLowerCase().trim();
+  const natF = document.getElementById('apprNatureFilter')?.value || 'ALL';
+  let visible = 0;
   document.querySelectorAll('#approvalTable tbody tr').forEach(row => {
     const st = row.getAttribute('data-status') || '';
-    if (statusFilter === 'ALL') {
-      row.style.display = '';
-    } else if (statusFilter === 'For Approval') {
-      row.style.display = (st === 'For Approval') ? '' : 'none';
-    } else if (statusFilter === 'Approved') {
-      row.style.display = (st === 'Approved' || st === 'Sent' || st === 'For Follow-up') ? '' : 'none';
+    const nat = row.getAttribute('data-nature') || '';
+    const txt = row.textContent.toLowerCase();
+
+    let okSt = true;
+    if (apprActiveStatus === 'For Approval') {
+      okSt = (st === 'For Approval');
+    } else if (apprActiveStatus === 'Approved') {
+      okSt = (st === 'Approved' || st === 'Sent' || st === 'For Follow-up');
     }
+    const okNat = (natF === 'ALL' || nat.includes(natF));
+    const okQ = (!q || txt.includes(q));
+    const show = okSt && okNat && okQ;
+    row.style.display = show ? '' : 'none';
+    if (show) visible++;
   });
+  const cntEl = document.getElementById('apprVisibleCount');
+  if (cntEl) cntEl.textContent = visible;
 }
 
 // Initial filter for Approval Center to show the 5 pending proposals

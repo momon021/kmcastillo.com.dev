@@ -186,6 +186,118 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $activeTab = 'view-inquiries';
     }
 
+    // 1c. Edit Client Profile & Upload Documents from Client 360° View (Live-Synced with KMC Operations One Client Database)
+    elseif ($act === 'update_client_profile') {
+        $cid = trim((string)($_POST['client_id'] ?? ''));
+        $onlyDocs = !empty($_POST['only_docs']);
+        $updatedClient = null;
+        $oldCompanyName = '';
+        $newCorFile = '';
+        $newOtherDoc = '';
+
+        // Handle optional file uploads
+        if (!empty($_FILES['cor_file']['name']) && $_FILES['cor_file']['error'] === UPLOAD_ERR_OK) {
+            if (!is_dir(KMC_MKT_UPLOAD_DIR)) {
+                @mkdir(KMC_MKT_UPLOAD_DIR, 0775, true);
+            }
+            $safeCor = 'COR_' . time() . '_' . preg_replace('/[^A-Za-z0-9._-]/', '_', basename($_FILES['cor_file']['name']));
+            if (@move_uploaded_file($_FILES['cor_file']['tmp_name'], KMC_MKT_UPLOAD_DIR . '/' . $safeCor)) {
+                $newCorFile = $safeCor;
+            }
+        }
+        if (!empty($_FILES['other_docs']['name']) && $_FILES['other_docs']['error'] === UPLOAD_ERR_OK) {
+            if (!is_dir(KMC_MKT_UPLOAD_DIR)) {
+                @mkdir(KMC_MKT_UPLOAD_DIR, 0775, true);
+            }
+            $safeDoc = 'DOC_' . time() . '_' . preg_replace('/[^A-Za-z0-9._-]/', '_', basename($_FILES['other_docs']['name']));
+            if (@move_uploaded_file($_FILES['other_docs']['tmp_name'], KMC_MKT_UPLOAD_DIR . '/' . $safeDoc)) {
+                $newOtherDoc = $safeDoc;
+            }
+        }
+
+        foreach ($store['clients'] as &$c) {
+            if (($c['id'] ?? '') === $cid) {
+                $oldCompanyName = (string)($c['company_name'] ?? '');
+                if (!$onlyDocs) {
+                    $newName = trim((string)($_POST['company_name'] ?? ''));
+                    if ($newName !== '') $c['company_name'] = $newName;
+                    $c['trade_name']          = trim((string)($_POST['trade_name'] ?? ($c['trade_name'] ?? '')));
+                    $c['source']              = trim((string)($_POST['source'] ?? ($c['source'] ?? 'Walk-in (Office Visit)')));
+                    $c['contract_type']       = trim((string)($_POST['contract_type'] ?? ($c['contract_type'] ?? 'Tax Department')));
+                    $c['assigned_specialist'] = trim((string)($_POST['assigned_specialist'] ?? ($c['assigned_specialist'] ?? $me['name'])));
+                    $c['business_type']       = trim((string)($_POST['business_type'] ?? ($c['business_type'] ?? 'Domestic Corporation')));
+                    $c['vat_status']          = trim((string)($_POST['vat_status'] ?? ($c['vat_status'] ?? 'VAT')));
+                    $c['tin']                 = trim((string)($_POST['tin'] ?? ($c['tin'] ?? '')));
+                    $c['rdo']                 = trim((string)($_POST['rdo'] ?? ($c['rdo'] ?? '')));
+                    $c['contact_person']      = trim((string)($_POST['contact_person'] ?? ($c['contact_person'] ?? '')));
+                    $c['email']               = trim((string)($_POST['email'] ?? ($c['email'] ?? '')));
+                    $c['phone']               = trim((string)($_POST['phone'] ?? ($c['phone'] ?? '')));
+                    $c['address']             = trim((string)($_POST['address'] ?? ($c['address'] ?? '')));
+                }
+                if ($newCorFile !== '') {
+                    $c['cor_file'] = $newCorFile;
+                }
+                if ($newOtherDoc !== '') {
+                    $c['other_docs'] = $newOtherDoc;
+                }
+                $updatedClient = $c;
+                break;
+            }
+        }
+        unset($c);
+
+        if ($updatedClient) {
+            kmc_mkt_save($store);
+
+            // Live-sync updated profile & uploaded documents to KMC Operations MySQL (One Client Database)
+            try {
+                if (function_exists('kmc_pdo')) {
+                    $opsPdo = kmc_pdo();
+                    if ($opsPdo instanceof PDO) {
+                        $stFind = $opsPdo->prepare("SELECT id FROM ops_clients WHERE client_code = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)) OR LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1");
+                        $stFind->execute([$cid, $oldCompanyName, (string)$updatedClient['company_name']]);
+                        $opsCid = (int)$stFind->fetchColumn();
+                        if ($opsCid > 0) {
+                            if (!$onlyDocs) {
+                                $opsPdo->prepare("
+                                    UPDATE ops_clients
+                                    SET name = ?, trade_name = ?, business_type = ?, vat_status = ?,
+                                        tin = ?, rdo_code = ?, contact_person = ?, contact_email = ?,
+                                        contact_phone = ?, address = ?
+                                    WHERE id = ?
+                                ")->execute([
+                                    (string)$updatedClient['company_name'],
+                                    (string)($updatedClient['trade_name'] ?? ''),
+                                    (string)($updatedClient['business_type'] ?? 'Domestic Corporation'),
+                                    (string)($updatedClient['vat_status'] ?? 'VAT'),
+                                    (string)($updatedClient['tin'] ?? ''),
+                                    (string)($updatedClient['rdo'] ?? ''),
+                                    (string)($updatedClient['contact_person'] ?? ''),
+                                    (string)($updatedClient['email'] ?? ''),
+                                    (string)($updatedClient['phone'] ?? ''),
+                                    (string)($updatedClient['address'] ?? ''),
+                                    $opsCid,
+                                ]);
+                            }
+                            $insDoc = $opsPdo->prepare("INSERT INTO ops_documents (client_id, title, category, file_path, uploaded_by) VALUES (?, ?, ?, ?, ?)");
+                            if ($newCorFile !== '') {
+                                $insDoc->execute([$opsCid, 'BIR COR (Form 2303) — ' . $newCorFile, 'BIR COR', '../CRM_and_Proposal_Pipeline/download_doc.php?file=' . urlencode($newCorFile), (string)($me['name'] ?? 'Marketing')]);
+                            }
+                            if ($newOtherDoc !== '') {
+                                $insDoc->execute([$opsCid, 'SEC / Supporting Doc — ' . $newOtherDoc, 'Supporting Docs', '../CRM_and_Proposal_Pipeline/download_doc.php?file=' . urlencode($newOtherDoc), (string)($me['name'] ?? 'Marketing')]);
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable $e) {}
+
+            $flash = $onlyDocs
+                ? "Document(s) uploaded for [{$updatedClient['company_name']}] and synced to Client 360° Vault!"
+                : "Client profile for [{$updatedClient['company_name']}] updated and synced across Marketing & KMC Operations!";
+        }
+        $activeTab = 'view-inquiries';
+    }
+
     // 2. Automated Proposal Generator (Select Nature 1/2/3 + Scope -> Auto PF -> Generate Official Proposal)
     elseif ($act === 'create_proposal') {
         $clientId = trim($_POST['client_id'] ?? '');
@@ -2976,6 +3088,7 @@ function kmc_mkt_status_badge(string $status): string {
       </div>
       <script>
         window.__MKT_CLIENTS_DATA = <?= json_encode(array_values($store['clients'] ?? []), JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>;
+        window.__MKT_STAFF_NAMES = <?= json_encode(array_values(array_map(fn($hs) => (string)$hs['full_name'], $mktAccessStaff)), JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>;
         window.__MKT_PROPOSALS_DATA = <?= json_encode(array_values($store['proposals'] ?? []), JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>;
 
         function mktEsc(s) {
@@ -3138,13 +3251,41 @@ function kmc_mkt_status_badge(string $status): string {
               }).join('')
             : '<tr><td colspan="4" style="text-align:center;color:#64748b;padding:18px;">No active operations assigned yet.</td></tr>';
 
-          var docsList = (opsData && Array.isArray(opsData.documents)) ? opsData.documents : [];
+          var docsList = (opsData && Array.isArray(opsData.documents)) ? opsData.documents.slice() : [];
+          if (c.cor_file && c.cor_file !== 'COR.pdf') {
+            var hasCor = docsList.some(function(d) { return String(d.title || '').indexOf(c.cor_file) !== -1 || String(d.url || d.file_path || '').indexOf(c.cor_file) !== -1; });
+            if (!hasCor) {
+              docsList.unshift({ title: 'BIR COR (Form 2303) — ' + c.cor_file, category: 'BIR COR', service_line: 'Client Master', source: 'Marketing', created_at: c.created_at || 'Uploaded', uploaded_by: c.encoded_by || 'Marketing', url: 'download_doc.php?file=' + encodeURIComponent(c.cor_file) });
+            }
+          }
+          if (c.other_docs && c.other_docs !== 'N/A') {
+            var hasOth = docsList.some(function(d) { return String(d.title || '').indexOf(c.other_docs) !== -1 || String(d.url || d.file_path || '').indexOf(c.other_docs) !== -1; });
+            if (!hasOth) {
+              docsList.unshift({ title: 'SEC / Supporting Doc — ' + c.other_docs, category: 'Supporting Docs', service_line: 'Client Master', source: 'Marketing', created_at: c.created_at || 'Uploaded', uploaded_by: c.encoded_by || 'Marketing', url: 'download_doc.php?file=' + encodeURIComponent(c.other_docs) });
+            }
+          }
           var docRows = docsList.length
             ? docsList.map(function(doc) {
                 var href = doc.url || doc.file_path || doc.external_url || '#';
                 return '<tr><td><b>' + mktEsc(doc.title) + '</b><br><small style="color:#64748b;">' + mktEsc(doc.category || '') + '</small></td><td>' + mktEsc(doc.service_line || 'Client Master') + '<br><small style="color:#64748b;">' + mktEsc(doc.source || 'Vault') + '</small></td><td>' + mktEsc(String(doc.created_at || 'Uploaded').slice(0, 10)) + '<br><small style="color:#64748b;">By: ' + mktEsc(doc.uploaded_by || 'System') + '</small></td><td><a class="btn btn-sm" style="background:#0284c7;" href="' + mktEsc(href) + '" target="_blank">Open ↗</a></td></tr>';
               }).join('')
             : '<tr><td colspan="4" style="text-align:center;color:#64748b;padding:18px;">No archived documents found for this client yet.</td></tr>';
+
+          var buildOpts = function(arr, cur) {
+            return arr.map(function(v) {
+              var sel = (String(v).toLowerCase() === String(cur || '').toLowerCase()) ? ' selected' : '';
+              return '<option value="' + mktEsc(v) + '"' + sel + '>' + mktEsc(v) + '</option>';
+            }).join('');
+          };
+          var srcOpts  = ['Walk-in (Office Visit)', 'Existing Client (Additional Service)', 'Client Referral', 'Facebook / Social Media', 'Website / Email Inquiry', 'Direct Referral'];
+          var svcOpts  = ['Audit Contract', 'Monthly Retainers', 'Tax Department'];
+          var clsOpts  = ['Individual/Professional', 'Sole Proprietorship', 'Domestic Corporation', 'One Person Corporation', 'Partnership', 'Representative Office', 'Branch Office of Foreign Corporation', 'Non Stock / Non Profit Corporation'];
+          var vatOpts  = ['VAT', 'Non VAT', 'Not Yet Registered', 'To Be Verified'];
+          var stfOpts  = Array.isArray(window.__MKT_STAFF_NAMES) && window.__MKT_STAFF_NAMES.length ? window.__MKT_STAFF_NAMES : [sp];
+          var curBType = (oc && oc.business_type) ? oc.business_type : (c.business_type || 'Domestic Corporation');
+          var curEmail = (oc && oc.contact_email) ? oc.contact_email : (c.email || '');
+          var curPhone = (oc && oc.contact_phone) ? oc.contact_phone : (c.phone || '');
+          var curTrade = (oc && oc.trade_name) ? oc.trade_name : (c.trade_name || '');
 
           var tabBtnStyle = 'padding:6px 11px;border-radius:7px;border:none;font-size:12px;font-weight:700;cursor:pointer;';
           body.innerHTML =
@@ -3165,10 +3306,42 @@ function kmc_mkt_status_badge(string $status): string {
             '</div>' +
 
             '<div id="mc360Profile" class="mc360-pane">' +
-              '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:8px;">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">' +
                 '<h4 style="margin:0;font-size:13.5px;font-weight:800;color:#0f172a;">Company Profile</h4>' +
-                '<button type="button" class="btn btn-sm" onclick="closeMktClient360();launchProposalForClient(\'' + mktEsc(c.id) + '\',\'' + mktEsc(si.nature) + '\',\'' + mktEsc(si.disp) + '\',\'' + mktEsc(sp) + '\')">⚡ Generate New Proposal</button>' +
+                '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+                  '<button type="button" class="btn btn-outline btn-sm" id="mc360ToggleEditBtn" onclick="var f=document.getElementById(\'mc360EditFormWrap\');var t=document.getElementById(\'mc360ProfileTableWrap\');var show=(f.style.display===\'none\');f.style.display=show?\'block\':\'none\';t.style.display=show?\'none\':\'block\';this.textContent=show?\'← Back to Profile\':\'✏️ Edit Profile & Upload Docs\';">✏️ Edit Profile &amp; Upload Docs</button>' +
+                  '<button type="button" class="btn btn-sm" onclick="closeMktClient360();launchProposalForClient(\'' + mktEsc(c.id) + '\',\'' + mktEsc(si.nature) + '\',\'' + mktEsc(si.disp) + '\',\'' + mktEsc(sp) + '\')">⚡ Generate New Proposal</button>' +
+                '</div>' +
               '</div>' +
+              '<div id="mc360EditFormWrap" style="display:none;background:#f8fafc;border:1.5px solid #bfdbfe;border-radius:10px;padding:14px 16px;margin-bottom:12px;">' +
+                '<form method="post" enctype="multipart/form-data">' +
+                  '<input type="hidden" name="mkt_action" value="update_client_profile">' +
+                  '<input type="hidden" name="return_tab" value="view-inquiries">' +
+                  '<input type="hidden" name="client_id" value="' + mktEsc(c.id) + '">' +
+                  '<div class="form-grid" style="gap:10px;">' +
+                    '<div class="f-group"><label>Inquiry Source *</label><select name="source">' + buildOpts(srcOpts, c.source || c.inquiry_source || 'Walk-in (Office Visit)') + '</select></div>' +
+                    '<div class="f-group"><label>Service / Contract Type *</label><select name="contract_type">' + buildOpts(svcOpts, si.disp) + '</select></div>' +
+                    '<div class="f-group"><label>Marketing Specialist Assigned *</label><select name="assigned_specialist">' + buildOpts(stfOpts, sp) + '</select></div>' +
+                    '<div class="f-group"><label>Client / Company Name *</label><input type="text" name="company_name" required value="' + mktEsc(c.company_name || '') + '"></div>' +
+                    '<div class="f-group"><label>Business Classification</label><select name="business_type">' + buildOpts(clsOpts, curBType) + '</select></div>' +
+                    '<div class="f-group"><label>VAT Registered Status</label><select name="vat_status">' + buildOpts(vatOpts, dispVat) + '</select></div>' +
+                    '<div class="f-group"><label>BIR TIN</label><input type="text" name="tin" value="' + mktEsc(dispTin === '—' ? '' : dispTin) + '" placeholder="000-000-000-000"></div>' +
+                    '<div class="f-group"><label>BIR RDO Code</label><input type="text" name="rdo" value="' + mktEsc(dispRdo === '—' ? '' : dispRdo) + '"></div>' +
+                    '<div class="f-group"><label>Contact Person</label><input type="text" name="contact_person" value="' + mktEsc(dispContact === '—' ? '' : dispContact) + '"></div>' +
+                    '<div class="f-group"><label>Client Email *</label><input type="email" name="email" required value="' + mktEsc(curEmail) + '"></div>' +
+                    '<div class="f-group"><label>Phone / Viber</label><input type="text" name="phone" value="' + mktEsc(curPhone) + '"></div>' +
+                    '<div class="f-group"><label>Trade Name (Optional)</label><input type="text" name="trade_name" value="' + mktEsc(curTrade) + '" placeholder="DBA / Trade Name"></div>' +
+                    '<div class="f-group" style="grid-column:span 2;"><label>Registered Business Address</label><input type="text" name="address" value="' + mktEsc(dispAddr === '—' ? '' : dispAddr) + '"></div>' +
+                    '<div class="f-group"><label>Upload BIR COR (Form 2303)</label><input type="file" name="cor_file" accept=".pdf,.jpg,.jpeg,.png"></div>' +
+                    '<div class="f-group"><label>Upload SEC / Supporting Docs</label><input type="file" name="other_docs" accept=".pdf,.jpg,.jpeg,.png"></div>' +
+                  '</div>' +
+                  '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">' +
+                    '<button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById(\'mc360ToggleEditBtn\').click()">Cancel</button>' +
+                    '<button type="submit" class="btn btn-sm">💾 Save Profile &amp; Documents</button>' +
+                  '</div>' +
+                '</form>' +
+              '</div>' +
+              '<div id="mc360ProfileTableWrap">' +
               '<table class="mkt-table"><thead><tr><th style="width:34%;">Field</th><th>Details</th></tr></thead><tbody>' +
                 '<tr><td style="font-weight:700;color:#475569;">Registered Business Name</td><td><b>' + mktEsc(c.company_name || '—') + '</b></td></tr>' +
                 '<tr><td style="font-weight:700;color:#475569;">Trade Name</td><td>' + mktEsc(dispTrade) + '</td></tr>' +
@@ -3181,6 +3354,7 @@ function kmc_mkt_status_badge(string $status): string {
                 '<tr><td style="font-weight:700;color:#475569;">Date Acquired</td><td>' + mktEsc(dispAcq) + '</td></tr>' +
                 '<tr><td style="font-weight:700;color:#475569;">Account Manager / Specialist</td><td><b>' + mktEsc(dispTeam) + '</b></td></tr>' +
               '</tbody></table>' +
+              '</div>' +
             '</div>' +
 
             '<div id="mc360Eng" class="mc360-pane" style="display:none;">' +
@@ -3206,7 +3380,26 @@ function kmc_mkt_status_badge(string $status): string {
             '</div>' +
 
             '<div id="mc360Docs" class="mc360-pane" style="display:none;">' +
-              '<h4 style="margin:0 0 8px;font-size:13.5px;font-weight:800;">Client Documents</h4>' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">' +
+                '<h4 style="margin:0;font-size:13.5px;font-weight:800;">Client Documents</h4>' +
+                '<button type="button" class="btn btn-sm" style="background:#0284c7;" onclick="var d=document.getElementById(\'mc360DocUploadWrap\');d.style.display=(d.style.display===\'none\')?\'block\':\'none\';">+ Upload Document</button>' +
+              '</div>' +
+              '<div id="mc360DocUploadWrap" style="display:none;background:#f8fafc;border:1.5px solid #bfdbfe;border-radius:10px;padding:12px 14px;margin-bottom:12px;">' +
+                '<form method="post" enctype="multipart/form-data">' +
+                  '<input type="hidden" name="mkt_action" value="update_client_profile">' +
+                  '<input type="hidden" name="return_tab" value="view-inquiries">' +
+                  '<input type="hidden" name="only_docs" value="1">' +
+                  '<input type="hidden" name="client_id" value="' + mktEsc(c.id) + '">' +
+                  '<div class="form-grid" style="gap:10px;">' +
+                    '<div class="f-group"><label>Upload BIR COR (Form 2303)</label><input type="file" name="cor_file" accept=".pdf,.jpg,.jpeg,.png"></div>' +
+                    '<div class="f-group"><label>Upload SEC / Supporting Docs</label><input type="file" name="other_docs" accept=".pdf,.jpg,.jpeg,.png"></div>' +
+                  '</div>' +
+                  '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">' +
+                    '<button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById(\'mc360DocUploadWrap\').style.display=\'none\';">Cancel</button>' +
+                    '<button type="submit" class="btn btn-sm">📤 Upload &amp; Save</button>' +
+                  '</div>' +
+                '</form>' +
+              '</div>' +
               '<table class="mkt-table"><thead><tr><th>Document</th><th>Linked To</th><th>Status / Date</th><th>Action</th></tr></thead><tbody>' + docRows + '</tbody></table>' +
             '</div>';
         }

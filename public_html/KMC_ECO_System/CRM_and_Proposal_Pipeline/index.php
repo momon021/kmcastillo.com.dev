@@ -2088,11 +2088,8 @@ function kmc_mkt_status_badge(string $status): string {
         <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-2 16l-4-4 1.41-1.41L10 14.17l6.59-6.59L18 9l-8 8z"/></svg></span><span>Approval Center</span></span>
         <span class="mkt-badge-red"><?= (int)$metrics['for_approval'] ?></span>
       </button>
-      <button class="mkt-nav-btn <?= $activeTab === 'view-proposal-monitoring' ? 'active' : '' ?>" data-tab="view-proposal-monitoring">
-        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg></span><span>Proposal Monitoring</span></span>
-      </button>
-      <button class="mkt-nav-btn <?= $activeTab === 'view-followup-tracker' ? 'active' : '' ?>" data-tab="view-followup-tracker">
-        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24"><path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/></svg></span><span>Follow-up Tracker</span></span>
+      <button class="mkt-nav-btn <?= ($activeTab === 'view-proposal-monitoring' || $activeTab === 'view-followup-tracker') ? 'active' : '' ?>" data-tab="view-proposal-monitoring">
+        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg></span><span>Proposal &amp; Follow-ups</span></span>
       </button>
       <button class="mkt-nav-btn <?= $activeTab === 'view-client-documents' ? 'active' : '' ?>" data-tab="view-client-documents">
         <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24"><path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg></span><span>Client Documents</span></span>
@@ -3390,169 +3387,228 @@ function kmc_mkt_status_badge(string $status): string {
     </section>
 
     <!-- =====================================================================
-         TAB 5: PROPOSAL MONITORING (FILTER BY 3 NATURES: AUDIT, TAX DEPT, MONTHLY)
+         TAB 5: MERGED PROPOSAL MONITORING & FOLLOW-UP TRACKER
          ===================================================================== -->
-    <section class="mkt-view <?= $activeTab === 'view-proposal-monitoring' ? 'active' : '' ?>" id="view-proposal-monitoring">
-      <div class="m-card">
-        <div class="m-card-head">
-          <h3>Proposal Monitoring Registry (3 Official Natures: Audit, Tax Department [LOA &amp; SEC], Monthly)</h3>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button type="button" class="nature-pill-btn active" onclick="filterMonitoringTable('ALL', this)">All Proposals (<?= count($store['proposals']) ?>)</button>
-            <button type="button" class="nature-pill-btn" onclick="filterMonitoringTable('Audit', this)">Audit</button>
-            <button type="button" class="nature-pill-btn" onclick="filterMonitoringTable('Tax Department', this)">Tax Department</button>
-            <button type="button" class="nature-pill-btn" onclick="filterMonitoringTable('Monthly', this)">Monthly Retainers</button>
-            <?php
-              // MKT-G8: Dynamically extract available proposal years
-              $availYears = [];
-              foreach ($store['proposals'] as $pyRow) {
-                  $yr = strlen((string)($pyRow['created_at'] ?? '')) >= 4 ? substr((string)$pyRow['created_at'], 0, 4) : '';
-                  if ($yr !== '' && ctype_digit($yr)) {
-                      $availYears[$yr] = ($availYears[$yr] ?? 0) + 1;
-                  }
-              }
-              $currYr = date('Y');
-              if (!isset($availYears[$currYr])) {
-                  $availYears[$currYr] = 0;
-              }
-              krsort($availYears);
-            ?>
-            <select id="monitoringYearFilter" onchange="filterMonitoringYear(this.value)" style="padding:5px 10px;border:1.5px solid #cbd5e1;border-radius:999px;font-size:11.5px;font-weight:700;color:#1e293b;background:#fff;">
-              <option value="ALL">All Years (<?= count($store['proposals']) ?>)</option>
-              <?php foreach ($availYears as $yrKey => $yrCnt): $yrStr = (string)$yrKey; ?>
-                <option value="<?= htmlspecialchars($yrStr) ?>"><?= htmlspecialchars($yrStr) ?> Only (<?= (int)$yrCnt ?>)</option>
-              <?php endforeach; ?>
-            </select>
+    <?php
+      $latestFuByRef = [];
+      foreach (($store['followups'] ?? []) as $fuRow) {
+        $fRef = trim((string)($fuRow['ref_no'] ?? ''));
+        if ($fRef !== '' && !isset($latestFuByRef[$fRef])) {
+          $latestFuByRef[$fRef] = $fuRow;
+        }
+      }
+      $availYears = [];
+      foreach ($store['proposals'] as $pyRow) {
+        $yr = strlen((string)($pyRow['created_at'] ?? '')) >= 4 ? substr((string)$pyRow['created_at'], 0, 4) : '';
+        if ($yr !== '' && ctype_digit($yr)) {
+          $availYears[$yr] = ($availYears[$yr] ?? 0) + 1;
+        }
+      }
+      $currYr = date('Y');
+      if (!isset($availYears[$currYr])) {
+        $availYears[$currYr] = 0;
+      }
+      krsort($availYears);
+    ?>
+    <section class="mkt-view <?= ($activeTab === 'view-proposal-monitoring' || $activeTab === 'view-followup-tracker') ? 'active' : '' ?>" id="view-proposal-monitoring">
+      <!-- Top Search + Quick Controls -->
+      <div class="m-card" style="margin-bottom:14px;padding:16px 18px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
+          <div>
+            <h3 style="margin:0;font-size:16px;">Proposal Monitoring &amp; Follow-up</h3>
+            <div style="font-size:12px;color:#64748b;margin-top:2px;">
+              Showing <b id="pmVisibleCount"><?= count($store['proposals']) ?></b> of <?= count($store['proposals']) ?> proposals &bull; <?= count($store['followups'] ?? []) ?> follow-up logs
+            </div>
           </div>
+          <button type="button" class="btn btn-sm" id="btnTogglePmFollowup" onclick="togglePmFollowupDrawer()" style="background:#0284c7;">+ Log Follow-up</button>
         </div>
-        <table class="mkt-table searchable-table" id="monitoringTable">
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th>Ref. No.</th>
-              <th>Client Name</th>
-              <th>Nature (1/2/3)</th>
-              <th>Contract Type &amp; Specialist</th>
-              <th>Scope of Work</th>
-              <th style="text-align:right;">Final PF</th>
-              <th style="text-align:center;">Status</th>
-              <th>Contract PDF</th>
-            </tr>
-          </thead>
-          <tbody>
-            <?php foreach ($store['proposals'] as $pIdx => $p):
-              $pDate = trim((string)($p['created_at'] ?? ''));
-              $pYm   = strlen($pDate) >= 7 ? substr($pDate, 0, 7) : '';
-              $pYr   = strlen($pDate) >= 4 ? substr($pDate, 0, 4) : '';
-            ?>
-              <tr data-nature="<?= htmlspecialchars($p['nature']) ?>" data-status="<?= htmlspecialchars($p['status']) ?>" data-ym="<?= htmlspecialchars($pYm) ?>" data-year="<?= htmlspecialchars($pYr) ?>">
-                <td style="white-space:nowrap;color:#475569;font-weight:600;"><?= $pDate ? htmlspecialchars(date('M d, Y', strtotime($pDate))) : '&mdash;' ?></td>
-                <td><b><?= htmlspecialchars($p['ref_no']) ?></b></td>
-                <td><b><?= htmlspecialchars($p['client_name']) ?></b></td>
-                <td><b style="color:#1e3a8a;"><?= htmlspecialchars($p['nature']) ?></b></td>
-                <td><?= htmlspecialchars($p['contract_type'] ?? 'Proposal') ?><br><small style="color:#15803d;font-weight:700;">👤 <?= htmlspecialchars($p['prepared_by']) ?></small></td>
-                <td><?= htmlspecialchars($p['scope_summary']) ?></td>
-                <td style="text-align:right;font-weight:800;">&#8369;<?= number_format((float)$p['final_pf'], 2) ?></td>
-                <td style="text-align:center;"><?= kmc_mkt_status_badge($p['status']) ?></td>
-                <td style="white-space:nowrap;">
-                  <div style="display:inline-flex;gap:5px;align-items:center;">
-                    <a href="proposal_pdf.php?ref=<?= urlencode($p['ref_no']) ?>" target="_blank" class="btn btn-outline btn-sm">📄 View / Print</a>
-                    <form method="post" style="display:inline;margin:0;" onsubmit="return confirm('Permanently delete proposal <?= htmlspecialchars(addslashes($p['ref_no']), ENT_QUOTES) ?> (<?= htmlspecialchars(addslashes($p['client_name']), ENT_QUOTES) ?>)?');">
-                      <input type="hidden" name="mkt_action" value="delete_proposal">
-                      <input type="hidden" name="return_tab" value="view-proposal-monitoring">
-                      <input type="hidden" name="proposal_idx" value="<?= (int)$pIdx ?>">
-                      <input type="hidden" name="ref_no" value="<?= htmlspecialchars($p['ref_no']) ?>">
-                      <button type="submit" class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fecaca;background:#fef2f2;" title="Delete Proposal">🗑 Delete</button>
-                    </form>
-                  </div>
-                </td>
-              </tr>
+
+        <!-- Prominent Top Search Bar -->
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">
+          <div style="position:relative;flex:1;min-width:260px;">
+            <span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:14px;color:#64748b;pointer-events:none;">🔍</span>
+            <input type="text" id="pmSearchInput" oninput="applyMonitoringFilters()" placeholder="Search Ref. No., Client Name, Scope, Specialist, Status, or Follow-up Remarks..." style="width:100%;padding:10px 14px 10px 36px;border:1.5px solid #cbd5e1;border-radius:10px;font-size:13px;background:#fff;box-sizing:border-box;">
+          </div>
+          <select id="monitoringStatusFilter" onchange="applyMonitoringFilters()" style="padding:9px 12px;border:1.5px solid #cbd5e1;border-radius:10px;font-size:12.5px;font-weight:700;color:#1e293b;background:#fff;">
+            <option value="ALL">All Statuses</option>
+            <option value="For Approval">For Approval</option>
+            <option value="Approved">Approved</option>
+            <option value="For Follow-up">For Follow-up</option>
+            <option value="Pending Docs">Pending Docs</option>
+            <option value="Engaged">Engaged</option>
+            <option value="Declined">Declined</option>
+          </select>
+          <select id="monitoringYearFilter" onchange="applyMonitoringFilters()" style="padding:9px 12px;border:1.5px solid #cbd5e1;border-radius:10px;font-size:12.5px;font-weight:700;color:#1e293b;background:#fff;">
+            <option value="ALL">All Years (<?= count($store['proposals']) ?>)</option>
+            <?php foreach ($availYears as $yrKey => $yrCnt): $yrStr = (string)$yrKey; ?>
+              <option value="<?= htmlspecialchars($yrStr) ?>"><?= htmlspecialchars($yrStr) ?> (<?= (int)$yrCnt ?>)</option>
             <?php endforeach; ?>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- =====================================================================
-         TAB 6: FOLLOW-UP TRACKER
-         ===================================================================== -->
-    <section class="mkt-view <?= $activeTab === 'view-followup-tracker' ? 'active' : '' ?>" id="view-followup-tracker">
-      <div class="m-card" style="margin-bottom:18px;">
-        <div class="m-card-head">
-          <h3>Record Client Follow-up Response or Mark Client Engaged</h3>
+          </select>
+          <button type="button" class="btn btn-outline btn-sm" onclick="resetMonitoringFilters()" style="padding:9px 12px;">Reset</button>
         </div>
-        <form method="post">
-          <input type="hidden" name="mkt_action" value="update_followup">
-          <input type="hidden" name="return_tab" value="view-followup-tracker">
-          <div class="form-grid">
-            <div class="f-group">
-              <label>Proposal Reference</label>
-              <select name="ref_no" required>
-                <?php foreach ($store['proposals'] as $p): ?>
-                  <option value="<?= htmlspecialchars($p['ref_no']) ?>"><?= htmlspecialchars($p['ref_no']) ?> — <?= htmlspecialchars($p['client_name']) ?> (<?= htmlspecialchars($p['status']) ?>)</option>
-                <?php endforeach; ?>
-              </select>
-            </div>
-            <div class="f-group">
-              <label>Assigned Marketing Specialist</label>
-              <select name="assigned_to">
-                <?php foreach ($mktAccessStaff as $hs): ?>
-                  <option value="<?= htmlspecialchars($hs['full_name']) ?>"><?= htmlspecialchars($hs['full_name']) ?></option>
-                <?php endforeach; ?>
-              </select>
-            </div>
-            <div class="f-group">
-              <label>Next Follow-up Date</label>
-              <input type="date" name="due_date" value="<?= date('Y-m-d', strtotime('+2 days')) ?>">
-            </div>
-            <div class="f-group">
-              <label>Client Outcome / Status</label>
-              <select name="new_status">
-                <option value="For Follow-up">For Follow-up (Pending Client Decision)</option>
-                <option value="Pending Docs">Pending Docs (Waiting for COR / GIS)</option>
-                <option value="Engaged">Engaged (Client Signed Proposal — Ready for Turnover)</option>
-                <option value="Declined">Declined / Closed</option>
-              </select>
-            </div>
-            <div class="f-group" style="grid-column: span 2;">
-              <label>Client Response / Follow-up Remarks *</label>
-              <input type="text" name="client_response" required placeholder="e.g. Client confirmed acceptance; sending signed proposal and COR today.">
-            </div>
+
+        <!-- Nature Filter Pills -->
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="nature-pill-btn active" data-pm-nature="ALL" onclick="filterMonitoringTable('ALL', this)">All (<?= count($store['proposals']) ?>)</button>
+          <button type="button" class="nature-pill-btn" data-pm-nature="Audit" onclick="filterMonitoringTable('Audit', this)">Audit</button>
+          <button type="button" class="nature-pill-btn" data-pm-nature="Tax Department" onclick="filterMonitoringTable('Tax Department', this)">Tax Department</button>
+          <button type="button" class="nature-pill-btn" data-pm-nature="Monthly" onclick="filterMonitoringTable('Monthly', this)">Monthly Retainers</button>
+        </div>
+
+        <!-- Collapsible Quick Follow-up Drawer -->
+        <div id="pmFollowupDrawer" style="display:none;margin-top:14px;padding:14px 16px;background:#f8fafc;border:1.5px solid #bfdbfe;border-radius:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <b style="font-size:13.5px;color:#0f172a;">📝 Record Client Follow-up / Update Proposal Status</b>
+            <button type="button" onclick="togglePmFollowupDrawer(false)" style="background:none;border:none;color:#64748b;font-size:18px;cursor:pointer;line-height:1;">&times;</button>
           </div>
-          <button type="submit" class="btn">💾 Save Follow-up &amp; Update Proposal Status</button>
-        </form>
+          <form method="post">
+            <input type="hidden" name="mkt_action" value="update_followup">
+            <input type="hidden" name="return_tab" value="view-proposal-monitoring">
+            <div class="form-grid" style="gap:10px;">
+              <div class="f-group">
+                <label>Proposal Reference *</label>
+                <select name="ref_no" id="pmFuRefNo" required>
+                  <?php foreach ($store['proposals'] as $p): ?>
+                    <option value="<?= htmlspecialchars($p['ref_no']) ?>"><?= htmlspecialchars($p['ref_no']) ?> — <?= htmlspecialchars($p['client_name']) ?> (<?= htmlspecialchars($p['status']) ?>)</option>
+                  <?php endforeach; ?>
+                </select>
+              </div>
+              <div class="f-group">
+                <label>Assigned Specialist</label>
+                <select name="assigned_to" id="pmFuAssignedTo">
+                  <?php foreach ($mktAccessStaff as $hs): ?>
+                    <option value="<?= htmlspecialchars($hs['full_name']) ?>"><?= htmlspecialchars($hs['full_name']) ?></option>
+                  <?php endforeach; ?>
+                </select>
+              </div>
+              <div class="f-group">
+                <label>Next Follow-up Date</label>
+                <input type="date" name="due_date" value="<?= date('Y-m-d', strtotime('+2 days')) ?>">
+              </div>
+              <div class="f-group">
+                <label>Client Outcome / Status</label>
+                <select name="new_status" id="pmFuStatus">
+                  <option value="For Follow-up">For Follow-up (Pending Client Decision)</option>
+                  <option value="Pending Docs">Pending Docs (Waiting for COR / GIS)</option>
+                  <option value="Engaged">Engaged (Signed — Ready for Turnover)</option>
+                  <option value="Declined">Declined / Closed</option>
+                </select>
+              </div>
+              <div class="f-group" style="grid-column:1 / -1;">
+                <label>Client Response / Follow-up Remarks *</label>
+                <input type="text" name="client_response" id="pmFuRemarks" required placeholder="e.g. Client confirmed acceptance; sending signed proposal and COR today.">
+              </div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+              <button type="button" class="btn btn-outline btn-sm" onclick="togglePmFollowupDrawer(false)">Cancel</button>
+              <button type="submit" class="btn btn-sm">💾 Save Follow-up &amp; Update Status</button>
+            </div>
+          </form>
+        </div>
       </div>
 
-      <div class="m-card">
-        <div class="m-card-head">
-          <h3>Active Follow-up &amp; Action Items Queue</h3>
-        </div>
-        <table class="mkt-table searchable-table">
-          <thead>
-            <tr>
-              <th>Follow-up Date</th>
-              <th>Ref. No.</th>
-              <th>Client Name</th>
-              <th>Action Item / Remarks</th>
-              <th>Client Response Log</th>
-              <th>Assigned Specialist</th>
-              <th style="text-align:center;">Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            <?php foreach ($store['followups'] as $f): ?>
+      <!-- Unified Simplified Proposal + Follow-up Table -->
+      <div class="m-card" style="margin-bottom:14px;">
+        <div style="overflow-x:auto;">
+          <table class="mkt-table searchable-table" id="monitoringTable">
+            <thead>
               <tr>
-                <td>📅 <span class="date-chip"><?= htmlspecialchars($f['date_badge']) ?></span></td>
-                <td><b><?= htmlspecialchars($f['ref_no']) ?></b></td>
-                <td><b><?= htmlspecialchars($f['client_name']) ?></b></td>
-                <td><?= htmlspecialchars($f['remarks'] ?? 'Follow-up pending') ?></td>
-                <td style="color:#475569;"><?= htmlspecialchars($f['client_response'] ?? 'Pending response') ?></td>
-                <td><b><?= htmlspecialchars($f['assigned_to'] ?? 'Staff') ?></b></td>
-                <td style="text-align:center;"><?= kmc_mkt_status_badge($f['status']) ?></td>
+                <th>Ref. No. &amp; Date</th>
+                <th>Client &amp; Proposal Scope</th>
+                <th>Specialist</th>
+                <th style="text-align:right;">Final PF</th>
+                <th>Latest Follow-up</th>
+                <th style="text-align:center;">Status</th>
+                <th>Actions</th>
               </tr>
-            <?php endforeach; ?>
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              <?php foreach ($store['proposals'] as $pIdx => $p):
+                $pDate = trim((string)($p['created_at'] ?? ''));
+                $pYm   = strlen($pDate) >= 7 ? substr($pDate, 0, 7) : '';
+                $pYr   = strlen($pDate) >= 4 ? substr($pDate, 0, 4) : '';
+                $pNatRaw = (string)($p['nature'] ?? '');
+                $pNatClean = ($pNatRaw === 'Audit') ? 'Audit' : (($pNatRaw === 'Monthly') ? 'Monthly Retainers' : 'Tax Department');
+                $fu = $latestFuByRef[$p['ref_no']] ?? null;
+                $fuText = $fu ? trim((string)($fu['client_response'] ?? $fu['remarks'] ?? '')) : '';
+              ?>
+                <tr data-nature="<?= htmlspecialchars($pNatRaw) ?>" data-status="<?= htmlspecialchars($p['status']) ?>" data-ym="<?= htmlspecialchars($pYm) ?>" data-year="<?= htmlspecialchars($pYr) ?>">
+                  <td style="white-space:nowrap;">
+                    <b style="color:#0f172a;"><?= htmlspecialchars($p['ref_no']) ?></b><br>
+                    <small style="color:#64748b;"><?= $pDate ? htmlspecialchars(date('M d, Y', strtotime($pDate))) : '&mdash;' ?></small>
+                  </td>
+                  <td style="min-width:220px;">
+                    <b style="color:#0f172a;font-size:13px;"><?= htmlspecialchars($p['client_name']) ?></b><br>
+                    <span style="display:inline-block;font-size:10.5px;font-weight:700;color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe;padding:1px 7px;border-radius:999px;margin-top:2px;"><?= htmlspecialchars($pNatClean) ?></span>
+                    <small style="color:#475569;margin-left:4px;"><?= htmlspecialchars($p['contract_type'] ?? '') ?></small>
+                    <?php if (!empty($p['scope_summary'])): ?>
+                      <div style="font-size:11.5px;color:#64748b;margin-top:2px;"><?= htmlspecialchars($p['scope_summary']) ?></div>
+                    <?php endif; ?>
+                  </td>
+                  <td style="white-space:nowrap;font-size:12px;font-weight:700;color:#15803d;"><?= htmlspecialchars($p['prepared_by'] ?? '—') ?></td>
+                  <td style="text-align:right;font-weight:800;white-space:nowrap;">&#8369;<?= number_format((float)$p['final_pf'], 2) ?></td>
+                  <td style="max-width:230px;">
+                    <?php if ($fu): ?>
+                      <span class="date-chip" style="font-size:10.5px;">📅 <?= htmlspecialchars($fu['date_badge'] ?? 'Scheduled') ?></span>
+                      <div style="font-size:11.5px;color:#475569;margin-top:3px;"><?= htmlspecialchars($fuText ?: 'Follow-up logged') ?></div>
+                    <?php else: ?>
+                      <small style="color:#94a3b8;">No follow-up yet</small>
+                    <?php endif; ?>
+                  </td>
+                  <td style="text-align:center;white-space:nowrap;"><?= kmc_mkt_status_badge($p['status']) ?></td>
+                  <td style="white-space:nowrap;">
+                    <div style="display:inline-flex;gap:5px;align-items:center;">
+                      <button type="button" class="btn btn-sm" style="background:#0284c7;padding:5px 9px;font-size:11px;" onclick="openFollowupForProposal('<?= htmlspecialchars($p['ref_no'], ENT_QUOTES) ?>', '<?= htmlspecialchars($p['prepared_by'] ?? '', ENT_QUOTES) ?>', '<?= htmlspecialchars($p['status'] ?? '', ENT_QUOTES) ?>')">📝 Follow-up</button>
+                      <a href="proposal_pdf.php?ref=<?= urlencode($p['ref_no']) ?>" target="_blank" class="btn btn-outline btn-sm" style="padding:5px 8px;font-size:11px;" title="View / Print Proposal PDF">📄 PDF</a>
+                      <form method="post" style="display:inline;margin:0;" onsubmit="return confirm('Permanently delete proposal <?= htmlspecialchars(addslashes($p['ref_no']), ENT_QUOTES) ?> (<?= htmlspecialchars(addslashes($p['client_name']), ENT_QUOTES) ?>)?');">
+                        <input type="hidden" name="mkt_action" value="delete_proposal">
+                        <input type="hidden" name="return_tab" value="view-proposal-monitoring">
+                        <input type="hidden" name="proposal_idx" value="<?= (int)$pIdx ?>">
+                        <input type="hidden" name="ref_no" value="<?= htmlspecialchars($p['ref_no']) ?>">
+                        <button type="submit" class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fecaca;background:#fef2f2;padding:5px 8px;font-size:11px;" title="Delete Proposal">🗑</button>
+                      </form>
+                    </div>
+                  </td>
+                </tr>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        </div>
       </div>
+
+      <!-- Collapsible Chronological Follow-up Activity Log -->
+      <details class="m-card" style="padding:14px 18px;">
+        <summary style="cursor:pointer;font-weight:800;font-size:13.5px;color:#0f172a;list-style:none;display:flex;justify-content:space-between;align-items:center;">
+          <span>📋 Full Follow-up Activity Log (<?= count($store['followups'] ?? []) ?>)</span>
+          <span style="font-size:11.5px;color:#2563eb;font-weight:700;">Click to expand / collapse ▾</span>
+        </summary>
+        <div style="overflow-x:auto;margin-top:12px;">
+          <table class="mkt-table searchable-table" id="pmFollowupLogTable">
+            <thead>
+              <tr>
+                <th>Follow-up Date</th>
+                <th>Ref. No.</th>
+                <th>Client Name</th>
+                <th>Remarks &amp; Client Response</th>
+                <th>Specialist</th>
+                <th style="text-align:center;">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <?php foreach (($store['followups'] ?? []) as $f): ?>
+                <tr>
+                  <td style="white-space:nowrap;">📅 <span class="date-chip"><?= htmlspecialchars($f['date_badge'] ?? '') ?></span></td>
+                  <td style="white-space:nowrap;"><b><?= htmlspecialchars($f['ref_no'] ?? '') ?></b></td>
+                  <td><b><?= htmlspecialchars($f['client_name'] ?? '') ?></b></td>
+                  <td style="color:#475569;"><?= htmlspecialchars($f['client_response'] ?? $f['remarks'] ?? 'Pending response') ?></td>
+                  <td style="white-space:nowrap;"><b><?= htmlspecialchars($f['assigned_to'] ?? 'Staff') ?></b></td>
+                  <td style="text-align:center;"><?= kmc_mkt_status_badge($f['status'] ?? 'For Follow-up') ?></td>
+                </tr>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        </div>
+      </details>
     </section>
 
     <!-- =====================================================================
@@ -4080,6 +4136,7 @@ function kmc_mkt_status_badge(string $status): string {
 
 <script>
 function switchMktTab(tabId) {
+  if (tabId === 'view-followup-tracker') tabId = 'view-proposal-monitoring';
   document.querySelectorAll('.mkt-view').forEach(el => el.classList.remove('active'));
   document.querySelectorAll('.mkt-nav-btn').forEach(btn => {
     btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
@@ -4460,23 +4517,111 @@ function launchProposalForClient(clientId, natureVal, contractType, specialist) 
   }
 }
 
-function filterMonitoringTable(natureSubstr, btnEl) {
-  if (btnEl) {
-    btnEl.parentElement.querySelectorAll('.nature-pill-btn').forEach(b => b.classList.remove('active'));
-    btnEl.classList.add('active');
+let pmActiveNature = 'ALL';
+let pmActiveYm = '';
+
+function togglePmFollowupDrawer(forceState) {
+  const drawer = document.getElementById('pmFollowupDrawer');
+  const btn = document.getElementById('btnTogglePmFollowup');
+  if (!drawer) return;
+  const open = (typeof forceState === 'boolean') ? forceState : (drawer.style.display === 'none');
+  drawer.style.display = open ? 'block' : 'none';
+  if (btn) btn.textContent = open ? '✕ Close Follow-up Form' : '+ Log Follow-up';
+}
+
+function openFollowupForProposal(refNo, specialist, status) {
+  togglePmFollowupDrawer(true);
+  const refSel = document.getElementById('pmFuRefNo');
+  if (refSel && refNo) refSel.value = refNo;
+  const spSel = document.getElementById('pmFuAssignedTo');
+  if (spSel && specialist) {
+    for (const opt of spSel.options) {
+      if (opt.value.toLowerCase() === String(specialist).toLowerCase() || opt.value.toLowerCase().includes(String(specialist).toLowerCase())) {
+        spSel.value = opt.value;
+        break;
+      }
+    }
   }
+  const stSel = document.getElementById('pmFuStatus');
+  if (stSel && status) {
+    for (const opt of stSel.options) {
+      if (opt.value === status) { stSel.value = status; break; }
+    }
+  }
+  const rem = document.getElementById('pmFuRemarks');
+  if (rem) { rem.value = ''; rem.focus(); }
+  document.getElementById('pmFollowupDrawer')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function applyMonitoringFilters() {
+  const q = (document.getElementById('pmSearchInput')?.value || '').toLowerCase().trim();
+  const stFilter = document.getElementById('monitoringStatusFilter')?.value || 'ALL';
+  const yrFilter = document.getElementById('monitoringYearFilter')?.value || 'ALL';
+  let visible = 0;
+
   document.querySelectorAll('#monitoringTable tbody tr').forEach(row => {
     const nat = row.getAttribute('data-nature') || '';
-    row.style.display = (natureSubstr === 'ALL' || nat.includes(natureSubstr)) ? '' : 'none';
+    const st  = row.getAttribute('data-status') || '';
+    const yr  = row.getAttribute('data-year') || '';
+    const ym  = row.getAttribute('data-ym') || '';
+    const txt = row.textContent.toLowerCase();
+
+    const okNat = (pmActiveNature === 'ALL' || nat.includes(pmActiveNature));
+    const okSt  = (stFilter === 'ALL' || st.includes(stFilter));
+    const okYr  = (yrFilter === 'ALL' || yr === yrFilter);
+    const okYm  = (!pmActiveYm || ym === pmActiveYm);
+    const okQ   = (!q || txt.includes(q));
+
+    const show = okNat && okSt && okYr && okYm && okQ;
+    row.style.display = show ? '' : 'none';
+    if (show) visible++;
   });
+
+  const cntEl = document.getElementById('pmVisibleCount');
+  if (cntEl) cntEl.textContent = visible;
+
+  // Also filter collapsible Follow-up Activity Log by the top search bar
+  document.querySelectorAll('#pmFollowupLogTable tbody tr').forEach(row => {
+    row.style.display = (!q || row.textContent.toLowerCase().includes(q)) ? '' : 'none';
+  });
+}
+
+function resetMonitoringFilters() {
+  pmActiveNature = 'ALL';
+  pmActiveYm = '';
+  const inp = document.getElementById('pmSearchInput');
+  if (inp) inp.value = '';
+  const stSel = document.getElementById('monitoringStatusFilter');
+  if (stSel) stSel.value = 'ALL';
+  const yrSel = document.getElementById('monitoringYearFilter');
+  if (yrSel) yrSel.value = 'ALL';
+  document.querySelectorAll('[data-pm-nature]').forEach(b => {
+    b.classList.toggle('active', b.getAttribute('data-pm-nature') === 'ALL');
+  });
+  applyMonitoringFilters();
+}
+
+function filterMonitoringTable(natureSubstr, btnEl) {
+  pmActiveNature = natureSubstr || 'ALL';
+  pmActiveYm = '';
+  if (btnEl && btnEl.parentElement) {
+    btnEl.parentElement.querySelectorAll('.nature-pill-btn').forEach(b => b.classList.remove('active'));
+    btnEl.classList.add('active');
+  } else {
+    document.querySelectorAll('[data-pm-nature]').forEach(b => {
+      b.classList.toggle('active', b.getAttribute('data-pm-nature') === pmActiveNature);
+    });
+  }
+  applyMonitoringFilters();
 }
 
 function filterProposalsByStatus(statusStr) {
   switchMktTab('view-proposal-monitoring');
-  document.querySelectorAll('#monitoringTable tbody tr').forEach(row => {
-    const st = row.getAttribute('data-status') || '';
-    row.style.display = st.includes(statusStr) ? '' : 'none';
-  });
+  const stSel = document.getElementById('monitoringStatusFilter');
+  if (stSel) {
+    stSel.value = statusStr || 'ALL';
+  }
+  applyMonitoringFilters();
 }
 
 function filterApprovalTable(statusFilter, btnEl) {
@@ -4661,25 +4806,19 @@ function initTrendFilterDropdowns() {
 
 function jumpFilterByNature(natureKey) {
   switchMktTab('view-proposal-monitoring');
-  document.querySelectorAll('#monitoringTable tbody tr').forEach(row => {
-    const nat = row.getAttribute('data-nature') || '';
-    row.style.display = (!natureKey || natureKey === 'ALL' || nat.includes(natureKey)) ? '' : 'none';
-  });
+  filterMonitoringTable(natureKey || 'ALL');
 }
 
 function jumpFilterByMonth(ymStr) {
   switchMktTab('view-proposal-monitoring');
-  document.querySelectorAll('#monitoringTable tbody tr').forEach(row => {
-    const ym = row.getAttribute('data-ym') || '';
-    row.style.display = (!ymStr || ym === ymStr) ? '' : 'none';
-  });
+  pmActiveYm = ymStr || '';
+  applyMonitoringFilters();
 }
 
 function filterMonitoringYear(yr) {
-  document.querySelectorAll('#monitoringTable tbody tr').forEach(row => {
-    const rYr = row.getAttribute('data-year') || '';
-    row.style.display = (yr === 'ALL' || rYr === yr) ? '' : 'none';
-  });
+  const yrSel = document.getElementById('monitoringYearFilter');
+  if (yrSel) yrSel.value = yr || 'ALL';
+  applyMonitoringFilters();
 }
 
 function setTrendMetric(mode) {

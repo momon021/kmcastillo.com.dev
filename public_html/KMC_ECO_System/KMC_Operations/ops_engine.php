@@ -190,6 +190,22 @@ function ops_require_user(): array {
     $row['can_waive_dp'] = (bool)$perm['can_waive_dp'];
     $row['is_exec'] = in_array($row['ops_role'], ['Owner / Manager', 'Operations Admin'], true) || strtolower((string)$row['role']) === 'admin';
 
+    // Strictly align Marketing & Billing visibility inside KMC Ops with HRIS Access Control for non-Admins
+    if (!$row['is_exec'] && (int)$row['id'] > 0) {
+        $acFile = dirname(__DIR__) . '/shared/access_control_helper.php';
+        if (is_file($acFile)) require_once $acFile;
+        if (function_exists('kmc_ac_load_store') && function_exists('kmc_ac_effective_apps')) {
+            $acStore = kmc_ac_load_store($pdo);
+            $effApps = kmc_ac_effective_apps($row, $acStore);
+            if (empty($effApps['crm'])) {
+                $row['ops_depts'] = array_values(array_filter($row['ops_depts'], fn($d) => $d !== 'Marketing'));
+            }
+            if (empty($effApps['billing'])) {
+                $row['ops_depts'] = array_values(array_filter($row['ops_depts'], fn($d) => $d !== 'Billing'));
+            }
+        }
+    }
+
     return $row;
 }
 
@@ -219,22 +235,16 @@ function ops_infer_default_permissions(array $hrisUser): array {
         ];
     }
 
-    $depts = ['Monthly', 'Archiving'];
-    if (strpos($dept, 'tax') !== false || strpos($pos, 'tax') !== false) {
-        $depts[] = 'Tax Department';
-    }
-    if (strpos($pos, 'audit') !== false) {
-        $depts[] = 'Audit';
-    }
-    if (strpos($pos, 'cashier') !== false || strpos($dept, 'billing') !== false) {
-        $depts[] = 'Billing';
+    $depts = ['Audit', 'Tax Department', 'Monthly', 'Archiving'];
+    if (strpos($dept, 'audit') !== false) {
+        $depts = ['Audit', 'Archiving'];
+    } elseif (strpos($dept, 'tax') !== false) {
+        $depts = ['Tax Department', 'Archiving'];
+    } elseif (strpos($dept, 'month') !== false || strpos($dept, 'bookkeep') !== false) {
+        $depts = ['Monthly', 'Archiving'];
     }
     if (strpos($pos, 'team leader') !== false || strpos($pos, 'specialist') !== false) {
-        $depts = array_values(array_unique(array_merge($depts, ['Audit', 'Tax Department', 'Monthly', 'Archiving'])));
-    }
-    if (in_array($email, ['roseb.kmcastillo@gmail.com', 'aguirre.kmcastillo@gmail.com', 'beyoncep.kmcastillo@gmail.com', 'kaylac.kmcastillo@gmail.com'], true)) {
-        $depts[] = 'Marketing';
-        $depts[] = 'Billing';
+        $depts = ['Audit', 'Tax Department', 'Monthly', 'Archiving'];
     }
 
     $isTL = strpos($pos, 'team leader') !== false;
@@ -1354,6 +1364,37 @@ function ops_renew_monthly_tasks(PDO $pdo, array $actor, string $ym, ?int $onlyE
         'tasks_created' => $tasksCreated,
         'skipped'       => $skippedCount,
     ];
+}
+
+/**
+ * Enforce HRIS Access Control for KMC Operations portal.
+ * Blocks Marketing-only and Billing-only users from opening KMC_Operations/index.php directly.
+ */
+function ops_require_operations_access(PDO $pdo, array $me): void {
+    if (ops_is_owner($me) || !empty($me['is_exec']) || !empty($me['can_manage_users'])) {
+        return;
+    }
+    $allowed = false;
+    $acFile = dirname(__DIR__) . '/shared/access_control_helper.php';
+    if (is_file($acFile)) require_once $acFile;
+    if (function_exists('kmc_ac_load_store') && function_exists('kmc_ac_effective_apps')) {
+        $acStore = kmc_ac_load_store($pdo);
+        $eff = kmc_ac_effective_apps($me, $acStore);
+        $allowed = !empty($eff['operations']);
+    }
+    if (!$allowed) {
+        http_response_code(403);
+        header('Content-Type: text/html; charset=UTF-8');
+        echo '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Access Restricted — KMC Operations</title></head>'
+           . '<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;padding:20px;">'
+           . '<div style="max-width:460px;width:100%;background:#fff;border:1px solid #e2e8f0;border-top:4px solid #dc2626;border-radius:14px;padding:28px;box-shadow:0 12px 30px rgba(15,23,42,.08);text-align:center;">'
+           . '<div style="font-size:34px;margin-bottom:8px;">🔒</div>'
+           . '<h2 style="margin:0 0 8px;color:#0f172a;font-size:19px;">Operations Access Restricted</h2>'
+           . '<p style="margin:0 0 18px;color:#475569;font-size:13.5px;line-height:1.5;">Your account does not have permission to access <b>KMC Operations</b>. Contact an Administrator in HRIS Access Control if you need access.</p>'
+           . '<a href="../Human%20Resources%20Information%20System/portal_select.php" style="display:inline-block;background:#1d4ed8;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:700;font-size:13px;">← Return to Portal Hub</a>'
+           . '</div></body></html>';
+        exit;
+    }
 }
 
 /**

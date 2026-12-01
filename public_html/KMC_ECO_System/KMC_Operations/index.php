@@ -19,6 +19,7 @@ require_once __DIR__ . '/ops_engine.php';
 
 $me   = ops_require_user();
 $pdo  = ops_db();
+ops_require_operations_access($pdo, $me);
 $csrf = ops_csrf_token();
 
 // Live sync with Marketing & Billing portals (idempotent & fault-tolerant)
@@ -525,27 +526,31 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
       <button type="button" class="ops-nav-item active" data-view="view-dashboard" data-title="Operations Dashboard" data-sub="Customizable Department View · Client Lifecycle Pipeline">
         <span class="ops-nav-left"><span>📊</span><span>Dashboard</span></span>
       </button>
-      <button type="button" class="ops-nav-item" data-view="view-approvals" data-title="Approval Center" data-sub="Down Payment Waivers, Quality Review Sign-Offs, Proposals &amp; Escalations">
-        <span class="ops-nav-left"><span>✅</span><span>Approval Center</span></span>
-        <?php if ($pendingApprovalsCount > 0): ?><span class="ops-nav-badge"><?=$pendingApprovalsCount?></span><?php endif; ?>
-      </button>
+      <?php if (!empty($me['can_approve']) || !empty($me['is_exec'])): ?>
+        <button type="button" class="ops-nav-item" data-view="view-approvals" data-title="Approval Center" data-sub="Down Payment Waivers, Quality Review Sign-Offs, Proposals &amp; Escalations">
+          <span class="ops-nav-left"><span>✅</span><span>Approval Center</span></span>
+          <?php if ($pendingApprovalsCount > 0): ?><span class="ops-nav-badge"><?=$pendingApprovalsCount?></span><?php endif; ?>
+        </button>
+      <?php endif; ?>
       <button type="button" class="ops-nav-item" data-view="view-clients" data-title="Client Portfolio (360°)" data-sub="Master Client Registry, Availed Services, Billing &amp; Transaction History">
         <span class="ops-nav-left"><span>🏢</span><span>Client Portfolio</span></span>
       </button>
 
-      <div class="ops-nav-group">Acquisition &amp; Billing</div>
-      <?php if (ops_user_has_dept($me, 'Marketing')): ?>
-        <button type="button" class="ops-nav-item" data-view="view-marketing" data-title="Marketing &amp; Proposal Pipeline" data-sub="Client Inquiry, Proposal Review &amp; Automatic Billing Handoff Upon Engagement">
-          <span class="ops-nav-left"><span>📣</span><span>Marketing</span></span>
-        </button>
-        <a class="ops-nav-sub" href="../CRM_and_Proposal_Pipeline/index.php" target="_blank"><span>↳ Open Full Marketing Portal</span><span>↗</span></a>
-      <?php endif; ?>
+      <?php if (ops_user_has_dept($me, 'Marketing') || ops_user_has_dept($me, 'Billing')): ?>
+        <div class="ops-nav-group">Acquisition &amp; Billing</div>
+        <?php if (ops_user_has_dept($me, 'Marketing')): ?>
+          <button type="button" class="ops-nav-item" data-view="view-marketing" data-title="Marketing &amp; Proposal Pipeline" data-sub="Client Inquiry, Proposal Review &amp; Automatic Billing Handoff Upon Engagement">
+            <span class="ops-nav-left"><span>📣</span><span>Marketing</span></span>
+          </button>
+          <a class="ops-nav-sub" href="../CRM_and_Proposal_Pipeline/index.php" target="_blank"><span>↳ Open Full Marketing Portal</span><span>↗</span></a>
+        <?php endif; ?>
 
-      <?php if (ops_user_has_dept($me, 'Billing')): ?>
-        <button type="button" class="ops-nav-item" data-view="view-billing" data-title="Billing, SOA &amp; Collection" data-sub="SOA Issuance, Payment Verification &amp; Automatic Service Delivery Routing">
-          <span class="ops-nav-left"><span>🧾</span><span>Billing &amp; Collection</span></span>
-        </button>
-        <a class="ops-nav-sub" href="../KMC_Billing/index.php" target="_blank"><span>↳ Open Full Billing System</span><span>↗</span></a>
+        <?php if (ops_user_has_dept($me, 'Billing')): ?>
+          <button type="button" class="ops-nav-item" data-view="view-billing" data-title="Billing, SOA &amp; Collection" data-sub="SOA Issuance, Payment Verification &amp; Automatic Service Delivery Routing">
+            <span class="ops-nav-left"><span>🧾</span><span>Billing &amp; Collection</span></span>
+          </button>
+          <a class="ops-nav-sub" href="../KMC_Billing/index.php" target="_blank"><span>↳ Open Full Billing System</span><span>↗</span></a>
+        <?php endif; ?>
       <?php endif; ?>
 
       <div class="ops-nav-group">Service Delivery Teams</div>
@@ -766,7 +771,9 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
               <button type="button" onclick="switchOpsTab('view-monthly')" style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.18);color:#fff;padding:6px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;">📅 Monthly (<?=$dashDeptStats['Monthly']['active']?>)</button>
             <?php endif; ?>
             <button type="button" onclick="switchOpsTab('view-documents')" style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.18);color:#fff;padding:6px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;">📁 Document Archiving (<?=count($documents)?>)</button>
-            <a href="../CRM_and_Proposal_Pipeline/index.php" target="_blank" style="margin-left:auto;background:#2563eb;border:1px solid #3b82f6;color:#fff;padding:6px 13px;border-radius:8px;font-size:12px;font-weight:700;text-decoration:none;">📣 Marketing Portal ↗</a>
+            <?php if (ops_user_has_dept($me, 'Marketing')): ?>
+              <a href="../CRM_and_Proposal_Pipeline/index.php" target="_blank" style="margin-left:auto;background:#2563eb;border:1px solid #3b82f6;color:#fff;padding:6px 13px;border-radius:8px;font-size:12px;font-weight:700;text-decoration:none;">📣 Marketing Portal ↗</a>
+            <?php endif; ?>
           </div>
         </div>
 

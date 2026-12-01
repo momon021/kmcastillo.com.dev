@@ -3468,7 +3468,10 @@ function kmc_mkt_status_badge(string $status): string {
               <div class="f-group">
                 <label>Proposal Reference *</label>
                 <select name="ref_no" id="pmFuRefNo" required>
-                  <?php foreach ($store['proposals'] as $p): ?>
+                  <?php foreach ($store['proposals'] as $p):
+                    $pStLow = strtolower(trim((string)($p['status'] ?? '')));
+                    if (strpos($pStLow, 'engaged') !== false || strpos($pStLow, 'turned over') !== false) continue;
+                  ?>
                     <option value="<?= htmlspecialchars($p['ref_no']) ?>"><?= htmlspecialchars($p['ref_no']) ?> — <?= htmlspecialchars($p['client_name']) ?> (<?= htmlspecialchars($p['status']) ?>)</option>
                   <?php endforeach; ?>
                 </select>
@@ -3531,6 +3534,8 @@ function kmc_mkt_status_badge(string $status): string {
                 $pNatClean = ($pNatRaw === 'Audit') ? 'Audit' : (($pNatRaw === 'Monthly') ? 'Monthly Retainers' : 'Tax Department');
                 $fu = $latestFuByRef[$p['ref_no']] ?? null;
                 $fuText = $fu ? trim((string)($fu['client_response'] ?? $fu['remarks'] ?? '')) : '';
+                $pStLow = strtolower(trim((string)($p['status'] ?? '')));
+                $isEngagedDone = (strpos($pStLow, 'engaged') !== false || strpos($pStLow, 'turned over') !== false);
               ?>
                 <tr data-nature="<?= htmlspecialchars($pNatRaw) ?>" data-status="<?= htmlspecialchars($p['status']) ?>" data-ym="<?= htmlspecialchars($pYm) ?>" data-year="<?= htmlspecialchars($pYr) ?>">
                   <td style="white-space:nowrap;">
@@ -3548,7 +3553,9 @@ function kmc_mkt_status_badge(string $status): string {
                   <td style="white-space:nowrap;font-size:12px;font-weight:700;color:#15803d;"><?= htmlspecialchars($p['prepared_by'] ?? '—') ?></td>
                   <td style="text-align:right;font-weight:800;white-space:nowrap;">&#8369;<?= number_format((float)$p['final_pf'], 2) ?></td>
                   <td style="max-width:230px;">
-                    <?php if ($fu): ?>
+                    <?php if ($isEngagedDone): ?>
+                      <span style="display:inline-block;font-size:11px;font-weight:700;color:#15803d;background:#f0fdf4;border:1px solid #bbf7d0;padding:2px 8px;border-radius:999px;">✓ Engaged — No follow-up needed</span>
+                    <?php elseif ($fu): ?>
                       <span class="date-chip" style="font-size:10.5px;">📅 <?= htmlspecialchars($fu['date_badge'] ?? 'Scheduled') ?></span>
                       <div style="font-size:11.5px;color:#475569;margin-top:3px;"><?= htmlspecialchars($fuText ?: 'Follow-up logged') ?></div>
                     <?php else: ?>
@@ -3558,7 +3565,9 @@ function kmc_mkt_status_badge(string $status): string {
                   <td style="text-align:center;white-space:nowrap;"><?= kmc_mkt_status_badge($p['status']) ?></td>
                   <td style="white-space:nowrap;">
                     <div style="display:inline-flex;gap:5px;align-items:center;">
-                      <button type="button" class="btn btn-sm" style="background:#0284c7;padding:5px 9px;font-size:11px;" onclick="openFollowupForProposal('<?= htmlspecialchars($p['ref_no'], ENT_QUOTES) ?>', '<?= htmlspecialchars($p['prepared_by'] ?? '', ENT_QUOTES) ?>', '<?= htmlspecialchars($p['status'] ?? '', ENT_QUOTES) ?>')">📝 Follow-up</button>
+                      <?php if (!$isEngagedDone): ?>
+                        <button type="button" class="btn btn-sm" style="background:#0284c7;padding:5px 9px;font-size:11px;" onclick="openFollowupForProposal('<?= htmlspecialchars($p['ref_no'], ENT_QUOTES) ?>', '<?= htmlspecialchars($p['prepared_by'] ?? '', ENT_QUOTES) ?>', '<?= htmlspecialchars($p['status'] ?? '', ENT_QUOTES) ?>')">📝 Follow-up</button>
+                      <?php endif; ?>
                       <a href="proposal_pdf.php?ref=<?= urlencode($p['ref_no']) ?>" target="_blank" class="btn btn-outline btn-sm" style="padding:5px 8px;font-size:11px;" title="View / Print Proposal PDF">📄 PDF</a>
                       <form method="post" style="display:inline;margin:0;" onsubmit="return confirm('Permanently delete proposal <?= htmlspecialchars(addslashes($p['ref_no']), ENT_QUOTES) ?> (<?= htmlspecialchars(addslashes($p['client_name']), ENT_QUOTES) ?>)?');">
                         <input type="hidden" name="mkt_action" value="delete_proposal">

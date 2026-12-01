@@ -409,7 +409,7 @@
     f.querySelector('[name="id"]').value = clientObj ? clientObj.id : '';
     document.getElementById('clientModalTitle').textContent = clientObj ? 'Edit Client Portfolio Profile' : 'Add New Client to Portfolio';
     if (clientObj) {
-      ['client_code','name','tin','rdo_code','business_type','sec_dti_no','contact_person','contact_email','contact_phone','address','google_drive_url','client_gc_link','billing_terms','retainer_amount','assigned_tl_user_id','status','notes'].forEach(k => {
+      ['client_code','name','trade_name','tin','rdo_code','business_type','vat_status','sec_dti_no','contact_person','contact_email','contact_phone','address','google_drive_url','client_gc_link','billing_terms','retainer_amount','assigned_tl_user_id','status','date_acquired','notes'].forEach(k => {
         const el = f.querySelector(`[name="${k}"]`);
         if (el && clientObj[k] !== undefined && clientObj[k] !== null) el.value = clientObj[k];
       });
@@ -430,93 +430,207 @@
   function esc(s) {
     return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   }
+  window.switchClient360Tab = (paneId, btn) => {
+    document.querySelectorAll('.c360-pane').forEach(p => { p.style.display = (p.id === paneId) ? 'block' : 'none'; });
+    document.querySelectorAll('.c360-tab').forEach(b => { b.className = 'ops-btn ops-btn-sec ops-btn-sm c360-tab'; });
+    if (btn) btn.className = 'ops-btn ops-btn-primary ops-btn-sm c360-tab';
+  };
+
   window.openClient360 = async (clientId) => {
     const body = document.getElementById('client360Body');
     const title = document.getElementById('client360Title');
     if (!body) return;
-    body.innerHTML = '<div style="padding:24px;text-align:center;color:#64748b;">Loading complete Client 360° profile...</div>';
+    body.innerHTML = '<div style="padding:28px;text-align:center;color:#64748b;">Loading Individual Client Dashboard...</div>';
     window.openOpsModal('client360Modal');
     try {
       const res = await fetch(`ops_api.php?action=get_client_360&client_id=${encodeURIComponent(clientId)}`, { credentials: 'same-origin' });
       const d = await res.json();
       if (!d.ok) throw new Error(d.error || 'Failed to load client.');
       const c = d.client;
-      title.textContent = `${c.name} (${c.client_code}) — Client 360°`;
-
+      const perms = d.permissions || { can_view_billing: true, can_view_tin: true, can_edit_client: true };
+      const totals = d.totals || { billed: 0, collected: 0, outstanding: 0 };
       const stagesMap = CFG.stages || {};
-      const engRows = (d.engagements || []).map(e => `
-        <tr>
-          <td><b>${esc(e.ref_no)}</b></td>
-          <td>${esc(e.title)}</td>
-          <td><span class="pill pill-normal">${esc(e.service_line)}</span></td>
-          <td>${esc(stagesMap[e.stage_no] || 'Active')}</td>
-          <td><span class="pill ${e.priority_tag==='URGENT'?'pill-urgent':(e.priority_tag==='TO PASS'?'pill-topass':'pill-normal')}">${esc(e.priority_tag)}</span></td>
-          <td>₱${Number(e.contract_fee||0).toLocaleString('en-PH',{minimumFractionDigits:2})}</td>
-          <td>${esc(e.billing_status)}</td>
-        </tr>`).join('') || '<tr><td colspan="7" style="text-align:center;color:#64748b;">No engagements recorded yet.</td></tr>';
+      const fmtMoney = (v) => '₱' + Number(v || 0).toLocaleString('en-PH', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+      const classification = `${c.business_type || 'Corporation'}${c.vat_status ? ' — ' + c.vat_status : ''}`;
+      const acquiredLbl = c.date_acquired || (c.created_at ? String(c.created_at).slice(0, 10) : '—');
+      const contactChannels = [c.contact_email, c.contact_phone, c.client_gc_link].filter(Boolean).join(' · ') || '—';
 
-      const billRows = (d.billing || []).map(b => `
-        <tr>
+      title.textContent = `Client Dashboard — ${c.name}`;
+
+      // Tab 1: Company Profile
+      const profileHtml = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+          <h4 style="margin:0;font-size:13.5px;font-weight:800;color:#0f172a;">1. Company Profile</h4>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${c.google_drive_url ? `<a class="ops-btn ops-btn-sec ops-btn-sm" href="${esc(c.google_drive_url)}" target="_blank">📁 Drive Folder</a>` : ''}
+            ${perms.can_edit_client ? `<button type="button" class="ops-btn ops-btn-primary ops-btn-sm" id="c360EditBtn">✏️ Edit Profile</button>` : ''}
+          </div>
+        </div>
+        <div class="ops-table-wrap">
+          <table class="ops-table">
+            <thead><tr><th style="width:34%;">Field</th><th>Details</th></tr></thead>
+            <tbody>
+              <tr><td style="font-weight:700;color:#475569;">Registered Business Name</td><td><b>${esc(c.name)}</b></td></tr>
+              <tr><td style="font-weight:700;color:#475569;">Trade Name</td><td>${esc(c.trade_name || '—')}</td></tr>
+              <tr><td style="font-weight:700;color:#475569;">TIN / RDO</td><td><b>${esc(c.tin || '—')}</b>${c.rdo_code ? ' · ' + esc(c.rdo_code) : ''}</td></tr>
+              <tr><td style="font-weight:700;color:#475569;">SEC / DTI Registration</td><td>${esc(c.business_type || '—')}${c.sec_dti_no ? ' · ' + esc(c.sec_dti_no) : ''}</td></tr>
+              <tr><td style="font-weight:700;color:#475569;">VAT Status</td><td><span class="pill pill-normal">${esc(c.vat_status || 'VAT Registered')}</span></td></tr>
+              <tr><td style="font-weight:700;color:#475569;">Business Address</td><td>${esc(c.address || '—')}</td></tr>
+              <tr><td style="font-weight:700;color:#475569;">Primary Contact</td><td><b>${esc(c.contact_person || '—')}</b></td></tr>
+              <tr><td style="font-weight:700;color:#475569;">Contact Channels</td><td>${esc(contactChannels)}</td></tr>
+              <tr><td style="font-weight:700;color:#475569;">Date Acquired</td><td>${esc(acquiredLbl)}</td></tr>
+              <tr><td style="font-weight:700;color:#475569;">Account Manager / Assigned Team</td><td><b>${esc(c.tl_name || 'Unassigned')}</b></td></tr>
+            </tbody>
+          </table>
+        </div>
+      `;
+
+      // Tab 2: Engagements
+      const engRows = (d.engagements || []).map(e => {
+        const feeLbl = fmtMoney(e.contract_fee) + (e.engagement_type === 'Monthly Retainer' || e.service_line === 'Monthly' ? '/month' : ' project');
+        const stLbl = stagesMap[e.stage_no] || 'Active';
+        const stCls = Number(e.stage_no) >= 12 ? 'pill-green' : (Number(e.stage_no) >= 8 ? 'pill-normal' : 'pill-topass');
+        return `<tr>
+          <td style="white-space:nowrap;"><b>${esc(e.ref_no)}</b>${e.ops_ticket_no ? `<br><small style="color:#1d4ed8;font-weight:700;">🎫 ${esc(e.ops_ticket_no)}</small>` : ''}</td>
+          <td><b>${esc(e.title)}</b><br><small style="color:#64748b;">${esc(e.service_line)}</small></td>
+          <td style="font-weight:700;">${esc(feeLbl)}</td>
+          <td><span class="pill ${stCls}">${esc(stLbl)}</span></td>
+          <td><button type="button" class="ops-btn ops-btn-primary ops-btn-sm" onclick="closeOpsModal('client360Modal');openTicket360(${e.id});">🎫 Ticket</button></td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:20px;">No engagements recorded yet.</td></tr>';
+
+      // Tab 3: Billing History (live from ops_billing_ledger)
+      const billRows = (d.billing || []).map(b => {
+        const isPaid = b.payment_status === 'Fully Paid';
+        const isPartial = b.payment_status === '50% DP Paid';
+        const bCls = isPaid ? 'pill-green' : (isPartial ? 'pill-normal' : 'pill-urgent');
+        return `<tr>
           <td><b>${esc(b.soa_no)}</b></td>
           <td>${esc(b.description)}</td>
-          <td>₱${Number(b.total_fee||0).toLocaleString('en-PH',{minimumFractionDigits:2})}</td>
-          <td>₱${Number(b.amount_paid||0).toLocaleString('en-PH',{minimumFractionDigits:2})}</td>
-          <td><span class="pill ${b.payment_status==='Fully Paid'?'pill-green':'pill-topass'}">${esc(b.payment_status)}</span></td>
-          <td>${esc(b.or_reference || '—')}</td>
-        </tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:#64748b;">No SOA/Billing records yet.</td></tr>';
+          <td style="white-space:nowrap;">${esc((b.created_at || '').slice(0, 10))}</td>
+          <td style="font-weight:700;">${fmtMoney(b.total_fee)}</td>
+          <td><span class="pill ${bCls}">${esc(b.payment_status || 'Unpaid')}</span></td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:20px;">No billing records yet.</td></tr>';
 
+      // Tab 4: Collection History (live from ops_billing_ledger)
+      const colRows = (d.billing || []).map(b => {
+        const paid = Number(b.amount_paid || 0);
+        const bal = Math.max(0, Number(b.total_fee || 0) - paid);
+        return `<tr>
+          <td><b>${esc(b.or_reference || '—')}</b></td>
+          <td>${esc(b.soa_no)}</td>
+          <td style="white-space:nowrap;">${b.paid_at ? esc(String(b.paid_at).slice(0, 10)) : '<span style="color:#d97706;font-weight:700;">Pending</span>'}</td>
+          <td style="font-weight:700;color:#15803d;">${fmtMoney(paid)}</td>
+          <td style="font-weight:700;color:${bal > 0 ? '#dc2626' : '#64748b'};">${fmtMoney(bal)}</td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:20px;">No collection records yet.</td></tr>';
+
+      // Tab 5: Operations & Assignments
+      const opsRows = (d.engagements || []).map(e => {
+        const stLbl = stagesMap[e.stage_no] || 'Active';
+        const nextAct = e.next_task_title || (Number(e.stage_no) < 8 ? 'Awaiting Billing Clearance' : (Number(e.stage_no) >= 12 ? 'Completed & Archived' : stLbl));
+        const pct = Number(e.task_total || 0) > 0 ? Math.round((Number(e.task_done || 0) / Number(e.task_total || 1)) * 100) : (Number(e.stage_no) >= 12 ? 100 : 0);
+        return `<tr>
+          <td><b>${esc(e.title)}</b>${e.ops_ticket_no ? `<br><small style="color:#1d4ed8;font-weight:700;">🎫 ${esc(e.ops_ticket_no)}</small>` : ''}</td>
+          <td><b>${esc(e.service_line)}</b><br><small style="color:#64748b;">${esc(e.assignee_name || 'Unassigned')}</small></td>
+          <td>${esc(nextAct)}</td>
+          <td><span class="pill pill-normal">${esc(stLbl)}</span>${Number(e.task_total || 0) > 0 ? `<div style="font-size:11px;color:#64748b;margin-top:2px;">${e.task_done}/${e.task_total} tasks (${pct}%)</div>` : ''}</td>
+          <td><button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="closeOpsModal('client360Modal');openTicket360(${e.id});">Open →</button></td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:20px;">No active operations assigned yet.</td></tr>';
+
+      // Tab 6: Client Documents
       const docRows = (d.documents || []).map(doc => {
         const href = doc.url || doc.file_path || doc.external_url || '#';
         const src = doc.source || 'Operations Vault';
-        const srcCls = src === 'Billing & SOA' ? 'pill-green' : (src === 'Marketing Portal' ? 'pill-purple' : 'pill-normal');
+        const linkedTo = doc.service_line ? doc.service_line : 'Client Master';
+        const dtLbl = doc.created_at ? String(doc.created_at).slice(0, 10) : 'Uploaded';
         return `<tr>
-          <td><span class="pill ${srcCls}">${esc(src)}</span></td>
-          <td><b>${esc(doc.title)}</b></td>
-          <td>${esc(doc.category)}</td>
-          <td>${esc(doc.tax_period || '—')}</td>
-          <td>${esc(doc.uploaded_by || doc.uploaded_by_name || '—')}</td>
-          <td><a class="ops-btn ops-btn-sec ops-btn-sm" href="${esc(href)}" target="_blank">Open ↗</a></td>
+          <td><b>${esc(doc.title)}</b><br><small style="color:#64748b;">${esc(doc.category || '')}</small></td>
+          <td><span class="pill pill-normal">${esc(linkedTo)}</span><br><small style="color:#64748b;">${esc(src)}</small></td>
+          <td><span class="pill pill-green">${esc(dtLbl)}</span><br><small style="color:#64748b;">By: ${esc(doc.uploaded_by || 'System')}</small></td>
+          <td><a class="ops-btn ops-btn-sky ops-btn-sm" href="${esc(href)}" target="_blank">Open ↗</a></td>
         </tr>`;
-      }).join('') || '<tr><td colspan="6" style="text-align:center;color:#64748b;">No documents found across portals yet.</td></tr>';
-
-      const histRows = (d.history || []).map(h => `
-        <tr>
-          <td style="white-space:nowrap;">${esc(h.created_at)}</td>
-          <td><b>${esc(h.user_name)}</b><br><small style="color:#64748b;">${esc(h.user_dept||'')}</small></td>
-          <td><span class="pill pill-normal">${esc(h.action)}</span></td>
-          <td>${esc(h.summary)}</td>
-        </tr>`).join('') || '<tr><td colspan="4" style="text-align:center;color:#64748b;">No transaction history yet.</td></tr>';
+      }).join('') || '<tr><td colspan="4" style="text-align:center;color:#64748b;padding:20px;">No documents archived for this client yet.</td></tr>';
 
       body.innerHTML = `
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:16px;background:#f8fafc;padding:12px;border-radius:10px;border:1px solid #e2e8f0;">
-          <div><small style="color:#64748b;font-weight:700;">TIN / RDO</small><div style="font-weight:800;">${esc(c.tin||'—')} · ${esc(c.rdo_code||'—')}</div></div>
-          <div><small style="color:#64748b;font-weight:700;">Business Type / SEC-DTI</small><div style="font-weight:700;">${esc(c.business_type)} ${c.sec_dti_no ? '· ' + esc(c.sec_dti_no) : ''}</div></div>
-          <div><small style="color:#64748b;font-weight:700;">Contact Person</small><div style="font-weight:700;">${esc(c.contact_person||'—')}<br><small>${esc(c.contact_email||'')} ${esc(c.contact_phone||'')}</small></div></div>
-          <div><small style="color:#64748b;font-weight:700;">Billing & Retainer</small><div style="font-weight:800;color:#15803d;">₱${Number(c.retainer_amount||0).toLocaleString('en-PH',{minimumFractionDigits:2})} <small style="color:#64748b;">(${esc(c.billing_terms)})</small></div></div>
-          <div><small style="color:#64748b;font-weight:700;">Onboarding Links</small>
-            <div style="display:flex;gap:6px;margin-top:3px;flex-wrap:wrap;">
-              ${c.google_drive_url ? `<a class="ops-btn ops-btn-sec ops-btn-sm" href="${esc(c.google_drive_url)}" target="_blank">📁 Drive</a>` : '<span style="font-size:11.5px;color:#94a3b8;">No Drive link</span>'}
-              ${c.client_gc_link ? `<a class="ops-btn ops-btn-sec ops-btn-sm" href="${esc(c.client_gc_link)}" target="_blank">💬 Client GC</a>` : ''}
-            </div>
+        <!-- 4-Tile Client Identity Header Strip -->
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin-bottom:14px;background:#0F172A;color:#F8FAFC;padding:14px 16px;border-radius:12px;">
+          <div><small style="color:#94A3B8;font-size:10px;font-weight:800;letter-spacing:0.6px;">CLIENT ID</small><div style="font-size:15px;font-weight:800;color:#60A5FA;margin-top:2px;">${esc(c.client_code)}</div></div>
+          <div><small style="color:#94A3B8;font-size:10px;font-weight:800;letter-spacing:0.6px;">STATUS</small><div style="margin-top:3px;"><span class="pill ${c.status==='Active'?'pill-green':'pill-topass'}">${esc(String(c.status||'Active').toUpperCase())}</span></div></div>
+          <div><small style="color:#94A3B8;font-size:10px;font-weight:800;letter-spacing:0.6px;">CLASSIFICATION</small><div style="font-size:12.5px;font-weight:700;margin-top:2px;">${esc(classification)}</div></div>
+          <div><small style="color:#94A3B8;font-size:10px;font-weight:800;letter-spacing:0.6px;">ASSIGNED TEAM</small><div style="font-size:13px;font-weight:700;margin-top:2px;">${esc(c.tl_name || 'Unassigned')}</div></div>
+        </div>
+
+        <!-- 6 Individual Client Dashboard Tabs -->
+        <div style="display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid #E2E8F0;padding-bottom:10px;margin-bottom:14px;">
+          <button type="button" class="ops-btn ops-btn-primary ops-btn-sm c360-tab" onclick="switchClient360Tab('c360Profile', this)">Company Profile</button>
+          <button type="button" class="ops-btn ops-btn-sec ops-btn-sm c360-tab" onclick="switchClient360Tab('c360Engagements', this)">Engagements (${(d.engagements||[]).length})</button>
+          ${perms.can_view_billing ? `<button type="button" class="ops-btn ops-btn-sec ops-btn-sm c360-tab" onclick="switchClient360Tab('c360Billing', this)">Billing History (${(d.billing||[]).length})</button>` : ''}
+          ${perms.can_view_billing ? `<button type="button" class="ops-btn ops-btn-sec ops-btn-sm c360-tab" onclick="switchClient360Tab('c360Collection', this)">Collection History</button>` : ''}
+          <button type="button" class="ops-btn ops-btn-sec ops-btn-sm c360-tab" onclick="switchClient360Tab('c360Ops', this)">Operations &amp; Assignments</button>
+          <button type="button" class="ops-btn ops-btn-sec ops-btn-sm c360-tab" onclick="switchClient360Tab('c360Docs', this)">Client Documents (${(d.documents||[]).length})</button>
+        </div>
+
+        <div id="c360Profile" class="c360-pane">${profileHtml}</div>
+
+        <div id="c360Engagements" class="c360-pane" style="display:none;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <h4 style="margin:0;font-size:13.5px;font-weight:800;">2. Engagements</h4>
+            <button type="button" class="ops-btn ops-btn-primary ops-btn-sm" onclick="closeOpsModal('client360Modal');openEngagementModal({client_id:${c.id}});">+ Add Engagement</button>
+          </div>
+          <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Engagement ID</th><th>Service</th><th>Professional Fee</th><th>Status</th><th>Action</th></tr></thead><tbody>${engRows}</tbody></table></div>
+        </div>
+
+        <div id="c360Billing" class="c360-pane" style="display:none;">
+          <h4 style="margin:0 0 10px;font-size:13.5px;font-weight:800;">3. Billing History</h4>
+          <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Billing Ref.</th><th>Engagement</th><th>Date Billed</th><th>Amount</th><th>Status</th></tr></thead><tbody>${billRows}</tbody></table></div>
+          <div style="margin-top:10px;padding:10px 12px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;font-size:12px;color:#334155;">
+            <b>Total Billed: ${fmtMoney(totals.billed)}</b> &bull; <span style="color:#64748B;">Billing records read live from Billing System, not re-encoded in Client Portfolio.</span>
           </div>
         </div>
 
-        <h4 style="margin:12px 0 6px;font-size:13px;font-weight:800;">Availed Services & Active Engagements (${(d.engagements||[]).length})</h4>
-        <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Ref</th><th>Engagement</th><th>Service Line</th><th>Stage</th><th>Tag</th><th>Fee</th><th>Billing</th></tr></thead><tbody>${engRows}</tbody></table></div>
+        <div id="c360Collection" class="c360-pane" style="display:none;">
+          <h4 style="margin:0 0 10px;font-size:13.5px;font-weight:800;">4. Collection History</h4>
+          <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Receipt Ref.</th><th>Related Billing</th><th>Date Received</th><th>Payment</th><th>Balance</th></tr></thead><tbody>${colRows}</tbody></table></div>
+          <div style="margin-top:10px;padding:10px 12px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;font-size:12px;color:#334155;">
+            <b style="color:#15803D;">Total Collected: ${fmtMoney(totals.collected)}</b> &bull; <b style="color:${totals.outstanding > 0 ? '#DC2626' : '#64748B'};">Outstanding: ${fmtMoney(totals.outstanding)}</b>
+          </div>
+        </div>
 
-        <h4 style="margin:16px 0 6px;font-size:13px;font-weight:800;">Billing, SOA & Collection Ledger (${(d.billing||[]).length})</h4>
-        <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>SOA No</th><th>Description</th><th>Total Fee</th><th>Paid</th><th>Status</th><th>OR Ref</th></tr></thead><tbody>${billRows}</tbody></table></div>
+        <div id="c360Ops" class="c360-pane" style="display:none;">
+          <h4 style="margin:0 0 10px;font-size:13.5px;font-weight:800;">5. Operations &amp; Assignments</h4>
+          <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Engagement</th><th>Assigned Unit</th><th>Next Action</th><th>Progress</th><th>Ticket</th></tr></thead><tbody>${opsRows}</tbody></table></div>
+        </div>
 
-        <h4 style="margin:16px 0 6px;font-size:13px;font-weight:800;">Consolidated Client Documents (${(d.documents||[]).length})</h4>
-        <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Portal Source</th><th>Document</th><th>Category</th><th>Period</th><th>Uploaded / Source</th><th>Action</th></tr></thead><tbody>${docRows}</tbody></table></div>
-
-        <h4 style="margin:16px 0 6px;font-size:13px;font-weight:800;">Transaction & Audit History (${(d.history||[]).length})</h4>
-        <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Timestamp</th><th>HRIS User</th><th>Action</th><th>Details</th></tr></thead><tbody>${histRows}</tbody></table></div>
+        <div id="c360Docs" class="c360-pane" style="display:none;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <h4 style="margin:0;font-size:13.5px;font-weight:800;">6. Client Documents</h4>
+            <button type="button" class="ops-btn ops-btn-primary ops-btn-sm" onclick="closeOpsModal('client360Modal');openDocModalForClient(${c.id});">+ Upload Document</button>
+          </div>
+          <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Document</th><th>Linked To</th><th>Status / Date</th><th>Action</th></tr></thead><tbody>${docRows}</tbody></table></div>
+        </div>
       `;
+
+      document.getElementById('c360EditBtn')?.addEventListener('click', () => {
+        window.closeOpsModal('client360Modal');
+        window.openClientModal(c);
+      });
     } catch (err) {
       body.innerHTML = `<div style="padding:20px;color:#b91c1c;font-weight:700;">${esc(err.message)}</div>`;
     }
   };
+
+  document.getElementById('importClientsForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const data = await apiPost('import_clients_csv', new FormData(e.target));
+      toast(data.message);
+      window.closeOpsModal('importClientsModal');
+      setTimeout(() => location.reload(), 900);
+    } catch (err) { toast(err.message, true); }
+  });
 
   // Engagement Modal
   window.openEngagementModal = (engObj = null, defaultService = '') => {

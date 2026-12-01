@@ -533,6 +533,20 @@ function ops_ensure_schema(PDO $pdo): void {
         }
     } catch (Throwable $e) {}
 
+    // Safe auto-migration for Individual Client Dashboard Profile fields
+    try {
+        $cCols = $pdo->query("SHOW COLUMNS FROM ops_clients")->fetchAll(PDO::FETCH_COLUMN);
+        if (!in_array('trade_name', $cCols, true)) {
+            $pdo->exec("ALTER TABLE ops_clients ADD COLUMN trade_name VARCHAR(200) NULL AFTER name");
+        }
+        if (!in_array('vat_status', $cCols, true)) {
+            $pdo->exec("ALTER TABLE ops_clients ADD COLUMN vat_status VARCHAR(60) NOT NULL DEFAULT 'VAT Registered' AFTER business_type");
+        }
+        if (!in_array('date_acquired', $cCols, true)) {
+            $pdo->exec("ALTER TABLE ops_clients ADD COLUMN date_acquired DATE NULL AFTER status");
+        }
+    } catch (Throwable $e) {}
+
     ops_seed_initial_data($pdo);
 }
 

@@ -271,16 +271,29 @@ try {
     if ($action === 'get_client_360') {
         $cid = (int)($_GET['client_id'] ?? 0);
         if ($cid <= 0) ops_json_err('Invalid client ID.');
-        $st = $pdo->prepare('SELECT * FROM ops_clients WHERE id = ? LIMIT 1');
+        $st = $pdo->prepare("
+            SELECT c.*, COALESCE(et.full_name, ut.email, 'Unassigned') AS tl_name
+            FROM ops_clients c
+            LEFT JOIN users ut ON ut.id = c.assigned_tl_user_id
+            LEFT JOIN employees et ON et.user_id = ut.id
+            WHERE c.id = ? LIMIT 1
+        ");
         $st->execute([$cid]);
         $client = $st->fetch(PDO::FETCH_ASSOC);
         if (!$client) ops_json_err('Client not found.', 404);
 
         $stE = $pdo->prepare("
-            SELECT e.*, COALESCE(ea.full_name, ua.email, 'Unassigned') AS assignee_name
+            SELECT e.*,
+                   COALESCE(ea.full_name, ua.email, 'Unassigned') AS assignee_name,
+                   COALESCE(eq.full_name, uq.email, 'Unassigned') AS qa_name,
+                   (SELECT t.title FROM ops_tasks t WHERE t.engagement_id = e.id AND t.status <> 'Completed' ORDER BY t.due_date ASC, t.id ASC LIMIT 1) AS next_task_title,
+                   (SELECT COUNT(*) FROM ops_tasks t WHERE t.engagement_id = e.id) AS task_total,
+                   (SELECT COUNT(*) FROM ops_tasks t WHERE t.engagement_id = e.id AND t.status = 'Completed') AS task_done
             FROM ops_engagements e
             LEFT JOIN users ua ON ua.id = e.assigned_user_id
             LEFT JOIN employees ea ON ea.user_id = ua.id
+            LEFT JOIN users uq ON uq.id = e.qa_reviewer_user_id
+            LEFT JOIN employees eq ON eq.user_id = uq.id
             WHERE e.client_id = ?
             ORDER BY e.updated_at DESC
         ");
@@ -291,18 +304,41 @@ try {
         $stB->execute([$cid]);
         $billing = $stB->fetchAll(PDO::FETCH_ASSOC);
 
+        $totalBilled = 0.0;
+        $totalCollected = 0.0;
+        foreach ($billing as $br) {
+            $totalBilled += (float)($br['total_fee'] ?? 0);
+            $totalCollected += (float)($br['amount_paid'] ?? 0);
+        }
+
         $docs = ops_get_consolidated_documents($pdo, $cid, (string)$client['name']);
 
         $stA = $pdo->prepare('SELECT * FROM ops_audit_log WHERE client_id = ? ORDER BY id DESC LIMIT 60');
         $stA->execute([$cid]);
         $history = $stA->fetchAll(PDO::FETCH_ASSOC);
 
+        $canViewBilling = !empty($me['is_exec']) || ops_user_has_dept($me, 'Billing') || !empty($me['can_approve']);
+        $canViewTin     = !empty($me['is_exec']) || ops_user_has_dept($me, 'Tax Department') || ops_user_has_dept($me, 'Audit') || ops_user_has_dept($me, 'Billing') || ops_user_has_dept($me, 'Monthly');
+        if (!$canViewTin && !empty($client['tin'])) {
+            $client['tin'] = 'Restricted (Authorized Users Only)';
+        }
+
         ops_json_ok([
             'client'      => $client,
             'engagements' => $engagements,
-            'billing'     => $billing,
+            'billing'     => $canViewBilling ? $billing : [],
+            'totals'      => [
+                'billed'      => round($totalBilled, 2),
+                'collected'   => round($totalCollected, 2),
+                'outstanding' => round(max(0.0, $totalBilled - $totalCollected), 2),
+            ],
             'documents'   => $docs,
             'history'     => $history,
+            'permissions' => [
+                'can_view_billing' => $canViewBilling,
+                'can_view_tin'     => $canViewTin,
+                'can_edit_client'  => !empty($me['is_exec']) || ops_user_has_dept($me, 'Marketing') || !empty($me['can_manage_users']),
+            ],
         ]);
     }
 
@@ -418,9 +454,11 @@ try {
         if ($code === '') {
             $code = 'KMC-CL-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 5));
         }
+        $tradeName = trim((string)($_POST['trade_name'] ?? ''));
         $tin = trim((string)($_POST['tin'] ?? ''));
         $rdo = trim((string)($_POST['rdo_code'] ?? ''));
         $bType = trim((string)($_POST['business_type'] ?? 'Corporation'));
+        $vatStatus = trim((string)($_POST['vat_status'] ?? 'VAT Registered'));
         $secNo = trim((string)($_POST['sec_dti_no'] ?? ''));
         $cPerson = trim((string)($_POST['contact_person'] ?? ''));
         $cEmail = trim((string)($_POST['contact_email'] ?? ''));
@@ -432,31 +470,113 @@ try {
         $retainer = max(0, round((float)($_POST['retainer_amount'] ?? 0), 2));
         $tlId = (int)($_POST['assigned_tl_user_id'] ?? 0) ?: null;
         $status = trim((string)($_POST['status'] ?? 'Active'));
+        $dateAcq = trim((string)($_POST['date_acquired'] ?? '')) ?: null;
         $notes = trim((string)($_POST['notes'] ?? ''));
 
         if ($id > 0) {
             $upd = $pdo->prepare("
                 UPDATE ops_clients
-                SET client_code=?, name=?, tin=?, rdo_code=?, business_type=?, sec_dti_no=?,
+                SET client_code=?, name=?, trade_name=?, tin=?, rdo_code=?, business_type=?, vat_status=?, sec_dti_no=?,
                     contact_person=?, contact_email=?, contact_phone=?, address=?,
                     google_drive_url=?, client_gc_link=?, billing_terms=?, retainer_amount=?,
-                    assigned_tl_user_id=?, status=?, notes=?
+                    assigned_tl_user_id=?, status=?, date_acquired=?, notes=?
                 WHERE id=?
             ");
-            $upd->execute([$code, $name, $tin, $rdo, $bType, $secNo, $cPerson, $cEmail, $cPhone, $addr, $drive, $gc, $terms, $retainer, $tlId, $status, $notes, $id]);
+            $upd->execute([$code, $name, $tradeName, $tin, $rdo, $bType, $vatStatus, $secNo, $cPerson, $cEmail, $cPhone, $addr, $drive, $gc, $terms, $retainer, $tlId, $status, $dateAcq, $notes, $id]);
             ops_log($pdo, $me, 'Update Client', "Updated client portfolio profile for {$name} ({$code}).", $id);
             ops_json_ok(['id' => $id, 'message' => "Client '{$name}' updated successfully."]);
         } else {
             $ins = $pdo->prepare("
                 INSERT INTO ops_clients
-                (client_code, name, tin, rdo_code, business_type, sec_dti_no, contact_person, contact_email, contact_phone, address, google_drive_url, client_gc_link, billing_terms, retainer_amount, assigned_tl_user_id, status, notes, created_by)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (client_code, name, trade_name, tin, rdo_code, business_type, vat_status, sec_dti_no, contact_person, contact_email, contact_phone, address, google_drive_url, client_gc_link, billing_terms, retainer_amount, assigned_tl_user_id, status, date_acquired, notes, created_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ");
-            $ins->execute([$code, $name, $tin, $rdo, $bType, $secNo, $cPerson, $cEmail, $cPhone, $addr, $drive, $gc, $terms, $retainer, $tlId, $status, $notes, (int)$me['id']]);
+            $ins->execute([$code, $name, $tradeName, $tin, $rdo, $bType, $vatStatus, $secNo, $cPerson, $cEmail, $cPhone, $addr, $drive, $gc, $terms, $retainer, $tlId, $status, $dateAcq, $notes, (int)$me['id']]);
             $newId = (int)$pdo->lastInsertId();
             ops_log($pdo, $me, 'Create Client', "Added new client '{$name}' ({$code}) to Client Portfolio.", $newId);
             ops_json_ok(['id' => $newId, 'message' => "Client '{$name}' created successfully."]);
         }
+    }
+
+    if ($action === 'import_clients_csv') {
+        if (empty($_FILES['csv_file']['tmp_name']) || !is_uploaded_file($_FILES['csv_file']['tmp_name'])) {
+            ops_json_err('Please upload a CSV file (save Excel as .csv UTF-8).');
+        }
+        $fh = fopen($_FILES['csv_file']['tmp_name'], 'r');
+        if (!$fh) ops_json_err('Unable to read uploaded CSV file.');
+        $header = fgetcsv($fh);
+        if (!is_array($header) || empty($header)) {
+            fclose($fh);
+            ops_json_err('CSV file appears empty.');
+        }
+        $normHeader = array_map(fn($h) => strtolower(trim(preg_replace('/^\xEF\xBB\xBF/', '', (string)$h))), $header);
+        $colIdx = array_flip($normHeader);
+        $getCol = function (array $row, array $aliases) use ($colIdx): string {
+            foreach ($aliases as $al) {
+                if (isset($colIdx[$al]) && isset($row[$colIdx[$al]])) {
+                    return trim((string)$row[$colIdx[$al]]);
+                }
+            }
+            return '';
+        };
+
+        // Load existing names, codes, TINs for duplicate detection
+        $exNames = []; $exCodes = []; $exTins = [];
+        foreach ($pdo->query('SELECT client_code, name, tin FROM ops_clients')->fetchAll(PDO::FETCH_ASSOC) as $ex) {
+            $exNames[strtolower(trim((string)$ex['name']))] = true;
+            $exCodes[strtolower(trim((string)$ex['client_code']))] = true;
+            $tClean = preg_replace('/[^0-9]/', '', (string)($ex['tin'] ?? ''));
+            if ($tClean !== '') $exTins[$tClean] = true;
+        }
+        $seq = (int)$pdo->query('SELECT COUNT(*) FROM ops_clients')->fetchColumn() + 1;
+
+        $imported = 0; $skipped = 0; $dups = [];
+        $ins = $pdo->prepare("
+            INSERT INTO ops_clients
+            (client_code, name, trade_name, tin, rdo_code, business_type, vat_status, sec_dti_no, contact_person, contact_email, contact_phone, address, billing_terms, retainer_amount, status, date_acquired, created_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ");
+        while (($row = fgetcsv($fh)) !== false) {
+            $name = $getCol($row, ['registered business name', 'company name', 'client name', 'name']);
+            if ($name === '') continue;
+            $tin = $getCol($row, ['tin', 'tax id']);
+            $tinClean = preg_replace('/[^0-9]/', '', $tin);
+            $code = $getCol($row, ['client id', 'client code', 'client_code']);
+
+            if (isset($exNames[strtolower($name)]) || ($tinClean !== '' && isset($exTins[$tinClean])) || ($code !== '' && isset($exCodes[strtolower($code)]))) {
+                $skipped++;
+                if (count($dups) < 8) $dups[] = $name;
+                continue;
+            }
+            if ($code === '') {
+                do {
+                    $code = sprintf('KMC-CL-%04d', $seq++);
+                } while (isset($exCodes[strtolower($code)]));
+            }
+            $trade  = $getCol($row, ['trade name', 'trade_name']);
+            $rdo    = $getCol($row, ['rdo', 'rdo code', 'rdo_code']);
+            $bType  = $getCol($row, ['business type', 'classification', 'business_type']) ?: 'Domestic Corporation';
+            $vat    = $getCol($row, ['vat status', 'vat_status', 'vat']) ?: 'VAT Registered';
+            $sec    = $getCol($row, ['sec / dti', 'sec_dti_no', 'sec', 'dti']);
+            $cp     = $getCol($row, ['primary contact', 'contact person', 'contact_person']);
+            $ce     = $getCol($row, ['email', 'contact email', 'contact_email']);
+            $cph    = $getCol($row, ['mobile', 'phone', 'contact phone', 'contact_phone']);
+            $addr   = $getCol($row, ['business address', 'address']);
+            $terms  = $getCol($row, ['billing terms', 'billing_terms']) ?: 'Monthly Retainer';
+            $fee    = max(0, round((float)preg_replace('/[^0-9.]/', '', $getCol($row, ['retainer', 'retainer_amount', 'fee'])), 2));
+            $dateA  = $getCol($row, ['date acquired', 'date_acquired']);
+            $dateA  = ($dateA !== '' && strtotime($dateA)) ? date('Y-m-d', strtotime($dateA)) : date('Y-m-d');
+
+            $ins->execute([$code, $name, $trade, $tin, $rdo, $bType, $vat, $sec, $cp, $ce, $cph, $addr, $terms, $fee, 'Active', $dateA, (int)$me['id']]);
+            $exNames[strtolower($name)] = true;
+            $exCodes[strtolower($code)] = true;
+            if ($tinClean !== '') $exTins[$tinClean] = true;
+            $imported++;
+        }
+        fclose($fh);
+        ops_log($pdo, $me, 'Import Clients CSV', "Imported {$imported} client(s), skipped {$skipped} duplicate(s).");
+        $msg = "Imported {$imported} client(s)." . ($skipped > 0 ? " Skipped {$skipped} duplicate(s): " . implode(', ', $dups) : '');
+        ops_json_ok(['imported' => $imported, 'skipped' => $skipped, 'message' => $msg]);
     }
 
     if ($action === 'delete_client') {

@@ -1009,6 +1009,7 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
                 <option value="Onboarding">Onboarding</option>
                 <option value="Needs Review">Needs Review</option>
               </select>
+              <button type="button" class="ops-btn ops-btn-sec" onclick="openOpsModal('importClientsModal')">📥 Import CSV</button>
               <button type="button" class="ops-btn ops-btn-primary" onclick="openClientModal()">+ Add Client</button>
             </div>
           </div>
@@ -1521,11 +1522,14 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
       <input type="hidden" name="id" value="">
       <div class="ops-modal-body ops-form-grid">
         <div class="ops-field"><label>Client Code</label><input type="text" name="client_code" placeholder="Auto-generated if blank"></div>
-        <div class="ops-field"><label>Company / Client Name *</label><input type="text" name="name" required></div>
+        <div class="ops-field"><label>Registered Business Name *</label><input type="text" name="name" required></div>
+        <div class="ops-field"><label>Trade Name</label><input type="text" name="trade_name" placeholder="Optional DBA / Trade Name"></div>
+        <div class="ops-field"><label>VAT Status</label><select name="vat_status"><option>VAT Registered</option><option>Non-VAT</option><option>VAT Exempt</option><option>Percentage Tax</option></select></div>
         <div class="ops-field"><label>TIN</label><input type="text" name="tin" placeholder="000-000-000-000"></div>
         <div class="ops-field"><label>BIR RDO Code</label><input type="text" name="rdo_code" placeholder="e.g. RDO 43"></div>
-        <div class="ops-field"><label>Business Type</label><select name="business_type"><option>Corporation</option><option>Sole Proprietorship</option><option>Partnership</option><option>OPC</option><option>Non-Stock / NGO</option></select></div>
+        <div class="ops-field"><label>Business Type</label><select name="business_type"><option>Domestic Corporation</option><option>Corporation</option><option>Sole Proprietorship</option><option>Partnership</option><option>OPC</option><option>Non-Stock / NGO</option></select></div>
         <div class="ops-field"><label>SEC / DTI Reg. No.</label><input type="text" name="sec_dti_no"></div>
+        <div class="ops-field"><label>Date Acquired</label><input type="date" name="date_acquired"></div>
         <div class="ops-field"><label>Contact Person</label><input type="text" name="contact_person"></div>
         <div class="ops-field"><label>Contact Email</label><input type="email" name="contact_email"></div>
         <div class="ops-field"><label>Contact Phone / Viber</label><input type="text" name="contact_phone"></div>
@@ -1539,6 +1543,31 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
         <div class="ops-field full"><label>Notes / Special Instructions</label><textarea name="notes" rows="2"></textarea></div>
       </div>
       <div class="ops-modal-foot"><button type="button" class="ops-btn ops-btn-sec" onclick="closeOpsModal('clientModal')">Cancel</button><button type="submit" class="ops-btn ops-btn-primary">Save Client</button></div>
+    </form>
+  </div>
+</div>
+
+<!-- Client CSV / Excel Import Modal (with Duplicate Detection) -->
+<div class="ops-modal-bg" id="importClientsModal">
+  <div class="ops-modal">
+    <div class="ops-modal-head"><h3>📥 Import Existing Clients (Excel / CSV)</h3><button type="button" class="ops-modal-close" onclick="closeOpsModal('importClientsModal')">&times;</button></div>
+    <form id="importClientsForm" enctype="multipart/form-data">
+      <div class="ops-modal-body">
+        <div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:9px;padding:10px 12px;font-size:12px;color:#1E3A8A;margin-bottom:14px;line-height:1.5;">
+          <b>Controlled Import with Duplicate Detection:</b> Save your Excel sheet as <b>CSV (UTF-8)</b>. Duplicates matching an existing Company Name, TIN, or Client ID are automatically skipped. Permanent <code>KMC-CL-XXXX</code> Client IDs are auto-generated when blank.
+          <div style="margin-top:6px;font-family:Consolas,monospace;font-size:11px;background:#FFFFFF;padding:6px 8px;border-radius:6px;color:#0F172A;">
+            Registered Business Name,Trade Name,TIN,RDO Code,Business Type,VAT Status,SEC / DTI,Primary Contact,Email,Mobile,Business Address,Date Acquired
+          </div>
+        </div>
+        <div class="ops-field full">
+          <label>Select CSV File *</label>
+          <input type="file" name="csv_file" accept=".csv,text/csv" required>
+        </div>
+      </div>
+      <div class="ops-modal-foot">
+        <button type="button" class="ops-btn ops-btn-sec" onclick="closeOpsModal('importClientsModal')">Cancel</button>
+        <button type="submit" class="ops-btn ops-btn-primary">Upload &amp; Import</button>
+      </div>
     </form>
   </div>
 </div>

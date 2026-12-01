@@ -702,7 +702,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // 6. Operations Turnover (Endorse Engaged Proposal, COR, Supporting Docs, Agreed PF & Scope to Operations, Billing & Bookkeeping)
     elseif ($act === 'endorse_turnover') {
         $refNo = trim($_POST['ref_no'] ?? '');
-        $targetTeam = trim($_POST['endorsed_to_team'] ?? 'Team Angel (Bookkeeping & Tax Compliance)');
+        $targetTeam = trim($_POST['endorsed_to_team'] ?? 'Tax Department');
 
         // MKT-G3: Block duplicate turnover for same ref_no
         $alreadyTurnedOver = false;
@@ -3974,13 +3974,19 @@ function kmc_mkt_status_badge(string $status): string {
          TAB 8: OPERATIONS TURNOVER & ECOSYSTEM SYNC (STEP 3)
          ===================================================================== -->
     <section class="mkt-view <?= $activeTab === 'view-operations-turnover' ? 'active' : '' ?>" id="view-operations-turnover">
-      <div class="m-card" style="margin-bottom:18px;">
-        <div class="m-card-head">
-          <h3>Endorse Engaged Client Package to Operations, Billing, Collection &amp; Bookkeeping</h3>
+      <div class="m-card" style="margin-bottom:16px;">
+        <div class="m-card-head" style="margin-bottom:8px;">
+          <div>
+            <h3 style="margin:0;">Automated Turnover &amp; Manual Endorsement (Billing &amp; Operations)</h3>
+            <div style="font-size:12px;color:#64748b;margin-top:2px;">
+              Proposals marked <b>Engaged</b> automatically sync under <b>One Engagement ID &amp; One Client Database</b> to both <b>Billing</b> and <b>Operations</b>. Use this form for manual endorsement or to attach a Signed Client Conforme.
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <a href="../KMC_Operations/index.php#view-billing" class="btn btn-outline btn-sm">Open Billing &amp; SOA &rarr;</a>
+            <a href="../KMC_Operations/index.php" class="btn btn-outline btn-sm">Open KMC Operations &rarr;</a>
+          </div>
         </div>
-        <p style="font-size:13px;color:#475569;margin-top:0;">
-          Once a client is engaged, endorsing below automatically transfers the <b>Approved Proposal</b>, <b>BIR COR (2303)</b>, <b>Supporting Documents</b>, <b>Agreed PF</b>, and <b>Scope of Work</b> into the live <b>Billing SOA System</b>, <b>Client Onboarding &amp; Operations</b>, <b>Scheduling System</b>, and <b>QuickBooks Bookkeeping Engine</b>.
-        </p>
         <form method="post" enctype="multipart/form-data">
           <input type="hidden" name="mkt_action" value="endorse_turnover">
           <input type="hidden" name="return_tab" value="view-operations-turnover">
@@ -3998,27 +4004,28 @@ function kmc_mkt_status_badge(string $status): string {
           ?>
           <div class="form-grid">
             <div class="f-group">
-              <label>Select Approved / Engaged Proposal to Endorse * (<?= count($eligibleTurnovers) ?> Eligible)</label>
-              <select name="ref_no" required>
+              <label>Select Approved / Engaged Proposal * (<?= count($eligibleTurnovers) ?> Eligible)</label>
+              <select name="ref_no" id="tovPropSelect" required onchange="onTovProposalChange(this)">
                 <?php if (empty($eligibleTurnovers)): ?>
                   <option value="">— No Approved Proposals Pending Turnover —</option>
                 <?php else: ?>
-                  <?php foreach ($eligibleTurnovers as $p): ?>
-                    <option value="<?= htmlspecialchars($p['ref_no']) ?>" <?= $p['status'] === 'Engaged' ? 'selected' : '' ?>>
-                      <?= htmlspecialchars($p['ref_no']) ?> — <?= htmlspecialchars($p['client_name']) ?> (<?= htmlspecialchars($p['nature']) ?> • PF: ₱<?= number_format((float)$p['final_pf']) ?> • <?= htmlspecialchars($p['status']) ?>)
+                  <?php foreach ($eligibleTurnovers as $p):
+                    $pNatR = (string)($p['nature'] ?? '');
+                    $pNatC = ($pNatR === 'Audit') ? 'Audit Department' : (($pNatR === 'Monthly') ? 'Monthly Retainers' : 'Tax Department');
+                  ?>
+                    <option value="<?= htmlspecialchars($p['ref_no']) ?>" data-dept="<?= htmlspecialchars($pNatC) ?>" <?= $p['status'] === 'Engaged' ? 'selected' : '' ?>>
+                      <?= htmlspecialchars($p['ref_no']) ?> — <?= htmlspecialchars($p['client_name']) ?> (<?= htmlspecialchars($pNatC) ?> &bull; &#8369;<?= number_format((float)$p['final_pf']) ?> &bull; <?= htmlspecialchars($p['status']) ?>)
                     </option>
                   <?php endforeach; ?>
                 <?php endif; ?>
               </select>
             </div>
             <div class="f-group">
-              <label>Endorse to Operations Department / Team *</label>
-              <select name="endorsed_to_team">
-                <option>Team Angel (Bookkeeping &amp; Tax Compliance)</option>
-                <option>Team Joie / SEC Team (Registrations &amp; Amendments)</option>
-                <option>Team Monja / BIR LOA Team (Lawrence &amp; Moniks)</option>
-                <option>Team Erika (Accounting &amp; Billing)</option>
-                <option>Team MAC (Monica Castillo — Audit &amp; AFS)</option>
+              <label>Operations Department *</label>
+              <select name="endorsed_to_team" id="tovDeptSelect" required>
+                <option value="Audit Department">Audit Department</option>
+                <option value="Tax Department">Tax Department</option>
+                <option value="Monthly Retainers">Monthly Retainers</option>
               </select>
             </div>
             <div class="f-group">
@@ -4026,19 +4033,39 @@ function kmc_mkt_status_badge(string $status): string {
               <input type="file" name="conforme_file" accept=".pdf,.png,.jpg,.jpeg">
             </div>
           </div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;">
-            <button type="submit" class="btn btn-green" <?= empty($eligibleTurnovers) ? 'disabled style="opacity:0.55;cursor:not-allowed;"' : '' ?>>🚀 Endorse Package &amp; Sync to Billing, Operations &amp; QuickBooks</button>
-            <a href="../Billing_SOA_and_Collection/index.php" class="btn btn-outline">Open Billing &amp; SOA System &rarr;</a>
-            <a href="../Client_Onboarding_and_Operations/index.php" class="btn btn-outline">Open Onboarding &amp; Operations &rarr;</a>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+            <button type="submit" class="btn btn-green" <?= empty($eligibleTurnovers) ? 'disabled style="opacity:0.55;cursor:not-allowed;"' : '' ?>>🚀 Endorse &amp; Sync to Billing &amp; Operations</button>
           </div>
         </form>
+        <script>
+          function onTovProposalChange(sel) {
+            if (!sel) return;
+            var opt = sel.options[sel.selectedIndex];
+            var dept = opt ? opt.getAttribute('data-dept') : '';
+            var dSel = document.getElementById('tovDeptSelect');
+            if (dSel && dept) dSel.value = dept;
+          }
+          document.addEventListener('DOMContentLoaded', function() {
+            onTovProposalChange(document.getElementById('tovPropSelect'));
+          });
+          function filterTurnoverLog(val) {
+            var q = (val || '').toLowerCase().trim();
+            document.querySelectorAll('#turnoverLogTable tbody tr').forEach(function(tr) {
+              tr.style.display = (!q || tr.textContent.toLowerCase().indexOf(q) !== -1) ? '' : 'none';
+            });
+          }
+        </script>
       </div>
 
       <div class="m-card">
-        <div class="m-card-head">
-          <h3>Operations Turnover Log &amp; Receipt Acknowledgment</h3>
+        <div class="m-card-head" style="gap:10px;flex-wrap:wrap;">
+          <h3 style="margin:0;">Operations Turnover Log &amp; Receipt Acknowledgment (<?= count($store['turnovers']) ?>)</h3>
+          <div style="position:relative;min-width:260px;flex:0 1 340px;">
+            <span style="position:absolute;left:11px;top:50%;transform:translateY(-50%);font-size:13px;color:#64748b;pointer-events:none;">🔍</span>
+            <input type="text" id="tovSearchInput" oninput="filterTurnoverLog(this.value)" placeholder="Search Turnover ID, Ref, Client, or Department..." style="width:100%;padding:8px 12px 8px 32px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:12.5px;box-sizing:border-box;">
+          </div>
         </div>
-        <table class="mkt-table searchable-table">
+        <table class="mkt-table searchable-table" id="turnoverLogTable">
           <thead>
             <tr>
               <th>Turnover ID</th>

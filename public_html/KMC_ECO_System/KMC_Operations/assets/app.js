@@ -1223,25 +1223,39 @@
 
       const isClearedTkt = (curSn >= 8 || Number(t.dp_waived || 0) === 1);
       const nextStageMeta = !isClearedTkt
-        ? { next: 0, label: 'Billing →', cls: 'ops-btn-sec', reason: '' }
-        : (curSn < 9 ? { next: 9, label: '▶ Service Execution →', cls: 'ops-btn-green', reason: 'Moved to Service Execution' }
-        : (curSn < 10 ? { next: 10, label: '✅ Quality Review →', cls: 'ops-btn-green', reason: 'Submitted for Quality Review Sign-Off' }
-        : (curSn < 11 ? { next: 11, label: '📤 Delivery & Filing →', cls: 'ops-btn-green', reason: 'Approved in QA — Moved to Delivery & Filing' }
-        : (curSn < 12 ? { next: 12, label: '📦 Mark Archived →', cls: 'ops-btn-green', reason: 'Delivered & Archived' }
+        ? { next: 0, stepTitle: 'Awaiting Billing Clearance', stepDesc: 'Issue SOA or verify 50% DP / Owner Approval in Billing to unlock Service Execution.', label: 'Open Billing →', bg: '#FFFBEB', bdr: '#FCD34D', badgeBg: '#D97706', btnBg: '#D97706', reason: '' }
+        : (curSn < 9 ? { next: 9, stepTitle: 'Start Service Execution', stepDesc: 'Onboarding complete? Begin working on this engagement and move to Service Execution.', label: '▶ Start Service Execution →', bg: '#EFF6FF', bdr: '#93C5FD', badgeBg: '#1D4ED8', btnBg: '#1D4ED8', reason: 'Moved to Service Execution' }
+        : (curSn < 10 ? { next: 10, stepTitle: 'Submit for Quality Review', stepDesc: 'Execution finished? Send working papers and deliverables to Team Leader QA for sign-off.', label: '✅ Send to Quality Review →', bg: '#ECFDF5', bdr: '#6EE7B7', badgeBg: '#059669', btnBg: '#059669', reason: 'Submitted for Quality Review Sign-Off' }
+        : (curSn < 11 ? { next: 11, stepTitle: 'Proceed to Delivery & Filing', stepDesc: 'Quality Review passed? Move to client delivery and BIR / SEC statutory filing.', label: '📤 Move to Delivery & Filing →', bg: '#ECFDF5', bdr: '#6EE7B7', badgeBg: '#059669', btnBg: '#059669', reason: 'Approved in QA — Moved to Delivery & Filing' }
+        : (curSn < 12 ? { next: 12, stepTitle: 'Close & Archive Ticket', stepDesc: 'Delivered and filed with the client? Finalize and permanently archive this engagement.', label: '📦 Mark as Archived →', bg: '#ECFDF5', bdr: '#6EE7B7', badgeBg: '#15803D', btnBg: '#15803D', reason: 'Delivered & Archived' }
         : null))));
+
+      const nextStepBannerHtml = nextStageMeta
+        ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:12px 15px;margin-bottom:12px;border-radius:10px;background:${nextStageMeta.bg};border:1.5px solid ${nextStageMeta.bdr};">
+            <div style="flex:1;min-width:220px;">
+              <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px;">
+                <span style="background:${nextStageMeta.badgeBg};color:#FFFFFF;font-size:10px;font-weight:800;letter-spacing:0.6px;padding:2px 8px;border-radius:999px;text-transform:uppercase;">NEXT STEP</span>
+                <b style="font-size:13.5px;color:#0F172A;">${nextStageMeta.stepTitle}</b>
+              </div>
+              <div style="font-size:12px;color:#475569;">${nextStageMeta.stepDesc}</div>
+            </div>
+            <button type="button" id="tktActNextStage" style="background:${nextStageMeta.btnBg};color:#FFFFFF;border:none;border-radius:9px;padding:10px 18px;font-size:13px;font-weight:800;cursor:pointer;box-shadow:0 4px 12px rgba(15,23,42,0.16);white-space:nowrap;">${nextStageMeta.label}</button>
+          </div>`
+        : `<div style="display:flex;align-items:center;gap:10px;padding:11px 15px;margin-bottom:12px;border-radius:10px;background:#F0FDF4;border:1.5px solid #86EFAC;color:#166534;font-size:13px;font-weight:800;">
+            ✓ Ticket Completed &amp; Permanently Archived — No further action needed.
+          </div>`;
 
       bodyEl.innerHTML = `
         <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin-bottom:12px;padding:10px 12px;background:#0F172A;border-radius:10px;">
           <span style="font-size:11px;font-weight:800;color:#94A3B8;text-transform:uppercase;letter-spacing:0.5px;margin-right:4px;">Ticket Actions:</span>
           <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" id="tktActClaim">🙋 Claim</button>
           <button type="button" class="ops-btn ops-btn-red ops-btn-sm" id="tktActEscalate">⚡ Escalate</button>
-          <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" id="tktActHold">⏸️ Hold</button>
-          ${nextStageMeta ? `<button type="button" class="ops-btn ${nextStageMeta.cls} ops-btn-sm" id="tktActNextStage">${nextStageMeta.label}</button>` : `<span class="pill pill-green">✓ Archived</span>`}
           <button type="button" class="ops-btn ops-btn-primary ops-btn-sm" style="margin-left:auto;" id="tktActToggleReassign">🔀 Reassign / Update ▾</button>
           <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" id="tktActCopy">📋 Copy ID</button>
         </div>
 
         ${stepperHtml}
+        ${nextStepBannerHtml}
 
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px;margin-bottom:12px;">
           <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;"><small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Ops Ticket ID</small><div style="font-weight:800;color:#1D4ED8;font-size:14px;margin-top:2px;">${esc(t.ops_ticket_no || 'Pre-Ops')}</div></div>

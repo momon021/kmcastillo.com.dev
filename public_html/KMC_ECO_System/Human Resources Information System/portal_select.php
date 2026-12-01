@@ -956,8 +956,47 @@ foreach ($companySections as $csRow) {
     .eco-nav svg {
       width: 18px;
       height: 18px;
-      fill: currentColor;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.85;
+      stroke-linecap: round;
+      stroke-linejoin: round;
       flex-shrink: 0;
+    }
+    .eco-nav-chev {
+      margin-left: auto;
+      width: 15px !important;
+      height: 15px !important;
+      opacity: 0.55;
+      transition: transform 0.2s ease, opacity 0.2s ease;
+    }
+    .eco-nav a.active .eco-nav-chev {
+      opacity: 1;
+    }
+    .eco-settings-toggle.open .eco-nav-chev {
+      transform: rotate(90deg);
+      opacity: 1;
+    }
+    .eco-settings-sub {
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+      margin: 2px 0 6px 14px;
+      padding-left: 12px;
+      border-left: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .eco-settings-sub.open {
+      display: flex;
+    }
+    .eco-settings-sub a {
+      padding: 8px 10px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: #94a3b8;
+    }
+    .eco-settings-sub a:hover,
+    .eco-settings-sub a.active {
+      color: #ffffff;
     }
     .side-bottom {
       margin-top: auto;
@@ -1735,59 +1774,113 @@ foreach ($companySections as $csRow) {
       <img src="assets/images/KenLogo_white.png" alt="KMC Logo">
       <div>
         <div class="eco-brand-title">KMC ECOSYSTEM</div>
-        <span class="eco-brand-mod">PORTAL HUB</span>
+        <span class="eco-brand-mod"><?= $isAdmin ? 'Admin Portal' : 'Portal Hub' ?></span>
         <span class="eco-brand-sub">Centralized Access</span>
       </div>
     </a>
 
+    <?php
+      $hasAppNav = static function (string $k) use ($isAdmin, $userBaseApps): bool {
+          return $isAdmin || !empty($userBaseApps[$k]);
+      };
+      $settingsSubOpen = in_array($activeView, ['docs', 'downloads', 'reports'], true);
+      $canOpenAccessControl = $isAdmin || $isHr || ($isTireBridge && (($_SESSION['tire_portal_user']['role'] ?? '') === 'Admin'));
+      $acBadgeText = $isAdmin ? 'L1' : 'CO-ADMIN';
+    ?>
     <nav class="eco-nav">
       <a href="?view=dashboard" id="navDashboard" class="<?= $activeView === 'dashboard' ? 'active' : '' ?>" onclick="event.preventDefault();switchPortalView('dashboard');">
-        <svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
-        <span>Dashboard</span>
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+        <span>Executive Dashboard</span>
+        <svg class="eco-nav-chev" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
       </a>
+
       <a href="?view=applications" id="navApplications" class="<?= $activeView === 'applications' ? 'active' : '' ?>" onclick="event.preventDefault();switchPortalView('applications');">
-        <svg viewBox="0 0 24 24"><path d="M4 8h4V4H4v4zm6 12h4v-4h-4v4zm-6 0h4v-4H4v4zm0-6h4v-4H4v4zm6 0h4v-4h-4v4zm6-10v4h4V4h-4zm-6 4h4V4h-4v4zm6 6h4v-4h-4v4zm0 6h4v-4h-4v4z"/></svg>
-        <span>Applications</span>
+        <svg viewBox="0 0 24 24"><path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9v.01M9 12v.01M9 15v.01M9 18v.01"/></svg>
+        <span>Client Portfolio</span>
+        <svg class="eco-nav-chev" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
       </a>
-      <a href="?view=docs" id="navDocs" class="<?= $activeView === 'docs' ? 'active' : '' ?>" onclick="event.preventDefault();switchPortalView('docs');">
-        <svg viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>
-        <span>How-To Guides</span>
-      </a>
-      <a href="?view=downloads" id="navDownloads" class="<?= $activeView === 'downloads' ? 'active' : '' ?>" onclick="event.preventDefault();switchPortalView('downloads');">
-        <svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
-        <span>Download Apps</span>
-      </a>
-      <?php if ($isLevel1DevAdmin): ?>
-      <a href="?view=reports" id="navReports" class="<?= $activeView === 'reports' ? 'active' : '' ?>" onclick="event.preventDefault();switchPortalView('reports');">
-        <svg viewBox="0 0 24 24"><path d="M14.4 6L14 4H5v17h2v-7h5.6l.4 2h7V6h-5.6z"/></svg>
-        <span>Issue Reports</span>
-        <span style="margin-left:auto;font-size:9px;font-weight:800;background:rgba(248,113,113,0.18);color:#FCA5A5;border:1px solid rgba(248,113,113,0.35);padding:1px 6px;border-radius:999px;">L1</span>
-      </a>
-      <a href="system_monitor.php">
-        <svg viewBox="0 0 24 24"><path d="M3 13h4l3-9 4 18 3-9h4v-2h-5.4l-1.6 4.8L10 2.2 5.6 11H3v2z"/></svg>
-        <span>System Monitor</span>
-        <span style="margin-left:auto;font-size:9px;font-weight:800;background:rgba(56,189,248,0.18);color:#7DD3FC;border:1px solid rgba(56,189,248,0.35);padding:1px 6px;border-radius:999px;">L1</span>
+
+      <?php if ($hasAppNav('crm')): ?>
+      <a href="../CRM_and_Proposal_Pipeline/index.php">
+        <svg viewBox="0 0 24 24"><path d="M3 11l18-5v12L3 13v-2z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>
+        <span>Marketing System</span>
       </a>
       <?php endif; ?>
-      <?php
-        $canOpenAccessControl = $isAdmin || $isHr || ($isTireBridge && (($_SESSION['tire_portal_user']['role'] ?? '') === 'Admin'));
-        $acBadgeText = $isAdmin ? 'L1' : 'CO-ADMIN';
-      ?>
-      <?php if ($canOpenAccessControl): ?>
-      <a href="access_control.php">
-        <svg viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/></svg>
-        <span>Access Control</span>
-        <span style="margin-left:auto;font-size:9px;font-weight:800;background:rgba(250,204,21,0.18);color:#FDE047;border:1px solid rgba(250,204,21,0.35);padding:1px 6px;border-radius:999px;"><?= e($acBadgeText) ?></span>
+
+      <?php if ($hasAppNav('billing')): ?>
+      <a href="../KMC_Billing/index.php">
+        <svg viewBox="0 0 24 24"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1-2-1z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>
+        <span>Billing System</span>
+      </a>
+
+      <a href="../Billing_SOA_and_Collection/index.php">
+        <svg viewBox="0 0 24 24"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4h-4z"/></svg>
+        <span>Collection System</span>
       </a>
       <?php endif; ?>
-      <a href="change_password.php">
-        <svg viewBox="0 0 24 24"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/></svg>
-        <span>Change Password</span>
+
+      <?php if ($hasAppNav('operations')): ?>
+      <a href="../KMC_Operations/index.php">
+        <svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
+        <span>Operations System</span>
       </a>
-      <a href="#" onclick="event.preventDefault();document.getElementById('supportModalBg').style.display='flex';document.getElementById('ecoSidebar').classList.remove('open');document.getElementById('ecoBackdrop').classList.remove('open');">
-        <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 17h-2v-2h2v2zm2.07-7.75l-.9.92C13.45 12.9 13 13.5 13 15h-2v-.5c0-1.1.45-2.1 1.17-2.83l1.24-1.26c.37-.36.59-.86.59-1.41 0-1.1-.9-2-2-2s-2 .9-2 2H8c0-2.21 1.79-4 4-4s4 1.79 4 4c0 .88-.36 1.68-.93 2.25z"/></svg>
-        <span>Support</span>
+
+      <a href="../Permanent_Archiving_and_Client_Portal/index.php">
+        <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/></svg>
+        <span>Document Archiving</span>
       </a>
+      <?php endif; ?>
+
+      <?php if ($hasAppNav('hris')): ?>
+      <a href="index.php">
+        <svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span>Employee Management</span>
+      </a>
+      <?php endif; ?>
+
+      <?php if ($hasAppNav('payroll')): ?>
+      <a href="../KMC_Payroll/index.php">
+        <svg viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 10h8M8 14h2M14 14h2M8 18h2M14 18h2"/></svg>
+        <span>Payroll System</span>
+      </a>
+      <?php endif; ?>
+
+      <a href="#" id="navSystemSettings" class="eco-settings-toggle <?= $settingsSubOpen ? 'open' : '' ?>" onclick="event.preventDefault();this.classList.toggle('open');document.getElementById('ecoSettingsSub').classList.toggle('open');">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>System Settings</span>
+        <svg class="eco-nav-chev" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
+      </a>
+
+      <div class="eco-settings-sub <?= $settingsSubOpen ? 'open' : '' ?>" id="ecoSettingsSub">
+        <?php if ($canOpenAccessControl): ?>
+        <a href="access_control.php">
+          <span>Access Control</span>
+          <span style="margin-left:auto;font-size:9px;font-weight:800;background:rgba(250,204,21,0.18);color:#FDE047;border:1px solid rgba(250,204,21,0.35);padding:1px 6px;border-radius:999px;"><?= e($acBadgeText) ?></span>
+        </a>
+        <?php endif; ?>
+        <?php if ($isLevel1DevAdmin): ?>
+        <a href="system_monitor.php">
+          <span>KMC System Monitoring</span>
+          <span style="margin-left:auto;font-size:9px;font-weight:800;background:rgba(56,189,248,0.18);color:#7DD3FC;border:1px solid rgba(56,189,248,0.35);padding:1px 6px;border-radius:999px;">L1</span>
+        </a>
+        <a href="?view=reports" id="navReports" class="<?= $activeView === 'reports' ? 'active' : '' ?>" onclick="event.preventDefault();switchPortalView('reports');">
+          <span>Issue Reports</span>
+          <span style="margin-left:auto;font-size:9px;font-weight:800;background:rgba(248,113,113,0.18);color:#FCA5A5;border:1px solid rgba(248,113,113,0.35);padding:1px 6px;border-radius:999px;">L1</span>
+        </a>
+        <?php endif; ?>
+        <a href="?view=docs" id="navDocs" class="<?= $activeView === 'docs' ? 'active' : '' ?>" onclick="event.preventDefault();switchPortalView('docs');">
+          <span>How-To Guides</span>
+        </a>
+        <a href="?view=downloads" id="navDownloads" class="<?= $activeView === 'downloads' ? 'active' : '' ?>" onclick="event.preventDefault();switchPortalView('downloads');">
+          <span>Download Apps</span>
+        </a>
+        <a href="change_password.php">
+          <span>Change Password</span>
+        </a>
+        <a href="#" onclick="event.preventDefault();document.getElementById('supportModalBg').style.display='flex';document.getElementById('ecoSidebar').classList.remove('open');document.getElementById('ecoBackdrop').classList.remove('open');">
+          <span>Support</span>
+        </a>
+      </div>
     </nav>
 
     <div class="side-bottom">

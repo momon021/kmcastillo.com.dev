@@ -723,6 +723,16 @@ function ops_get_approver_ids(PDO $pdo): array {
 }
 
 function ops_seed_initial_data(PDO $pdo): void {
+    // Respect production fresh-start cleanup flag so dummy clients/engagements never re-seed
+    try {
+        $flagStmt = $pdo->prepare("SELECT payload FROM kmc_state_store WHERE store_key = 'ops_disable_auto_seed' LIMIT 1");
+        $flagStmt->execute();
+        $flagVal = $flagStmt->fetchColumn();
+        if (is_string($flagVal) && $flagVal !== '') {
+            return;
+        }
+    } catch (Throwable $e) {}
+
     // 1. Sync clients from existing HRIS `enterprise_clients` if ops_clients is empty
     $cnt = (int)$pdo->query('SELECT COUNT(*) FROM ops_clients')->fetchColumn();
     if ($cnt === 0) {

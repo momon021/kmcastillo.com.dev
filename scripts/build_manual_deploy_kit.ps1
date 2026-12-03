@@ -31,7 +31,7 @@ $ZipPath  = Join-Path $OutputDir "$KitName.zip"
 
 $UploadDir = Join-Path $KitDir "01_UPLOAD_TO_PUBLIC_HTML"
 $SqlDir    = Join-Path $KitDir "02_PHPMYADMIN_SQL"
-$ToolsDir  = Join-Path $KitDir "03_OPTIONAL_CLI_TOOLS"
+$MktDir    = Join-Path $KitDir "03_FRESH_START_MARKETING_JSON"
 
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host "  KMC ECOSYSTEM — SAFE MANUAL DEPLOYMENT KIT BUILDER" -ForegroundColor Cyan
@@ -41,7 +41,7 @@ if (-not (Test-Path $PhpExe)) { throw "PHP executable not found at $PhpExe" }
 if (-not (Test-Path $OutputDir)) { New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null }
 if (Test-Path $KitDir) { Remove-Item -Recurse -Force $KitDir }
 
-New-Item -ItemType Directory -Path $UploadDir, $SqlDir, $ToolsDir -Force | Out-Null
+New-Item -ItemType Directory -Path $UploadDir, $SqlDir, $MktDir -Force | Out-Null
 
 # Exact paths under public_html\ to stage for manual upload
 $PublicIncludePaths = @(
@@ -109,23 +109,44 @@ foreach ($rel in $PublicIncludePaths) {
     }
 }
 
-# 2. Stage SQL files for phpMyAdmin manual import
+# 2. Stage SQL files for phpMyAdmin manual import & pre-cleaned Marketing JSON
 $SchemaSqlSrc = Join-Path $RepoRoot "scripts\prod_schema_migration_safe.sql"
 $CleanSqlSrc  = Join-Path $RepoRoot "scripts\prod_clean_clients_and_queues.sql"
 $JsonCleanSrc = Join-Path $RepoRoot "scripts\prod_clean_marketing_json.php"
+$MktStoreSrc  = Join-Path $PubRoot  "KMC_ECO_System\shared\marketing_module_store.json"
 
 if (-not (Test-Path $SchemaSqlSrc)) { throw "Missing $SchemaSqlSrc" }
 Copy-Item -Path $SchemaSqlSrc -Destination (Join-Path $SqlDir "01_schema_migration_safe.sql") -Force
 if (Test-Path $CleanSqlSrc) {
-    Copy-Item -Path $CleanSqlSrc -Destination (Join-Path $SqlDir "02_optional_clean_clients_and_queues.sql") -Force
+    Copy-Item -Path $CleanSqlSrc -Destination (Join-Path $SqlDir "02_fresh_start_clean_clients_and_queues.sql") -Force
 }
 if (Test-Path $JsonCleanSrc) {
-    $dstTool = Join-Path $ToolsDir "prod_clean_marketing_json.php"
+    $dstTool = Join-Path $MktDir "prod_clean_marketing_json.php"
     Copy-Item -Path $JsonCleanSrc -Destination $dstTool -Force
     $StagedFiles += $dstTool
 }
+if (Test-Path $MktStoreSrc) {
+    $cleanJsonOut = Join-Path $MktDir "marketing_module_store.json"
+    $phpCleanCode = @'
+$src = $argv[1]; $dst = $argv[2];
+$raw = file_get_contents($src);
+if (strncmp($raw, "\xEF\xBB\xBF", 3) === 0) $raw = substr($raw, 3);
+$d = json_decode($raw, true);
+if (!is_array($d)) { fwrite(STDERR, "Invalid JSON in $src\n"); exit(1); }
+$d['clients'] = [];
+$d['proposals'] = [];
+$d['followups'] = [];
+$d['turnovers'] = [];
+$d['notifications'] = [];
+file_put_contents($dst, json_encode($d, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
+echo "Cleaned Marketing JSON ready | master_pf=" . count($d['master_pf'] ?? []) . " | clients=0 | proposals=0\n";
+'@
+    $cleanOut = & $PhpExe -r $phpCleanCode $MktStoreSrc $cleanJsonOut 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "Failed generating clean marketing_module_store.json: $cleanOut" }
+    Write-Host "      $cleanOut" -ForegroundColor Green
+}
 
-Write-Host "[1/3] Staged $($StagedFiles.Count) code files + SQL migration files." -ForegroundColor Green
+Write-Host "[1/3] Staged $($StagedFiles.Count) code files + SQL & Fresh-Start Marketing JSON." -ForegroundColor Green
 
 # 3. PHP Syntax Lint Gate (zero errors allowed)
 $PhpFiles = $StagedFiles | Where-Object { $_ -like "*.php" }
@@ -149,41 +170,51 @@ try {
 
 $Steps = @(
     "============================================================================",
-    "  KMC ECOSYSTEM — MANUAL PRODUCTION DEPLOYMENT CHECKLIST",
+    "  KMC ECOSYSTEM — MANUAL PRODUCTION DEPLOYMENT & FRESH-START CHECKLIST",
     "============================================================================",
     "Generated  : $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')",
     "Git Commit : $GitCommit",
-    "Safety     : EXCLUDES hostinger_env.json, shared/*.json, uploads/*, sent_emails/*",
+    "Safety     : 01_UPLOAD_TO_PUBLIC_HTML EXCLUDES hostinger_env.json, live JSONs,",
+    "             uploads/*, and sent_emails/* so credentials are NEVER overwritten.",
     "",
     "STEP 1 — TAKE BACKUPS IN HOSTINGER (BEFORE TOUCHING ANYTHING)",
     "  1. Hostinger hPanel -> Files -> Backups -> Generate/verify latest file backup.",
     "  2. Hostinger hPanel -> Databases -> phpMyAdmin -> Export u893272946_kmc_eco_db (.sql).",
-    "  3. Download a copy of public_html/KMC_ECO_System/shared/hostinger_env.json",
-    "     and public_html/KMC_ECO_System/shared/marketing_module_store.json.",
+    "  3. Download a backup copy of:",
+    "       public_html/KMC_ECO_System/shared/hostinger_env.json",
+    "       public_html/KMC_ECO_System/shared/marketing_module_store.json",
     "",
-    "STEP 2 — MANUAL DATABASE MIGRATION (phpMyAdmin)",
-    "  1. Open phpMyAdmin -> select database: u893272946_kmc_eco_db",
-    "  2. Click the 'Import' tab -> choose:",
-    "       02_PHPMYADMIN_SQL\01_schema_migration_safe.sql",
-    "  3. Click 'Import'. Confirm output ends with: KMC_SCHEMA_MIGRATION_OK.",
-    "     (100% additive & safe — never drops tables or deletes live records.)",
-    "  4. OPTIONAL FRESH-START ONLY: If you want to wipe test clients, engagements,",
-    "     billing, collection & ops queues (while keeping HRIS users & employees),",
-    "     also import: 02_PHPMYADMIN_SQL\02_optional_clean_clients_and_queues.sql",
-    "",
-    "STEP 3 — MANUAL FILE UPLOAD (Hostinger File Manager or SFTP)",
+    "STEP 2 — MANUAL FILE UPLOAD (Hostinger File Manager or SFTP)",
     "  1. Upload ALL files & folders inside:",
     "       01_UPLOAD_TO_PUBLIC_HTML\",
     "     directly into Hostinger's public_html/ folder (choose Overwrite).",
-    "  2. Do NOT delete or overwrite public_html/KMC_ECO_System/shared/hostinger_env.json",
-    "     or marketing_module_store.json (they are intentionally excluded from this kit).",
+    "  2. NEVER touch or overwrite public_html/KMC_ECO_System/shared/hostinger_env.json.",
     "",
-    "STEP 4 — POST-DEPLOY VERIFICATION",
+    "STEP 3 — MANUAL DATABASE MIGRATION & CLIENT/QUEUE CLEANUP (phpMyAdmin)",
+    "  1. Open phpMyAdmin -> select database: u893272946_kmc_eco_db",
+    "  2. Import FIRST (Required Schema Update):",
+    "       02_PHPMYADMIN_SQL\01_schema_migration_safe.sql",
+    "     Confirm output ends with: KMC_SCHEMA_MIGRATION_OK.",
+    "  3. Import SECOND (Fresh-Start Client, History & Queue Cleanup):",
+    "       02_PHPMYADMIN_SQL\02_fresh_start_clean_clients_and_queues.sql",
+    "     Wipes all test clients, info, history, engagements, billing/collection/ops queues",
+    "     and disables dummy auto-seeding, while 100% preserving HRIS users, employees,",
+    "     payroll, DTR, and Access Control settings.",
+    "",
+    "STEP 4 — CLEAN MARKETING PORTAL CLIENTS & PROPOSALS (NO SSH NEEDED)",
+    "  1. Upload:",
+    "       03_FRESH_START_MARKETING_JSON\marketing_module_store.json",
+    "     into Hostinger's:",
+    "       public_html/KMC_ECO_System/shared/marketing_module_store.json (Overwrite).",
+    "  2. This clears all test clients, proposals, follow-ups & turnovers while keeping",
+    "     100% of your Master Price List (master_pf), Branding, and Email Defaults.",
+    "",
+    "STEP 5 — POST-DEPLOY VERIFICATION",
     "  1. Visit https://kmcastillo.com/ (verify HTTPS redirect + site loads cleanly)",
     "  2. Visit /privacy-policy, /terms, /robots.txt, /sitemap.xml (HTTP 200)",
     "  3. Visit /nonexistent-404-check (verify branded 404 page)",
     "  4. Log in to Marketing, KMC Billing, NEW KMC Collection, and KMC Operations.",
-    "  5. Verify connected sidebar links and confirm segregation of duties (403 on unauthorized portals).",
+    "  5. Confirm 0 clients & 0 queue items across all portals, and Master Price List intact.",
     "",
     "============================================================================",
     "  SHA-256 FILE MANIFEST",

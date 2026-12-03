@@ -511,12 +511,14 @@ $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status
                     </td>
                     <td>
                       <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                        <?php if ((float)$b['amount_paid'] <= 0): ?>
-                          <button type="button" class="btn btn-primary btn-sm" onclick='openIssueSoaModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'><?= $isUnb ? 'Issue SOA' : 'Edit SOA' ?></button>
-                        <?php endif; ?>
-                        <button type="button" class="btn btn-sky btn-sm" onclick='openEmailSoaModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>✉ Email</button>
-                        <a class="btn btn-ghost btn-sm" target="_blank" href="../KMC_Operations/soa_print.php?id=<?= (int)$b['id'] ?>">🖨 Print</a>
-                        <?php if (!$isUnb): ?>
+                        <?php if ($isUnb): ?>
+                          <button type="button" class="btn btn-primary btn-sm" onclick='openIssueSoaModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>🧾 Issue SOA</button>
+                        <?php else: ?>
+                          <?php if ((float)$b['amount_paid'] <= 0): ?>
+                            <button type="button" class="btn btn-ghost btn-sm" onclick='openIssueSoaModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>Edit SOA</button>
+                          <?php endif; ?>
+                          <button type="button" class="btn btn-sky btn-sm" onclick='openEmailSoaModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'><?= !empty($b['soa_sent_at']) ? '✉ Resend' : '✉ Email' ?></button>
+                          <a class="btn btn-ghost btn-sm" target="_blank" href="../KMC_Operations/soa_print.php?id=<?= (int)$b['id'] ?>">🖨 Print</a>
                           <button type="button" class="btn btn-ghost btn-sm" onclick='openAdjustModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>⚖ Adjust</button>
                         <?php endif; ?>
                       </div>
@@ -752,10 +754,20 @@ $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status
           <input type="text" id="issTermsCustom" placeholder="Enter custom payment terms..." oninput="document.getElementById('issTerms').value=this.value" style="display:none;margin-top:6px;">
           <input type="hidden" name="payment_terms" id="issTerms" value="50% DP / 50% Upon Delivery">
         </div>
+        <div style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;padding:10px 12px;margin-top:10px;">
+          <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;color:#0369a1;cursor:pointer;margin:0;">
+            <input type="checkbox" name="also_email" id="issAlsoEmail" value="1" onchange="toggleIssEmailFields()" style="width:auto;">
+            <span>✉️ Also email SOA to client immediately upon issuing</span>
+          </label>
+          <div id="issEmailFields" style="display:none;margin-top:10px;">
+            <div class="fg" style="margin-bottom:8px;"><label>Client Email (To) *</label><input type="email" name="to_email" id="issToEmail" placeholder="client@company.com"></div>
+            <div class="fg" style="margin-bottom:0;"><label>CC Email(s) <span style="font-weight:500;color:#64748b;">(optional, comma-separated)</span></label><input type="text" name="cc_emails" id="issCcEmails" placeholder="e.g. billing@company.com"></div>
+          </div>
+        </div>
       </div>
       <div class="modal-ft">
         <button type="button" class="btn btn-ghost" onclick="closeModal('issueSoaModal')">Cancel</button>
-        <button type="submit" class="btn btn-primary">Save &amp; Issue SOA</button>
+        <button type="submit" class="btn btn-primary" id="issSubmitBtn">Save &amp; Issue SOA</button>
       </div>
     </form>
   </div>
@@ -768,7 +780,8 @@ $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status
     <form onsubmit="submitForm(event, 'send_soa_email', 'emailSoaModal')">
       <div class="modal-bd">
         <input type="hidden" name="billing_id" id="emBillId">
-        <div class="fg"><label>Client Email *</label><input type="email" name="to_email" id="emTo" required></div>
+        <div class="fg"><label>Client Email (To) *</label><input type="email" name="to_email" id="emTo" required></div>
+        <div class="fg"><label>CC Email(s) <span style="font-weight:500;color:#64748b;">(optional, comma-separated)</span></label><input type="text" name="cc_emails" id="emCc" placeholder="e.g. accounting@company.com"></div>
         <div class="fg"><label>Email Subject</label><input type="text" name="subject" id="emSubj"></div>
         <div class="fg-row">
           <div class="fg">
@@ -784,7 +797,7 @@ $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status
           </div>
           <div class="fg"><label>Due Date</label><input type="date" name="due_date" id="emDue"></div>
         </div>
-        <div class="fg"><label>Custom Note (Optional)</label><textarea name="custom_note" rows="3" placeholder="Additional billing instructions..."></textarea></div>
+        <div class="fg"><label>Cover Message (Editable)</label><textarea name="custom_note" id="emNote" rows="3" placeholder="Additional billing instructions..."></textarea></div>
       </div>
       <div class="modal-ft">
         <button type="button" class="btn btn-ghost" onclick="closeModal('emailSoaModal')">Cancel</button>
@@ -998,21 +1011,39 @@ function defaultTermsForFreq(freq) {
   return '50% DP / 50% Upon Delivery';
 }
 
+function toggleIssEmailFields() {
+  const chk = document.getElementById('issAlsoEmail');
+  const box = document.getElementById('issEmailFields');
+  const to  = document.getElementById('issToEmail');
+  const btn = document.getElementById('issSubmitBtn');
+  const on  = !!(chk && chk.checked);
+  if (box) box.style.display = on ? 'block' : 'none';
+  if (to) to.required = on;
+  if (btn) btn.textContent = on ? 'Save, Issue & Email SOA' : 'Save & Issue SOA';
+}
+
 function openIssueSoaModal(b) {
   document.getElementById('issBillId').value = b.id;
   document.getElementById('issLabel').value = b.soa_no + ' — ' + b.client_name;
   document.getElementById('issFee').value = Number(b.total_fee || 0) > 0 ? Number(b.total_fee).toFixed(2) : '';
   document.getElementById('issDue').value = b.due_date || new Date(Date.now() + 7*86400000).toISOString().slice(0,10);
   setTermsValue('issTermsSel', 'issTerms', 'issTermsCustom', b.payment_terms || defaultTermsForFreq(b.eng_freq));
+  const chk = document.getElementById('issAlsoEmail');
+  if (chk) chk.checked = false;
+  document.getElementById('issToEmail').value = b.soa_sent_to || b.contact_email || '';
+  document.getElementById('issCcEmails').value = '';
+  toggleIssEmailFields();
   openModal('issueSoaModal');
 }
 
 function openEmailSoaModal(b) {
   document.getElementById('emBillId').value = b.id;
   document.getElementById('emTo').value = b.soa_sent_to || b.contact_email || '';
+  document.getElementById('emCc').value = '';
   document.getElementById('emSubj').value = 'Statement of Account (' + b.soa_no + ') — ' + b.client_name;
   setTermsValue('emTermsSel', 'emTerms', 'emTermsCustom', b.payment_terms || defaultTermsForFreq(b.eng_freq));
   document.getElementById('emDue').value = b.due_date || new Date(Date.now() + 7*86400000).toISOString().slice(0,10);
+  document.getElementById('emNote').value = 'Please find attached/below your Statement of Account (' + b.soa_no + '). Kindly settle on or before the due date and send your proof of payment to our Collection Team for Official Receipt issuance.';
   openModal('emailSoaModal');
 }
 

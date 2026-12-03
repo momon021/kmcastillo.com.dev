@@ -100,65 +100,26 @@ try {
     }
     ops_verify_csrf();
 
-    // 1. Issue / Update SOA (Billing stops here; issued SOA automatically flows to Collection Portal)
-    if ($action === 'issue_soa') {
-        $billId = (int)($_POST['billing_id'] ?? 0);
-        $terms  = trim((string)($_POST['payment_terms'] ?? '50% DP / 50% Upon Delivery'));
-        $due    = trim((string)($_POST['due_date'] ?? '')) ?: date('Y-m-d', strtotime('+7 days'));
-        $fee    = round((float)($_POST['total_fee'] ?? 0), 2);
-        if ($billId <= 0) bill_err('Invalid Billing ID.');
-
-        $st = $pdo->prepare('SELECT * FROM ops_billing_ledger WHERE id = ? LIMIT 1');
-        $st->execute([$billId]);
-        $b = $st->fetch(PDO::FETCH_ASSOC);
-        if (!$b) bill_err('SOA record not found.', 404);
-
-        if ((float)$b['amount_paid'] > 0) {
-            bill_err('Cannot modify base fee after Collection has already recorded payment. Use Billing Adjustments (Credit/Debit Memo) instead.', 422);
-        }
-
-        $newFee = $fee > 0 ? $fee : (float)$b['total_fee'];
-        $newDp  = ((string)($b['billing_frequency'] ?? 'One-Time') !== 'One-Time') ? 0.00 : round($newFee * 0.5, 2);
-        $newStatus = in_array((string)$b['payment_status'], ['Unbilled', 'Queued for Billing', ''], true) ? 'SOA Issued' : (string)$b['payment_status'];
-
-        $pdo->prepare('UPDATE ops_billing_ledger SET total_fee=?, dp_required=?, payment_terms=?, due_date=?, payment_status=? WHERE id=?')
-            ->execute([$newFee, $newDp, $terms, $due, $newStatus, $billId]);
-        $pdo->prepare('UPDATE ops_engagements SET contract_fee=?, billing_status=? WHERE id=?')
-            ->execute([$newFee, $newStatus, (int)$b['engagement_id']]);
-
-        ops_log($pdo, $me, 'SOA Issued', "Issued/Updated {$b['soa_no']} (Fee: PHP " . number_format($newFee, 2) . ", Terms: {$terms}, Due: {$due}).", (int)$b['client_id'], (int)$b['engagement_id']);
-        bill_ok(['message' => "{$b['soa_no']} issued and synced to Collection Portal."]);
-    }
-
-    // 2. Email SOA to Client
-    if ($action === 'send_soa_email') {
-        $billId  = (int)($_POST['billing_id'] ?? 0);
-        $toEmail = trim((string)($_POST['to_email'] ?? ''));
-        $subject = trim((string)($_POST['subject'] ?? ''));
-        $terms   = trim((string)($_POST['payment_terms'] ?? '50% DP / 50% Upon Delivery'));
-        $due     = trim((string)($_POST['due_date'] ?? '')) ?: date('Y-m-d', strtotime('+7 days'));
-        $note    = trim((string)($_POST['custom_note'] ?? ''));
-
-        if ($billId <= 0) bill_err('Invalid Billing ID.');
-        if ($toEmail === '' || !filter_var($toEmail, FILTER_VALIDATE_EMAIL)) {
-            bill_err('Please enter a valid client email address.');
-        }
-
+    $dispatchSoaEmail = function(int $billId, string $toEmail, string $ccEmails, string $subject, string $terms, string $due, string $note) use ($pdo, $me): string {
         $st = $pdo->prepare('SELECT b.*, c.name AS client_name, c.contact_email, e.ref_no, e.scope_notes FROM ops_billing_ledger b JOIN ops_clients c ON c.id = b.client_id JOIN ops_engagements e ON e.id = b.engagement_id WHERE b.id = ? LIMIT 1');
         $st->execute([$billId]);
         $b = $st->fetch(PDO::FETCH_ASSOC);
         if (!$b) bill_err('SOA record not found.', 404);
 
+        $adj   = (float)($b['adjustment_amount'] ?? 0);
+        $total = max(0, (float)$b['total_fee'] + $adj);
+        if ($total <= 0) {
+            bill_err('Cannot email a ₱0.00 Statement of Account. Please set the Professional Fee and issue the SOA first.', 422);
+        }
+
         if (trim((string)($b['contact_email'] ?? '')) === '') {
             $pdo->prepare('UPDATE ops_clients SET contact_email = ? WHERE id = ?')->execute([$toEmail, (int)$b['client_id']]);
         }
 
-        $adj   = (float)($b['adjustment_amount'] ?? 0);
-        $total = max(0, (float)$b['total_fee'] + $adj);
-        $paid  = (float)$b['amount_paid'];
-        $bal   = max(0, $total - $paid);
+        $paid   = (float)$b['amount_paid'];
+        $bal    = max(0, $total - $paid);
         $dpHalf = (float)$b['dp_required'] > 0 ? (float)$b['dp_required'] : round($total * 0.5, 2);
-        $subj  = $subject !== '' ? $subject : "Statement of Account ({$b['soa_no']}) — {$b['client_name']} | K.M. Castillo Tax & Accounting";
+        $subj   = $subject !== '' ? $subject : "Statement of Account ({$b['soa_no']}) — {$b['client_name']} | K.M. Castillo Tax & Accounting";
 
         $htmlBody = '<div style="font-family:Segoe UI,Arial,sans-serif;max-width:640px;margin:0 auto;border:1px solid #cbd5e1;border-radius:10px;overflow:hidden;">'
             . '<div style="background:#0B132B;color:#fff;padding:18px 24px;"><h2 style="margin:0;font-size:18px;">K.M. CASTILLO TAX AND ACCOUNTING SERVICES</h2><div style="font-size:12px;color:#93c5fd;margin-top:3px;">Statement of Account · ' . ops_e($b['soa_no']) . '</div></div>'
@@ -183,8 +144,10 @@ try {
         if (is_file($mailerFile)) {
             require_once $mailerFile;
             if (function_exists('kmc_send_smtp_email')) {
-                $resMail = @kmc_send_smtp_email(['host' => '', 'port' => 0, 'username' => '', 'password' => '', 'from_name' => 'K.M. CASTILLO TAX AND ACCOUNTING SERVICES'], $toEmail, $subj, $htmlBody, $plainBody);
-                $sentViaSmtp = !empty($resMail['ok']);
+                $smtpCfg = ['from_name' => 'K.M. CASTILLO TAX AND ACCOUNTING SERVICES'];
+                if ($ccEmails !== '') $smtpCfg['cc'] = $ccEmails;
+                $resMail = @kmc_send_smtp_email($smtpCfg, $toEmail, $subj, $htmlBody, $plainBody);
+                $sentViaSmtp = !empty($resMail['ok']) && (($resMail['mode'] ?? '') === 'smtp_live');
             }
         }
         if (!$sentViaSmtp) {
@@ -201,9 +164,81 @@ try {
         $pdo->prepare('UPDATE ops_engagements SET billing_status=? WHERE id=?')
             ->execute([$nextStat, (int)$b['engagement_id']]);
 
-        $deliveryNote = $sentViaSmtp ? "Sent via SMTP to {$toEmail}" : "Dispatched & archived for {$toEmail}";
+        $ccNote = $ccEmails !== '' ? " (CC: {$ccEmails})" : '';
+        $deliveryNote = $sentViaSmtp ? "Sent via SMTP to {$toEmail}{$ccNote}" : "Dispatched & archived for {$toEmail}{$ccNote}";
         ops_log($pdo, $me, 'SOA Emailed', "{$b['soa_no']} {$deliveryNote} (Bal: PHP " . number_format($bal, 2) . ", Due: {$due}).", (int)$b['client_id'], (int)$b['engagement_id']);
-        bill_ok(['message' => "{$b['soa_no']} {$deliveryNote}! Now visible in Collection Portal for payment verification."]);
+        return "{$b['soa_no']} {$deliveryNote}!";
+    };
+
+    // 1. Issue / Update SOA (with optional 1-step Email to Client!)
+    if ($action === 'issue_soa') {
+        $billId    = (int)($_POST['billing_id'] ?? 0);
+        $terms     = trim((string)($_POST['payment_terms'] ?? '50% DP / 50% Upon Delivery'));
+        $due       = trim((string)($_POST['due_date'] ?? '')) ?: date('Y-m-d', strtotime('+7 days'));
+        $fee       = round((float)($_POST['total_fee'] ?? 0), 2);
+        $alsoEmail = !empty($_POST['also_email']);
+        $toEmail   = trim((string)($_POST['to_email'] ?? ''));
+        $ccEmails  = trim((string)($_POST['cc_emails'] ?? ''));
+        if ($billId <= 0) bill_err('Invalid Billing ID.');
+
+        $st = $pdo->prepare('SELECT * FROM ops_billing_ledger WHERE id = ? LIMIT 1');
+        $st->execute([$billId]);
+        $b = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$b) bill_err('SOA record not found.', 404);
+
+        if ((float)$b['amount_paid'] > 0) {
+            bill_err('Cannot modify base fee after Collection has already recorded payment. Use Billing Adjustments (Credit/Debit Memo) instead.', 422);
+        }
+
+        $newFee = $fee > 0 ? $fee : (float)$b['total_fee'];
+        if ($newFee <= 0) {
+            bill_err('Professional Fee must be greater than ₱0.00 before issuing SOA.');
+        }
+        if ($alsoEmail && ($toEmail === '' || !filter_var($toEmail, FILTER_VALIDATE_EMAIL))) {
+            bill_err('Please enter a valid client email address to email the SOA immediately.');
+        }
+
+        $newDp  = ((string)($b['billing_frequency'] ?? 'One-Time') !== 'One-Time') ? 0.00 : round($newFee * 0.5, 2);
+        $newStatus = in_array((string)$b['payment_status'], ['Unbilled', 'Queued for Billing', ''], true) ? 'SOA Issued' : (string)$b['payment_status'];
+
+        $pdo->prepare('UPDATE ops_billing_ledger SET total_fee=?, dp_required=?, payment_terms=?, due_date=?, payment_status=? WHERE id=?')
+            ->execute([$newFee, $newDp, $terms, $due, $newStatus, $billId]);
+        $pdo->prepare('UPDATE ops_engagements SET contract_fee=?, billing_status=? WHERE id=?')
+            ->execute([$newFee, $newStatus, (int)$b['engagement_id']]);
+
+        ops_log($pdo, $me, 'SOA Issued', "Issued/Updated {$b['soa_no']} (Fee: PHP " . number_format($newFee, 2) . ", Terms: {$terms}, Due: {$due}).", (int)$b['client_id'], (int)$b['engagement_id']);
+
+        if ($alsoEmail) {
+            $emailMsg = $dispatchSoaEmail($billId, $toEmail, $ccEmails, '', $terms, $due, '');
+            bill_ok(['message' => "SOA issued & {$emailMsg} Synced to Collection Portal."]);
+        }
+        bill_ok(['message' => "{$b['soa_no']} issued and synced to Collection Portal."]);
+    }
+
+    // 2. Email SOA to Client (only after SOA is issued)
+    if ($action === 'send_soa_email') {
+        $billId   = (int)($_POST['billing_id'] ?? 0);
+        $toEmail  = trim((string)($_POST['to_email'] ?? ''));
+        $ccEmails = trim((string)($_POST['cc_emails'] ?? ''));
+        $subject  = trim((string)($_POST['subject'] ?? ''));
+        $terms    = trim((string)($_POST['payment_terms'] ?? '50% DP / 50% Upon Delivery'));
+        $due      = trim((string)($_POST['due_date'] ?? '')) ?: date('Y-m-d', strtotime('+7 days'));
+        $note     = trim((string)($_POST['custom_note'] ?? ''));
+
+        if ($billId <= 0) bill_err('Invalid Billing ID.');
+        if ($toEmail === '' || !filter_var($toEmail, FILTER_VALIDATE_EMAIL)) {
+            bill_err('Please enter a valid client email address.');
+        }
+
+        $stChk = $pdo->prepare('SELECT payment_status FROM ops_billing_ledger WHERE id = ? LIMIT 1');
+        $stChk->execute([$billId]);
+        $curSt = (string)$stChk->fetchColumn();
+        if (in_array($curSt, ['Unbilled', 'Queued for Billing', ''], true)) {
+            bill_err('Please Issue the SOA first before emailing it to the client.', 422);
+        }
+
+        $msg = $dispatchSoaEmail($billId, $toEmail, $ccEmails, $subject, $terms, $due, $note);
+        bill_ok(['message' => "{$msg} Now visible in Collection Portal for payment verification."]);
     }
 
     // 3. Create New Manual Billing / SOA for an Engagement

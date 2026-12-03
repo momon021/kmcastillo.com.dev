@@ -542,14 +542,14 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
           <button type="button" class="ops-nav-item" data-view="view-marketing" data-title="Marketing &amp; Proposal Pipeline" data-sub="Client Inquiry, Proposal Review &amp; Automatic Billing Handoff Upon Engagement">
             <span class="ops-nav-left"><span>📣</span><span>Marketing</span></span>
           </button>
-          <a class="ops-nav-sub" href="../CRM_and_Proposal_Pipeline/index.php" target="_blank"><span>↳ Open Full Marketing Portal</span><span>↗</span></a>
+          <a class="ops-nav-sub" href="../CRM_and_Proposal_Pipeline/index.php" target="_blank"><span>📣 Open Marketing Portal</span><span>↗</span></a>
         <?php endif; ?>
 
         <?php if (ops_user_has_dept($me, 'Billing')): ?>
           <button type="button" class="ops-nav-item" data-view="view-billing" data-title="Billing &amp; Statement of Account" data-sub="SOA Issuance, Recurring Schedules &amp; Billing Control">
             <span class="ops-nav-left"><span>🧾</span><span>Billing &amp; SOA</span></span>
           </button>
-          <a class="ops-nav-sub" href="../KMC_Billing/index.php" target="_blank"><span>↳ Open Billing Portal</span><span>↗</span></a>
+          <a class="ops-nav-sub" href="../KMC_Billing/index.php" target="_blank"><span>🧾 Open Billing Portal</span><span>↗</span></a>
         <?php endif; ?>
 
         <?php if (!empty($me['can_collection'])): ?>

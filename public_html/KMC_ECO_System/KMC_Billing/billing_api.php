@@ -100,7 +100,47 @@ try {
     }
     ops_verify_csrf();
 
-    $dispatchSoaEmail = function(int $billId, string $toEmail, string $ccEmails, string $subject, string $terms, string $due, string $note) use ($pdo, $me): string {
+    // Load saved Billing Email Default Settings from kmc_state_store
+    $loadBillingEmailDefaults = function() use ($pdo): array {
+        $def = [
+            'from_name'       => 'K.M. CASTILLO TAX AND ACCOUNTING SERVICES',
+            'default_cc'      => '',
+            'default_subject' => 'Statement of Account ({soa_no}) — {client_name}',
+            'default_message' => "Please find below your Statement of Account ({soa_no}) for {client_name} in the amount of PHP {amount} (Payment Terms: {terms}, Due: {due_date}).\n\nKindly settle on or before the due date and send your proof of payment to our Collection Team so we can verify your payment, issue your Official Receipt, and proceed with service delivery.",
+        ];
+        try {
+            $st = $pdo->prepare('SELECT payload FROM kmc_state_store WHERE store_key = ? LIMIT 1');
+            $st->execute(['kmc_billing_email_defaults_v1']);
+            $raw = $st->fetchColumn();
+            if (is_string($raw) && $raw !== '') {
+                $dec = json_decode($raw, true);
+                if (is_array($dec)) $def = array_merge($def, $dec);
+            }
+        } catch (Throwable $e) {}
+        return $def;
+    };
+
+    if ($action === 'save_billing_email_settings') {
+        $payload = [
+            'from_name'       => trim((string)($_POST['default_from_name'] ?? '')) ?: 'K.M. CASTILLO TAX AND ACCOUNTING SERVICES',
+            'default_cc'      => trim((string)($_POST['default_cc'] ?? '')),
+            'default_subject' => trim((string)($_POST['default_subject'] ?? '')) ?: 'Statement of Account ({soa_no}) — {client_name}',
+            'default_message' => trim((string)($_POST['default_message'] ?? '')),
+        ];
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS kmc_state_store (
+                store_key VARCHAR(64) NOT NULL PRIMARY KEY,
+                payload LONGTEXT NOT NULL,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+        ");
+        $pdo->prepare('INSERT INTO kmc_state_store (store_key, payload) VALUES (?, ?) ON DUPLICATE KEY UPDATE payload = VALUES(payload)')
+            ->execute(['kmc_billing_email_defaults_v1', json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
+        bill_ok(['message' => 'Billing Email Default Settings saved!']);
+    }
+
+    $dispatchSoaEmail = function(int $billId, string $toEmail, string $ccEmails, string $subject, string $terms, string $due, string $note) use ($pdo, $me, $loadBillingEmailDefaults): string {
+        $emailDefs = $loadBillingEmailDefaults();
         $st = $pdo->prepare('SELECT b.*, c.name AS client_name, c.contact_email, e.ref_no, e.scope_notes FROM ops_billing_ledger b JOIN ops_clients c ON c.id = b.client_id JOIN ops_engagements e ON e.id = b.engagement_id WHERE b.id = ? LIMIT 1');
         $st->execute([$billId]);
         $b = $st->fetch(PDO::FETCH_ASSOC);
@@ -125,7 +165,7 @@ try {
             . '<div style="background:#0B132B;color:#fff;padding:18px 24px;"><h2 style="margin:0;font-size:18px;">K.M. CASTILLO TAX AND ACCOUNTING SERVICES</h2><div style="font-size:12px;color:#93c5fd;margin-top:3px;">Statement of Account · ' . ops_e($b['soa_no']) . '</div></div>'
             . '<div style="padding:20px 24px;color:#0f172a;font-size:13.5px;line-height:1.55;">'
             . '<p>Dear <b>' . ops_e($b['client_name']) . '</b>,</p>'
-            . '<p>Please find below your Statement of Account for your engaged service (<b>' . ops_e($b['service_line']) . '</b> — Ref: ' . ops_e($b['ref_no']) . '):</p>'
+            . ($note !== '' ? '<p style="background:#eff6ff;border-left:3px solid #1d4ed8;padding:10px 12px;border-radius:8px;color:#1e3a8a;">' . nl2br(ops_e($note)) . '</p>' : '<p>Please find below your Statement of Account for your engaged service (<b>' . ops_e($b['service_line']) . '</b> — Ref: ' . ops_e($b['ref_no']) . '):</p>')
             . '<table style="width:100%;border-collapse:collapse;margin:14px 0;font-size:13px;">'
             . '<tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;"><b>Description</b></td><td style="padding:8px;border:1px solid #e2e8f0;">' . ops_e($b['description']) . '</td></tr>'
             . '<tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;"><b>Total Professional Fee</b></td><td style="padding:8px;border:1px solid #e2e8f0;"><b>₱' . number_format($total, 2) . '</b></td></tr>'
@@ -133,18 +173,16 @@ try {
             . '<tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;"><b>Amount Paid / Remaining Balance</b></td><td style="padding:8px;border:1px solid #e2e8f0;">Paid: ₱' . number_format($paid, 2) . ' · <b>Balance Due: ₱' . number_format($bal, 2) . '</b></td></tr>'
             . '<tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;"><b>Payment Terms / Due Date</b></td><td style="padding:8px;border:1px solid #e2e8f0;">' . ops_e($terms) . ' · Due ' . ops_e($due) . '</td></tr>'
             . '</table>'
-            . ($note !== '' ? '<p style="background:#eff6ff;padding:10px 12px;border-radius:8px;color:#1e3a8a;"><b>Note:</b> ' . nl2br(ops_e($note)) . '</p>' : '')
-            . '<p style="font-size:12px;color:#475569;margin-top:16px;">Once payment is settled, please send your proof of payment to our Collection Team so we can verify your payment, issue your Official Receipt, and proceed with service delivery.</p>'
-            . '<p style="font-size:12px;color:#64748b;">Prepared by: <b>' . ops_e($me['full_name']) . '</b> · Billing Department</p>'
+            . '<p style="font-size:12px;color:#64748b;margin-top:14px;">Prepared by: <b>' . ops_e($me['full_name']) . '</b> · Billing Department</p>'
             . '</div></div>';
-        $plainBody = "K.M. Castillo Tax and Accounting Services\nSOA: {$b['soa_no']}\nClient: {$b['client_name']}\nService: {$b['description']}\nTotal Fee: PHP " . number_format($total, 2) . "\nBalance Due: PHP " . number_format($bal, 2) . "\nDue Date: {$due}\n";
+        $plainBody = "K.M. Castillo Tax and Accounting Services\nSOA: {$b['soa_no']}\nClient: {$b['client_name']}\nService: {$b['description']}\nTotal Fee: PHP " . number_format($total, 2) . "\nBalance Due: PHP " . number_format($bal, 2) . "\nDue Date: {$due}\n" . ($note !== '' ? "\n{$note}\n" : '');
 
         $sentViaSmtp = false;
         $mailerFile = __DIR__ . '/../Billing_SOA_and_Collection/smtp_mailer.php';
         if (is_file($mailerFile)) {
             require_once $mailerFile;
             if (function_exists('kmc_send_smtp_email')) {
-                $smtpCfg = ['from_name' => 'K.M. CASTILLO TAX AND ACCOUNTING SERVICES'];
+                $smtpCfg = ['from_name' => (string)($emailDefs['from_name'] ?? 'K.M. CASTILLO TAX AND ACCOUNTING SERVICES')];
                 if ($ccEmails !== '') $smtpCfg['cc'] = $ccEmails;
                 $resMail = @kmc_send_smtp_email($smtpCfg, $toEmail, $subj, $htmlBody, $plainBody);
                 $sentViaSmtp = !empty($resMail['ok']) && (($resMail['mode'] ?? '') === 'smtp_live');
@@ -179,6 +217,8 @@ try {
         $alsoEmail = !empty($_POST['also_email']);
         $toEmail   = trim((string)($_POST['to_email'] ?? ''));
         $ccEmails  = trim((string)($_POST['cc_emails'] ?? ''));
+        $emailSubj = trim((string)($_POST['email_subject'] ?? ''));
+        $emailNote = trim((string)($_POST['custom_note'] ?? ''));
         if ($billId <= 0) bill_err('Invalid Billing ID.');
 
         $st = $pdo->prepare('SELECT * FROM ops_billing_ledger WHERE id = ? LIMIT 1');
@@ -209,7 +249,7 @@ try {
         ops_log($pdo, $me, 'SOA Issued', "Issued/Updated {$b['soa_no']} (Fee: PHP " . number_format($newFee, 2) . ", Terms: {$terms}, Due: {$due}).", (int)$b['client_id'], (int)$b['engagement_id']);
 
         if ($alsoEmail) {
-            $emailMsg = $dispatchSoaEmail($billId, $toEmail, $ccEmails, '', $terms, $due, '');
+            $emailMsg = $dispatchSoaEmail($billId, $toEmail, $ccEmails, $emailSubj, $terms, $due, $emailNote);
             bill_ok(['message' => "SOA issued & {$emailMsg} Synced to Collection Portal."]);
         }
         bill_ok(['message' => "{$b['soa_no']} issued and synced to Collection Portal."]);

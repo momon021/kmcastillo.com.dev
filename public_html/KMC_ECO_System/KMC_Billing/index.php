@@ -107,6 +107,23 @@ krsort($byMonthBilled);
 $completionPct = $expectedTotal > 0 ? round(($generatedTotal / $expectedTotal) * 100, 1) : 0.0;
 $activeRetainers = count(array_filter($engagements, fn($e) => (string)($e['billing_frequency'] ?? 'One-Time') !== 'One-Time' && (string)($e['recurring_status'] ?? 'Active') === 'Active'));
 $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status'] === 'Pending'));
+
+// Load saved Billing Email Defaults
+$billEmailDefs = [
+    'from_name'       => 'K.M. CASTILLO TAX AND ACCOUNTING SERVICES',
+    'default_cc'      => '',
+    'default_subject' => 'Statement of Account ({soa_no}) — {client_name}',
+    'default_message' => "Please find below your Statement of Account ({soa_no}) for {client_name} in the amount of PHP {amount} (Payment Terms: {terms}, Due: {due_date}).\n\nKindly settle on or before the due date and send your proof of payment to our Collection Team so we can verify your payment, issue your Official Receipt, and proceed with service delivery.",
+];
+try {
+    $stEd = $pdo->prepare('SELECT payload FROM kmc_state_store WHERE store_key = ? LIMIT 1');
+    $stEd->execute(['kmc_billing_email_defaults_v1']);
+    $rawEd = $stEd->fetchColumn();
+    if (is_string($rawEd) && $rawEd !== '') {
+        $decEd = json_decode($rawEd, true);
+        if (is_array($decEd)) $billEmailDefs = array_merge($billEmailDefs, $decEd);
+    }
+} catch (Throwable $e) {}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -321,6 +338,7 @@ $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status
             </div>
           </div>
         </div>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="openModal('billEmailSettingsModal')" title="Configure default SOA email CC, subject &amp; body">⚙ Email Defaults</button>
         <button type="button" class="btn btn-teal btn-sm" onclick="runRecurringNow()">🔁 Run Due Retainers</button>
         <button type="button" class="btn btn-primary btn-sm" onclick="openManualSoaModal()">+ Create Billing / SOA</button>
       </div>
@@ -755,19 +773,47 @@ $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status
           <input type="hidden" name="payment_terms" id="issTerms" value="50% DP / 50% Upon Delivery">
         </div>
         <div style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;padding:10px 12px;margin-top:10px;">
-          <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;color:#0369a1;cursor:pointer;margin:0;">
-            <input type="checkbox" name="also_email" id="issAlsoEmail" value="1" onchange="toggleIssEmailFields()" style="width:auto;">
-            <span>✉️ Also email SOA to client immediately upon issuing</span>
-          </label>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;color:#0369a1;cursor:pointer;margin:0;">
+              <input type="checkbox" name="also_email" id="issAlsoEmail" value="1" onchange="toggleIssEmailFields()" style="width:auto;">
+              <span>✉️ Also email SOA to client immediately upon issuing</span>
+            </label>
+            <button type="button" onclick="closeModal('issueSoaModal');openModal('billEmailSettingsModal');" style="background:none;border:none;color:#1d4ed8;font-size:11px;font-weight:700;cursor:pointer;padding:0;">⚙ Edit Defaults</button>
+          </div>
           <div id="issEmailFields" style="display:none;margin-top:10px;">
             <div class="fg" style="margin-bottom:8px;"><label>Client Email (To) *</label><input type="email" name="to_email" id="issToEmail" placeholder="client@company.com"></div>
-            <div class="fg" style="margin-bottom:0;"><label>CC Email(s) <span style="font-weight:500;color:#64748b;">(optional, comma-separated)</span></label><input type="text" name="cc_emails" id="issCcEmails" placeholder="e.g. billing@company.com"></div>
+            <div class="fg" style="margin-bottom:8px;"><label>CC Email(s) <span style="font-weight:500;color:#64748b;">(optional, comma-separated)</span></label><input type="text" name="cc_emails" id="issCcEmails" placeholder="e.g. billing@company.com"></div>
+            <div class="fg" style="margin-bottom:8px;"><label>Email Subject</label><input type="text" name="email_subject" id="issEmailSubj"></div>
+            <div class="fg" style="margin-bottom:0;"><label>Generated Email Body (Editable)</label><textarea name="custom_note" id="issEmailBody" rows="4" style="line-height:1.45;"></textarea></div>
           </div>
         </div>
       </div>
       <div class="modal-ft">
         <button type="button" class="btn btn-ghost" onclick="closeModal('issueSoaModal')">Cancel</button>
         <button type="submit" class="btn btn-primary" id="issSubmitBtn">Save &amp; Issue SOA</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- MODAL: BILLING EMAIL DEFAULT SETTINGS -->
+<div class="modal-bg" id="billEmailSettingsModal">
+  <div class="modal">
+    <div class="modal-hd"><h3>⚙ Billing Email Default Settings</h3><button type="button" class="btn btn-ghost btn-sm" onclick="closeModal('billEmailSettingsModal')">✕</button></div>
+    <form onsubmit="submitForm(event, 'save_billing_email_settings', 'billEmailSettingsModal')">
+      <div class="modal-bd">
+        <div class="fg"><label>Default Sender Display Name *</label><input type="text" name="default_from_name" required value="<?= ops_e($billEmailDefs['from_name']) ?>"></div>
+        <div class="fg"><label>Default CC Email(s) <span style="font-weight:500;color:#64748b;">(comma-separated, optional)</span></label><input type="text" name="default_cc" value="<?= ops_e($billEmailDefs['default_cc']) ?>" placeholder="e.g. management@kmcastillo.com, billing@kmcastillo.com"></div>
+        <div class="fg"><label>Default Email Subject Template *</label><input type="text" name="default_subject" required value="<?= ops_e($billEmailDefs['default_subject']) ?>"></div>
+        <div class="fg">
+          <label>Default Email Body Template</label>
+          <textarea name="default_message" rows="5" style="line-height:1.45;"><?= ops_e($billEmailDefs['default_message']) ?></textarea>
+          <div style="font-size:11px;color:#64748b;margin-top:4px;">Placeholders: <code>{soa_no}</code>, <code>{client_name}</code>, <code>{amount}</code>, <code>{due_date}</code>, <code>{terms}</code></div>
+        </div>
+      </div>
+      <div class="modal-ft">
+        <button type="button" class="btn btn-ghost" onclick="closeModal('billEmailSettingsModal')">Cancel</button>
+        <button type="submit" class="btn btn-primary">💾 Save Email Defaults</button>
       </div>
     </form>
   </div>
@@ -1011,6 +1057,32 @@ function defaultTermsForFreq(freq) {
   return '50% DP / 50% Upon Delivery';
 }
 
+const BILL_EMAIL_DEFAULTS = <?= json_encode($billEmailDefs, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
+let activeIssRow = null;
+
+function applyBillEmailTpl(tpl, vars) {
+  return String(tpl || '')
+    .replace(/\{soa_no\}/gi, vars.soa_no || '')
+    .replace(/\{client_name\}/gi, vars.client_name || '')
+    .replace(/\{amount\}/gi, vars.amount || '0.00')
+    .replace(/\{due_date\}/gi, vars.due_date || '')
+    .replace(/\{terms\}/gi, vars.terms || '');
+}
+
+function refreshIssGeneratedEmail() {
+  if (!activeIssRow) return;
+  const amtNum = Number(document.getElementById('issFee').value || activeIssRow.total_fee || 0);
+  const vars = {
+    soa_no: activeIssRow.soa_no || '',
+    client_name: activeIssRow.client_name || '',
+    amount: amtNum.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    due_date: document.getElementById('issDue').value || activeIssRow.due_date || '',
+    terms: document.getElementById('issTerms').value || activeIssRow.payment_terms || '50% DP / 50% Upon Delivery',
+  };
+  document.getElementById('issEmailSubj').value = applyBillEmailTpl(BILL_EMAIL_DEFAULTS.default_subject, vars);
+  document.getElementById('issEmailBody').value = applyBillEmailTpl(BILL_EMAIL_DEFAULTS.default_message, vars);
+}
+
 function toggleIssEmailFields() {
   const chk = document.getElementById('issAlsoEmail');
   const box = document.getElementById('issEmailFields');
@@ -1020,9 +1092,11 @@ function toggleIssEmailFields() {
   if (box) box.style.display = on ? 'block' : 'none';
   if (to) to.required = on;
   if (btn) btn.textContent = on ? 'Save, Issue & Email SOA' : 'Save & Issue SOA';
+  if (on) refreshIssGeneratedEmail();
 }
 
 function openIssueSoaModal(b) {
+  activeIssRow = b;
   document.getElementById('issBillId').value = b.id;
   document.getElementById('issLabel').value = b.soa_no + ' — ' + b.client_name;
   document.getElementById('issFee').value = Number(b.total_fee || 0) > 0 ? Number(b.total_fee).toFixed(2) : '';
@@ -1031,7 +1105,8 @@ function openIssueSoaModal(b) {
   const chk = document.getElementById('issAlsoEmail');
   if (chk) chk.checked = false;
   document.getElementById('issToEmail').value = b.soa_sent_to || b.contact_email || '';
-  document.getElementById('issCcEmails').value = '';
+  document.getElementById('issCcEmails').value = BILL_EMAIL_DEFAULTS.default_cc || '';
+  refreshIssGeneratedEmail();
   toggleIssEmailFields();
   openModal('issueSoaModal');
 }
@@ -1039,11 +1114,21 @@ function openIssueSoaModal(b) {
 function openEmailSoaModal(b) {
   document.getElementById('emBillId').value = b.id;
   document.getElementById('emTo').value = b.soa_sent_to || b.contact_email || '';
-  document.getElementById('emCc').value = '';
-  document.getElementById('emSubj').value = 'Statement of Account (' + b.soa_no + ') — ' + b.client_name;
-  setTermsValue('emTermsSel', 'emTerms', 'emTermsCustom', b.payment_terms || defaultTermsForFreq(b.eng_freq));
-  document.getElementById('emDue').value = b.due_date || new Date(Date.now() + 7*86400000).toISOString().slice(0,10);
-  document.getElementById('emNote').value = 'Please find attached/below your Statement of Account (' + b.soa_no + '). Kindly settle on or before the due date and send your proof of payment to our Collection Team for Official Receipt issuance.';
+  document.getElementById('emCc').value = BILL_EMAIL_DEFAULTS.default_cc || '';
+  const dueVal = b.due_date || new Date(Date.now() + 7*86400000).toISOString().slice(0,10);
+  const termsVal = b.payment_terms || defaultTermsForFreq(b.eng_freq);
+  const netAmt = Math.max(0, Number(b.total_fee || 0) + Number(b.adjustment_amount || 0));
+  const vars = {
+    soa_no: b.soa_no || '',
+    client_name: b.client_name || '',
+    amount: netAmt.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    due_date: dueVal,
+    terms: termsVal,
+  };
+  document.getElementById('emSubj').value = applyBillEmailTpl(BILL_EMAIL_DEFAULTS.default_subject, vars);
+  setTermsValue('emTermsSel', 'emTerms', 'emTermsCustom', termsVal);
+  document.getElementById('emDue').value = dueVal;
+  document.getElementById('emNote').value = applyBillEmailTpl(BILL_EMAIL_DEFAULTS.default_message, vars);
   openModal('emailSoaModal');
 }
 

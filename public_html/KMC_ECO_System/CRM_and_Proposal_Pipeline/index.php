@@ -635,37 +635,64 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     // 4. Email Approved Proposal to Client via SMTP (Strictly Blocked if not Approved)
     elseif ($act === 'send_proposal_email') {
-        $refNo = trim($_POST['ref_no'] ?? '');
+        $refNo      = trim($_POST['ref_no'] ?? '');
+        $overrideTo = trim($_POST['to_email'] ?? '');
+        $customSubj = trim($_POST['custom_subject'] ?? '');
+        $customNote = trim($_POST['custom_note'] ?? '');
         foreach ($store['proposals'] as &$p) {
             if ($p['ref_no'] === $refNo) {
-                if (!in_array($p['status'], ['Approved', 'Sent', 'For Follow-up'], true)) {
-                    $flash = "Blocked: Proposal [{$refNo}] cannot be emailed until approved by {$branding['approver_name']}!";
+                if (!in_array($p['status'], ['Approved', 'Sent', 'For Follow-up', 'Pending Docs'], true)) {
+                    $flash = "Blocked: Proposal [{$refNo}] cannot be emailed until approved by Owner / Administrator!";
                     $flashType = 'err';
                     break;
                 }
-                // MKT-G7: Include direct contract link + dynamic branding in email
+                $targetEmail = ($overrideTo !== '' && filter_var($overrideTo, FILTER_VALIDATE_EMAIL))
+                    ? $overrideTo
+                    : trim((string)($p['client_email'] ?? ''));
+                if ($targetEmail === '' || !filter_var($targetEmail, FILTER_VALIDATE_EMAIL)) {
+                    $flash = "Please enter a valid client email address before sending Proposal [{$refNo}].";
+                    $flashType = 'err';
+                    break;
+                }
+                // Persist updated email on proposal & client profile
+                $p['client_email'] = $targetEmail;
+                foreach ($store['clients'] as &$clRec) {
+                    if (($clRec['id'] ?? '') === ($p['client_id'] ?? '') || strcasecmp((string)($clRec['company_name'] ?? ''), (string)($p['client_name'] ?? '')) === 0) {
+                        if (empty($clRec['email']) || $overrideTo !== '') {
+                            $clRec['email'] = $targetEmail;
+                        }
+                        break;
+                    }
+                }
+                unset($clRec);
+
+                // Include direct contract/proposal PDF link + dynamic branding in email
                 $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
                 $host   = $_SERVER['HTTP_HOST'] ?? 'localhost';
                 $dirUri = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/CRM_and_Proposal_Pipeline/index.php'), '/\\');
                 $contractUrl = $scheme . '://' . $host . $dirUri . '/proposal_pdf.php?ref=' . urlencode($p['ref_no']);
 
-                $subject = "Official Engagement Proposal ({$p['ref_no']}) - {$branding['company_name']}";
+                $subject = $customSubj !== '' ? $customSubj : "Official Engagement Proposal ({$p['ref_no']}) - {$branding['company_name']}";
+                $noteHtml = $customNote !== ''
+                    ? "<p style='background:#eff6ff;border-left:3px solid #1d4ed8;padding:10px 12px;border-radius:6px;font-size:13px;color:#1e3a8a;'>" . nl2br(htmlspecialchars($customNote)) . "</p>"
+                    : '';
                 $htmlBody = "<div style='font-family:Segoe UI,Arial,sans-serif;color:#0f172a;max-width:640px;'>"
                     . "<h2 style='color:#0d1e3a;margin-bottom:4px;'>" . htmlspecialchars($branding['company_name']) . "</h2>"
                     . "<p style='color:#475569;font-size:13px;margin-top:0;'>Official Engagement Proposal &bull; Ref No: <b>{$p['ref_no']}</b></p>"
                     . "<p>Dear <b>" . htmlspecialchars($p['client_name']) . "</b>,</p>"
                     . "<p>Greetings from <b>" . htmlspecialchars($branding['company_name']) . "</b>! Please find below our approved Engagement Proposal for <b>" . htmlspecialchars($p['scope_summary']) . "</b>:</p>"
+                    . $noteHtml
                     . "<table style='width:100%;border-collapse:collapse;margin:14px 0;font-size:13px;'>"
                     . "<tr style='background:#0d1e3a;color:#fff;'><th style='padding:8px;text-align:left;'>Scope of Work</th><th style='padding:8px;text-align:right;'>Agreed PF</th></tr>"
                     . "<tr><td style='padding:10px;border:1px solid #cbd5e1;'><b>" . htmlspecialchars($p['scope_summary']) . "</b><br><small>" . htmlspecialchars($p['scope_details']) . "</small></td>"
                     . "<td style='padding:10px;border:1px solid #cbd5e1;text-align:right;font-weight:700;'>PHP " . number_format((float)$p['final_pf'], 2) . "</td></tr>"
                     . "</table>"
-                    . "<p style='margin:16px 0;'><a href='" . htmlspecialchars($contractUrl) . "' style='display:inline-block;background:#1e3a8a;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:700;'>&#128196; View / Print Official Engagement Contract (PDF)</a></p>"
+                    . "<p style='margin:16px 0;'><a href='" . htmlspecialchars($contractUrl) . "' style='display:inline-block;background:#1e3a8a;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:700;'>&#128196; View / Print Official Engagement Proposal (PDF)</a></p>"
                     . "<p style='font-size:12.5px;color:#334155;'>Approved by: <b>" . htmlspecialchars($branding['approver_name']) . " (" . htmlspecialchars($branding['approver_title']) . ")</b><br>Prepared by: <b>" . htmlspecialchars($p['prepared_by']) . " (Marketing Team)</b></p>"
                     . "</div>";
-                $plainBody = "Engagement Proposal {$p['ref_no']} for {$p['client_name']} - Scope: {$p['scope_summary']} - Agreed PF: PHP " . number_format((float)$p['final_pf'], 2) . "\nContract Link: {$contractUrl}";
+                $plainBody = "Engagement Proposal {$p['ref_no']} for {$p['client_name']} - Scope: {$p['scope_summary']} - Agreed PF: PHP " . number_format((float)$p['final_pf'], 2) . "\n" . ($customNote !== '' ? "Note: {$customNote}\n" : '') . "Proposal PDF Link: {$contractUrl}";
 
-                $res = kmc_send_smtp_email(['cc' => 'kenneth.castillo@kmcastillo.com'], $p['client_email'], $subject, $htmlBody, $plainBody);
+                $res = kmc_send_smtp_email(['cc' => 'kenneth.castillo@kmcastillo.com'], $targetEmail, $subject, $htmlBody, $plainBody);
                 $p['status'] = 'Sent';
                 $p['email_sent_at'] = date('Y-m-d H:i');
 
@@ -678,15 +705,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'remarks'         => 'Follow-up on sent ' . ($p['contract_type'] ?? 'proposal') . ' (' . $p['scope_summary'] . ')',
                     'assigned_to'     => $p['prepared_by'],
                     'status'          => 'For Follow-up',
-                    'client_response' => 'Proposal emailed to ' . $p['client_email'] . ' (CC: kenneth.castillo@kmcastillo.com); awaiting client signed conforme.',
+                    'client_response' => 'Approved proposal emailed to ' . $targetEmail . '; awaiting client signed conforme.',
                 ]);
 
                 kmc_mkt_save($store);
-                $flash = "Approved Proposal [{$refNo}] emailed to {$p['client_email']} (CC: kenneth.castillo@kmcastillo.com) — " . ($res['message'] ?? $res['error'] ?? 'Sent') . " and scheduled in Follow-up Tracker!";
+                $flash = "Approved Proposal [{$refNo}] emailed to {$targetEmail} — " . ($res['message'] ?? $res['error'] ?? 'Sent') . " and scheduled in Follow-up Tracker!";
                 break;
             }
         }
         unset($p);
+        $activeTab = trim((string)($_POST['return_tab'] ?? 'view-proposal-monitoring')) ?: 'view-proposal-monitoring';
     }
 
     // 5. Log Client Follow-up / Mark Client as Engaged or Declined
@@ -3990,7 +4018,25 @@ function kmc_mkt_status_badge(string $status): string {
                   </td>
                   <td style="text-align:center;white-space:nowrap;"><?= kmc_mkt_status_badge($p['status']) ?></td>
                   <td style="white-space:nowrap;">
-                    <div style="display:inline-flex;gap:5px;align-items:center;">
+                    <?php
+                      $canSendClientEmail = in_array((string)($p['status'] ?? ''), ['Approved', 'Sent', 'For Follow-up', 'Pending Docs'], true);
+                      $wasEmailedBefore   = !empty($p['email_sent_at']) || ((string)($p['status'] ?? '') === 'Sent');
+                    ?>
+                    <div style="display:inline-flex;gap:5px;align-items:center;flex-wrap:wrap;">
+                      <?php if ($canSendClientEmail): ?>
+                        <button type="button"
+                          class="btn btn-sm"
+                          style="background:<?= $wasEmailedBefore ? '#0f766e' : '#16a34a' ?>;padding:5px 10px;font-size:11px;"
+                          data-ref="<?= htmlspecialchars($p['ref_no'], ENT_QUOTES) ?>"
+                          data-client="<?= htmlspecialchars($p['client_name'], ENT_QUOTES) ?>"
+                          data-email="<?= htmlspecialchars($p['client_email'] ?? '', ENT_QUOTES) ?>"
+                          data-scope="<?= htmlspecialchars($p['scope_summary'] ?? '', ENT_QUOTES) ?>"
+                          data-pf="<?= number_format((float)$p['final_pf'], 2) ?>"
+                          onclick="openSendProposalEmailModal(this)"
+                          title="<?= $wasEmailedBefore ? 'Resend approved proposal email to client' : 'Email approved proposal to client' ?>">
+                          <?= $wasEmailedBefore ? '✉️ Resend' : '✉️ Send Proposal' ?>
+                        </button>
+                      <?php endif; ?>
                       <?php if (!$isEngagedDone): ?>
                         <button type="button" class="btn btn-sm" style="background:#0284c7;padding:5px 10px;font-size:11px;" onclick="openProposalStatus360('<?= htmlspecialchars($p['ref_no'], ENT_QUOTES) ?>')">🔄 Update Status</button>
                       <?php endif; ?>
@@ -6479,6 +6525,79 @@ window.prefillProposalForEdit = function(refNo) {
   }
   if (typeof recalcProposalPF === 'function') recalcProposalPF();
 };
+
+function openSendProposalEmailModal(btn) {
+  const modal = document.getElementById('sendProposalEmailModal');
+  if (!modal || !btn) return;
+  const ref    = btn.getAttribute('data-ref') || '';
+  const client = btn.getAttribute('data-client') || '';
+  const email  = btn.getAttribute('data-email') || '';
+  const scope  = btn.getAttribute('data-scope') || '';
+  const pf     = btn.getAttribute('data-pf') || '0.00';
+
+  document.getElementById('spe_ref_no').value = ref;
+  document.getElementById('spe_summary').textContent = ref + ' — ' + client + ' (₱' + pf + ')';
+  document.getElementById('spe_scope_preview').textContent = scope || 'Approved Engagement Proposal';
+  document.getElementById('spe_to_email').value = email;
+  document.getElementById('spe_subject').value = 'Official Engagement Proposal (' + ref + ') - ' + client;
+  document.getElementById('spe_note').value = '';
+  document.getElementById('spe_pdf_link').href = 'proposal_pdf.php?ref=' + encodeURIComponent(ref);
+  modal.style.display = 'flex';
+}
+
+function closeSendProposalEmailModal() {
+  const modal = document.getElementById('sendProposalEmailModal');
+  if (modal) modal.style.display = 'none';
+}
 </script>
+
+<!-- Modal: Send Approved Proposal Email to Client -->
+<div id="sendProposalEmailModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.58);z-index:9999;align-items:center;justify-content:center;padding:16px;">
+  <div style="background:#fff;border-radius:14px;max-width:540px;width:100%;box-shadow:0 24px 60px rgba(15,23,42,0.28);overflow:hidden;">
+    <div style="background:#0B132B;color:#fff;padding:15px 20px;display:flex;justify-content:space-between;align-items:center;">
+      <div>
+        <h3 style="margin:0;font-size:15.5px;font-weight:800;">✉️ Email Approved Proposal to Client</h3>
+        <div id="spe_summary" style="font-size:11.5px;color:#93c5fd;margin-top:2px;"></div>
+      </div>
+      <button type="button" onclick="closeSendProposalEmailModal()" style="background:none;border:none;color:#cbd5e1;font-size:22px;cursor:pointer;line-height:1;">&times;</button>
+    </div>
+    <form method="post" style="padding:18px 20px;">
+      <input type="hidden" name="mkt_action" value="send_proposal_email">
+      <input type="hidden" name="return_tab" value="view-proposal-monitoring">
+      <input type="hidden" name="ref_no" id="spe_ref_no" value="">
+
+      <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:10px 12px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div style="font-size:12px;color:#166534;">
+          <b>Attached Proposal:</b> <span id="spe_scope_preview"></span>
+        </div>
+        <a id="spe_pdf_link" href="#" target="_blank" style="font-size:11.5px;font-weight:700;color:#1d4ed8;text-decoration:none;white-space:nowrap;">📄 Preview PDF ↗</a>
+      </div>
+
+      <div class="f-group" style="margin-bottom:12px;">
+        <label style="display:block;font-size:11.5px;font-weight:700;margin-bottom:4px;">Client Email Address *</label>
+        <input type="email" name="to_email" id="spe_to_email" required placeholder="client@company.com" style="width:100%;padding:8px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:13px;box-sizing:border-box;">
+      </div>
+
+      <div class="f-group" style="margin-bottom:12px;">
+        <label style="display:block;font-size:11.5px;font-weight:700;margin-bottom:4px;">Email Subject *</label>
+        <input type="text" name="custom_subject" id="spe_subject" required style="width:100%;padding:8px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:13px;box-sizing:border-box;">
+      </div>
+
+      <div class="f-group" style="margin-bottom:14px;">
+        <label style="display:block;font-size:11.5px;font-weight:700;margin-bottom:4px;">Personal Message / Cover Note (Optional)</label>
+        <textarea name="custom_note" id="spe_note" rows="3" placeholder="Add any custom message or instructions for the client..." style="width:100%;padding:8px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:13px;box-sizing:border-box;"></textarea>
+      </div>
+
+      <div style="font-size:11px;color:#64748b;margin-bottom:14px;">
+        Sending this email includes the approved Proposal Summary, Agreed Fee, and direct PDF link, automatically sets status to <b>Sent</b>, and schedules a 3-day Follow-up.
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;gap:10px;padding-top:12px;border-top:1px solid #e2e8f0;">
+        <button type="button" onclick="closeSendProposalEmailModal()" style="padding:8px 16px;border-radius:7px;border:1px solid #cbd5e1;background:#f8fafc;color:#334155;font-weight:700;cursor:pointer;">Cancel</button>
+        <button type="submit" class="btn" style="background:#16a34a;padding:8px 18px;">✉️ Send Proposal Email</button>
+      </div>
+    </form>
+  </div>
+</div>
 </body>
 </html>

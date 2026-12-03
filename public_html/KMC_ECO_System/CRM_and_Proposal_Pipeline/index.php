@@ -3149,11 +3149,28 @@ function kmc_mkt_status_badge(string $status): string {
         </div>
       </div>
 
+      <?php
+        $engagedClientIds = [];
+        $engagedClientNames = [];
+        foreach (($store['proposals'] ?? []) as $prEngChk) {
+            if (strtolower(trim((string)($prEngChk['status'] ?? ''))) === 'engaged') {
+                $eCid = trim((string)($prEngChk['client_id'] ?? ''));
+                $eCnm = strtolower(trim((string)($prEngChk['client_name'] ?? '')));
+                if ($eCid !== '') $engagedClientIds[$eCid] = true;
+                if ($eCnm !== '') $engagedClientNames[$eCnm] = true;
+            }
+        }
+        $activeInquiryClients = array_values(array_filter($store['clients'] ?? [], function($clRow) use ($engagedClientIds, $engagedClientNames) {
+            $idKey = trim((string)($clRow['id'] ?? ''));
+            $nmKey = strtolower(trim((string)($clRow['company_name'] ?? '')));
+            return !isset($engagedClientIds[$idKey]) && !isset($engagedClientNames[$nmKey]);
+        }));
+      ?>
       <div class="m-card">
         <div class="m-card-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
           <div>
-            <h3 style="margin:0;">Active Client Inquiries (<?= count($store['clients']) ?> Clients)</h3>
-            <div style="font-size:12px;color:#64748b;margin-top:2px;">Filter by service category or assigned marketing specialist</div>
+            <h3 style="margin:0;">Active Client Inquiries (<?= count($activeInquiryClients) ?> Leads)</h3>
+            <div style="font-size:12px;color:#64748b;margin-top:2px;">Prospects not yet engaged &bull; Already-engaged clients are hidden here (use search above for repeat engagements)</div>
           </div>
           <div class="inq-filter-bar">
             <select id="inqFilterService" onchange="filterInquiriesTable()">
@@ -3184,7 +3201,10 @@ function kmc_mkt_status_badge(string $status): string {
               </tr>
             </thead>
             <tbody>
-              <?php foreach ($store['clients'] as $c):
+              <?php if (empty($activeInquiryClients)): ?>
+                <tr><td colspan="7" style="text-align:center;color:#64748b;padding:22px;">All recorded client inquiries have already been engaged! Click <b>+ New Client Inquiry</b> above to add a new lead.</td></tr>
+              <?php endif; ?>
+              <?php foreach ($activeInquiryClients as $c):
                 $cTypeRaw = $c['contract_type'] ?? 'Monthly Retainers';
                 $cTypeLow = strtolower((string)$cTypeRaw);
                 if (strpos($cTypeLow, 'audit') !== false) {
@@ -6571,7 +6591,7 @@ function deleteNamedDashPreset() {
 }
 
 function applyDashboardPrefs() {
-  const secState = {};
+  const secState = { kpi: true, nature: true, pipeline: true, trend: true, bottom: true };
   document.querySelectorAll('.dash-sec-toggle').forEach(cb => {
     secState[cb.dataset.sec] = cb.checked;
   });

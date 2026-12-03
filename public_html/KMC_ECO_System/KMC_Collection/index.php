@@ -181,7 +181,10 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
   * { box-sizing:border-box; }
   body { margin:0; font-family:'Segoe UI',system-ui,-apple-system,sans-serif; background:var(--bg); color:#0f172a; }
   .layout { display:flex; min-height:100vh; }
-  .sidebar { width:264px; background:var(--navy); color:#e2e8f0; display:flex; flex-direction:column; flex-shrink:0; position:sticky; top:0; height:100vh; overflow-y:auto; }
+  .sidebar { width:264px; background:var(--navy); color:#e2e8f0; display:flex; flex-direction:column; flex-shrink:0; position:sticky; top:0; height:100vh; overflow-y:auto; scrollbar-width:thin; scrollbar-color:rgba(148,163,184,.28) transparent; }
+  .sidebar::-webkit-scrollbar { width:5px; }
+  .sidebar::-webkit-scrollbar-track { background:transparent; }
+  .sidebar::-webkit-scrollbar-thumb { background:rgba(148,163,184,.28); border-radius:999px; }
   .sb-brand { padding:18px 18px 14px; border-bottom:1px solid rgba(255,255,255,.08); }
   .sb-brand h1 { margin:0; font-size:16px; font-weight:800; color:#fff; }
   .sb-brand .sub { font-size:11px; color:#5eead4; margin-top:3px; font-weight:600; }
@@ -310,12 +313,28 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
       </button>
     <?php endif; ?>
 
-    <div class="sb-sec">Connected Portals</div>
-    <?php if ($canBilling): ?>
+    <?php
+      $colEff = function_exists('kmc_ac_load_store') && function_exists('kmc_ac_effective_apps')
+          ? kmc_ac_effective_apps($me, kmc_ac_load_store($pdo))
+          : ['operations' => true, 'crm' => $isAdm, 'billing' => $canBilling, 'hris' => true, 'payroll' => $isAdm];
+    ?>
+    <div class="sb-sec">Connected Systems</div>
+    <a class="nav-btn" href="../Human%20Resources%20Information%20System/portal_select.php" style="color:#34d399;"><span>⇄ Switch Portal</span></a>
+    <?php if ($canBilling || !empty($colEff['billing'])): ?>
       <a class="nav-btn" href="../KMC_Billing/index.php"><span>🧾 Billing Portal</span></a>
     <?php endif; ?>
-    <a class="nav-btn" href="../KMC_Operations/index.php"><span>🏢 KMC Operations</span></a>
-    <a class="nav-btn" href="../Human%20Resources%20Information%20System/portal_select.php"><span>🏠 Portal Hub</span></a>
+    <?php if ($isAdm || !empty($colEff['operations'])): ?>
+      <a class="nav-btn" href="../KMC_Operations/index.php"><span>🏢 KMC Operations</span></a>
+    <?php endif; ?>
+    <?php if ($isAdm || !empty($colEff['crm'])): ?>
+      <a class="nav-btn" href="../CRM_and_Proposal_Pipeline/index.php"><span>📣 Marketing Portal</span></a>
+    <?php endif; ?>
+    <?php if ($isAdm || !empty($colEff['hris'])): ?>
+      <a class="nav-btn" href="../Human%20Resources%20Information%20System/index.php"><span>👥 HRIS System</span></a>
+    <?php endif; ?>
+    <?php if ($isAdm || !empty($colEff['payroll'])): ?>
+      <a class="nav-btn" href="../KMC_Payroll/index.php"><span>💳 Payroll System</span></a>
+    <?php endif; ?>
 
     <div class="sb-foot">
       <div class="u-name"><?= ops_e($me['full_name']) ?></div>

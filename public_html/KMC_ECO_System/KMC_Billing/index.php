@@ -123,7 +123,10 @@ $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status
   * { box-sizing:border-box; }
   body { margin:0; font-family:'Segoe UI',system-ui,-apple-system,sans-serif; background:var(--bg); color:#0f172a; }
   .layout { display:flex; min-height:100vh; }
-  .sidebar { width:260px; background:var(--navy); color:#e2e8f0; display:flex; flex-direction:column; flex-shrink:0; position:sticky; top:0; height:100vh; overflow-y:auto; }
+  .sidebar { width:260px; background:var(--navy); color:#e2e8f0; display:flex; flex-direction:column; flex-shrink:0; position:sticky; top:0; height:100vh; overflow-y:auto; scrollbar-width:thin; scrollbar-color:rgba(148,163,184,.28) transparent; }
+  .sidebar::-webkit-scrollbar { width:5px; }
+  .sidebar::-webkit-scrollbar-track { background:transparent; }
+  .sidebar::-webkit-scrollbar-thumb { background:rgba(148,163,184,.28); border-radius:999px; }
   .sb-brand { padding:18px 18px 14px; border-bottom:1px solid rgba(255,255,255,.08); }
   .sb-brand h1 { margin:0; font-size:16px; font-weight:800; color:#fff; letter-spacing:.2px; }
   .sb-brand .sub { font-size:11px; color:#93c5fd; margin-top:3px; font-weight:600; }
@@ -238,13 +241,28 @@ $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status
       <span>📈 Billing Reports</span>
     </button>
 
-    <div class="sb-sec">Connected Portals</div>
-    <?php if ($canCollection): ?>
+    <?php
+      $billEff = function_exists('kmc_ac_load_store') && function_exists('kmc_ac_effective_apps')
+          ? kmc_ac_effective_apps($me, kmc_ac_load_store($pdo))
+          : ['operations' => true, 'crm' => $isAdm, 'collection' => $canCollection, 'hris' => true, 'payroll' => $isAdm];
+    ?>
+    <div class="sb-sec">Connected Systems</div>
+    <a class="nav-btn" href="../Human%20Resources%20Information%20System/portal_select.php" style="color:#34d399;"><span>⇄ Switch Portal</span></a>
+    <?php if ($canCollection || !empty($billEff['collection'])): ?>
       <a class="nav-btn" href="../KMC_Collection/index.php"><span>💰 Collection Portal</span></a>
     <?php endif; ?>
-    <a class="nav-btn" href="../KMC_Operations/index.php"><span>🏢 KMC Operations</span></a>
-    <a class="nav-btn" href="../CRM_and_Proposal_Pipeline/index.php"><span>📣 Marketing Portal</span></a>
-    <a class="nav-btn" href="../Human%20Resources%20Information%20System/portal_select.php"><span>🏠 Portal Hub</span></a>
+    <?php if ($isAdm || !empty($billEff['operations'])): ?>
+      <a class="nav-btn" href="../KMC_Operations/index.php"><span>🏢 KMC Operations</span></a>
+    <?php endif; ?>
+    <?php if ($isAdm || !empty($billEff['crm'])): ?>
+      <a class="nav-btn" href="../CRM_and_Proposal_Pipeline/index.php"><span>📣 Marketing Portal</span></a>
+    <?php endif; ?>
+    <?php if ($isAdm || !empty($billEff['hris'])): ?>
+      <a class="nav-btn" href="../Human%20Resources%20Information%20System/index.php"><span>👥 HRIS System</span></a>
+    <?php endif; ?>
+    <?php if ($isAdm || !empty($billEff['payroll'])): ?>
+      <a class="nav-btn" href="../KMC_Payroll/index.php"><span>💳 Payroll System</span></a>
+    <?php endif; ?>
 
     <div class="sb-foot">
       <div class="u-name"><?= ops_e($me['full_name']) ?></div>

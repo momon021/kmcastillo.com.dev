@@ -1420,7 +1420,13 @@ function kmc_mkt_status_badge(string $status): string {
       padding: 18px 14px 14px;
       border-right: 1px solid rgba(255,255,255,0.08);
       box-shadow: 2px 0 16px rgba(0,0,0,0.18);
+      scrollbar-width: thin;
+      scrollbar-color: rgba(148,163,184,0.28) transparent;
     }
+    .mkt-sidebar::-webkit-scrollbar { width: 5px; }
+    .mkt-sidebar::-webkit-scrollbar-track { background: transparent; }
+    .mkt-sidebar::-webkit-scrollbar-thumb { background: rgba(148,163,184,0.28); border-radius: 999px; }
+    .mkt-sidebar::-webkit-scrollbar-thumb:hover { background: rgba(148,163,184,0.5); }
     /* Unified HRIS / Payroll Sidebar Header */
     .mkt-brand-unified {
       display: flex;
@@ -2444,22 +2450,50 @@ function kmc_mkt_status_badge(string $status): string {
         <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg></span><span>User Management</span></span>
       </button>
 
+      <?php
+        $mktEffApps = ['operations' => true, 'billing' => $isAdmin, 'collection' => $isAdmin, 'hris' => true, 'payroll' => $isAdmin];
+        $acHelperPath = dirname(__DIR__) . '/shared/access_control_helper.php';
+        if (is_file($acHelperPath)) {
+            require_once $acHelperPath;
+            if (function_exists('kmc_pdo') && function_exists('kmc_ac_load_store') && function_exists('kmc_ac_effective_apps')) {
+                $acPdo = kmc_pdo(false);
+                if ($acPdo) {
+                    $acUser = $_SESSION['user'] ?? ['id' => 0, 'role' => $isAdmin ? 'admin' : 'employee'];
+                    $mktEffApps = kmc_ac_effective_apps($acUser, kmc_ac_load_store($acPdo));
+                }
+            }
+        }
+      ?>
       <div style="font-size:10.5px;font-weight:800;letter-spacing:0.8px;color:#94a3b8;text-transform:uppercase;padding:16px 14px 6px;">CONNECTED SYSTEMS</div>
 
       <a class="mkt-nav-btn" href="../Human%20Resources%20Information%20System/portal_select.php" style="text-decoration:none;color:#10b981;font-weight:700;">
         <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24" style="fill:#10b981;"><path d="M6.99 11L3 15l3.99 4v-3H14v-2H6.99v-3zM21 9l-3.99-4v3H10v2h7.01v3L21 9z"/></svg></span><span>Switch Portal</span></span>
       </a>
+      <?php if (!empty($mktEffApps['operations']) || $isAdmin): ?>
+      <a class="mkt-nav-btn" href="../KMC_Operations/index.php" style="text-decoration:none;color:#38bdf8;font-weight:700;">
+        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24" style="fill:#38bdf8;"><path d="M12 7V3H2v18h20V7H12zM6 19H4v-2h2v2zm0-4H4v-2h2v2zm0-4H4V9h2v2zm0-4H4V5h2v2zm4 12H8v-2h2v2zm0-4H8v-2h2v2zm0-4H8V9h2v2zm0-4H8V5h2v2zm10 12h-8v-2h2v-2h-2v-2h2v-2h-2V9h8v10z"/></svg></span><span>KMC Operations</span></span>
+      </a>
+      <?php endif; ?>
+      <?php if (!empty($mktEffApps['billing']) || $isAdmin): ?>
+      <a class="mkt-nav-btn" href="../KMC_Billing/index.php" style="text-decoration:none;color:#38bdf8;font-weight:700;">
+        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24" style="fill:#38bdf8;" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm1 17H7v-2h8v2zm2-4H7v-2h10v2zm-4-6V3.5L18.5 9H13z"/></svg></span><span>Billing Portal</span></span>
+      </a>
+      <?php endif; ?>
+      <?php if (!empty($mktEffApps['collection']) || $isAdmin): ?>
+      <a class="mkt-nav-btn" href="../KMC_Collection/index.php" style="text-decoration:none;color:#5eead4;font-weight:700;">
+        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24" style="fill:#5eead4;"><path d="M11.8 10.9c-2.27-.59-3-1.2-3-2.15 0-1.09 1.01-1.85 2.7-1.85 1.78 0 2.44.85 2.5 2.1h2.21c-.07-1.72-1.12-3.3-3.21-3.81V3h-3v2.16c-1.94.42-3.5 1.68-3.5 3.61 0 2.31 1.91 3.46 4.7 4.13 2.5.6 3 1.48 3 2.41 0 .69-.49 1.79-2.7 1.79-2.06 0-2.87-.92-2.98-2.1h-2.2c.12 2.19 1.76 3.42 3.68 3.83V21h3v-2.15c1.95-.37 3.5-1.5 3.5-3.55 0-2.84-2.43-3.81-4.7-4.4z"/></svg></span><span>Collection Portal</span></span>
+      </a>
+      <?php endif; ?>
+      <?php if (!empty($mktEffApps['hris']) || $isAdmin): ?>
       <a class="mkt-nav-btn" href="../Human%20Resources%20Information%20System/index.php" style="text-decoration:none;color:#38bdf8;font-weight:700;">
         <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24" style="fill:#38bdf8;"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg></span><span>HRIS System</span></span>
       </a>
-      <?php if ($isAdmin): ?>
+      <?php endif; ?>
+      <?php if (!empty($mktEffApps['payroll']) || $isAdmin): ?>
       <a class="mkt-nav-btn" href="../KMC_Payroll/index.php" style="text-decoration:none;color:#38bdf8;font-weight:700;">
         <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24" style="fill:#38bdf8;"><path d="M20 4H4c-1.11 0-1.99.89-1.99 2L2 18c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V6c0-1.11-.89-2-2-2zm0 14H4v-6h16v6zm0-10H4V6h16v2z"/></svg></span><span>Payroll System</span></span>
       </a>
       <?php endif; ?>
-      <a class="mkt-nav-btn" href="../Billing_SOA_and_Collection/index.php" style="text-decoration:none;color:#38bdf8;font-weight:700;">
-        <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24" style="fill:#38bdf8;" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm1 17H7v-2h8v2zm2-4H7v-2h10v2zm-4-6V3.5L18.5 9H13z"/></svg></span><span>Billing System</span></span>
-      </a>
     </nav>
 
     <div class="side-bottom">

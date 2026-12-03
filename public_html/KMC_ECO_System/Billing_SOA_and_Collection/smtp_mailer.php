@@ -47,7 +47,7 @@ function kmc_send_smtp_email(array $smtpConfig, string $toEmail, string $subject
     $headers[] = "Content-Type: multipart/mixed; boundary=\"{$boundary}\"";
 
     $mimeBody = "--{$boundary}\r\n";
-    $mimeBody .= "Content-Type: multipart/alternative; boundary=\"{$altBoundary}\r\n\r\n";
+    $mimeBody .= "Content-Type: multipart/alternative; boundary=\"{$altBoundary}\"\r\n\r\n";
 
     $mimeBody .= "--{$altBoundary}\r\n";
     $mimeBody .= "Content-Type: text/plain; charset=UTF-8\r\n";

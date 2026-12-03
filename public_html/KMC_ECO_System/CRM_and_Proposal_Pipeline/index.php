@@ -2443,9 +2443,6 @@ function kmc_mkt_status_badge(string $status): string {
       <button class="mkt-nav-btn <?= $activeTab === 'view-master-pf' ? 'active' : '' ?>" data-tab="view-master-pf">
         <span class="mkt-nav-left"><span class="mkt-nav-icon">⚙️</span><span>Master PF &amp; Services</span></span>
       </button>
-      <button class="mkt-nav-btn <?= $activeTab === 'view-user-management' ? 'active' : '' ?>" data-tab="view-user-management">
-        <span class="mkt-nav-left"><span class="mkt-nav-icon">👥</span><span>User Management</span></span>
-      </button>
 
       <?php
         $mktEffApps = ['operations' => true, 'billing' => $isAdmin, 'collection' => $isAdmin, 'hris' => true, 'payroll' => $isAdmin];

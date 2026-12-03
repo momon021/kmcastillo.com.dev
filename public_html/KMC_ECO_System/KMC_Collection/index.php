@@ -194,6 +194,9 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
   .nav-btn { display:flex; align-items:center; justify-content:space-between; width:100%; margin:2px 0; padding:10px 12px; border:0; border-radius:9px; background:transparent; color:#cbd5e1; font-size:13px; font-weight:500; cursor:pointer; text-align:left; text-decoration:none; transition:.15s; }
   .nav-btn:hover { background:rgba(255,255,255,.06); color:#fff; }
   .nav-btn.active { background:var(--teal); color:#fff; font-weight:600; box-shadow:0 4px 14px rgba(13,148,136,.38); }
+  .nav-left { display:flex; align-items:center; gap:11px; min-width:0; }
+  .nav-ico { width:18px; height:18px; flex-shrink:0; display:inline-flex; align-items:center; justify-content:center; opacity:.92; }
+  .nav-ico svg { width:17px; height:17px; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; display:block; }
   .nav-badge { background:rgba(255,255,255,.16); color:#fff; font-size:11px; font-weight:700; padding:2px 7px; border-radius:999px; }
   .nav-badge.warn { background:#f59e0b; color:#111827; }
   .sb-foot { margin-top:auto; padding-top:14px; border-top:1px solid rgba(255,255,255,.1); display:flex; flex-direction:column; gap:10px; }
@@ -296,30 +299,30 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
 
     <div class="sb-sec">Collection Operations</div>
     <button type="button" class="nav-btn active" data-view="view-overview" data-title="Collection Dashboard" data-sub="Total Billings, Collections, Outstanding AR, Aging &amp; Future Collectibles">
-      <span>💰 Collection Dashboard</span>
+      <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></span><span>Collection Dashboard</span></span>
     </button>
     <button type="button" class="nav-btn" data-view="view-register" data-title="Collection Register (Receivables)" data-sub="Issued SOAs from Billing · Record &amp; Verify Payments, Proofs &amp; Dispatch">
-      <span>📋 Collection Register</span>
+      <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="13" y2="16"/></svg></span><span>Collection Register</span></span>
       <span class="nav-badge"><?= count($issuedBillings) ?></span>
     </button>
     <button type="button" class="nav-btn" data-view="view-receipts" data-title="Official Receipts &amp; Payment Proofs" data-sub="Verified Bank Receipts, Uploaded Proofs &amp; Printable ORs">
-      <span>🧾 Official Receipts</span>
+      <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="7" y1="15" x2="11" y2="15"/></svg></span><span>Official Receipts</span></span>
       <span class="nav-badge"><?= count($payments) ?></span>
     </button>
     <button type="button" class="nav-btn" data-view="view-followups" data-title="Promise to Pay &amp; Follow-ups" data-sub="Client Payment Commitments, Call Logs &amp; Overdue PTP Alerts">
-      <span>📞 Promise to Pay</span>
+      <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg></span><span>Promise to Pay</span></span>
       <?php if ($openPtpCount > 0): ?><span class="nav-badge warn"><?= $openPtpCount ?></span><?php endif; ?>
     </button>
     <button type="button" class="nav-btn" data-view="view-monthly-report" data-title="Monthly Collectible Report" data-sub="Monthly Management Report: Collected vs. Remaining Collectible &amp; Future Retainers">
-      <span>📊 Monthly Collectibles</span>
+      <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><line x1="6" y1="20" x2="6" y2="14"/><line x1="12" y1="20" x2="12" y2="10"/><line x1="18" y1="20" x2="18" y2="5"/></svg></span><span>Monthly Collectibles</span></span>
     </button>
     <button type="button" class="nav-btn" data-view="view-special" data-title="Special Cases (Owner Clearance)" data-sub="Proceed-Without-50%-DP Requests Requiring Owner / Admin Approval">
-      <span>⚡ Special Cases</span>
+      <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><polygon points="12 2 19 6 19 14 12 22 5 14 5 6 12 2"/></svg></span><span>Special Cases</span></span>
       <?php if ($pendingSpCount > 0): ?><span class="nav-badge warn"><?= $pendingSpCount ?></span><?php endif; ?>
     </button>
     <?php if ($isAdm): ?>
       <button type="button" class="nav-btn" data-view="view-admin" data-title="AR Admin Overview" data-sub="Consolidated Billing vs. Collection Performance &amp; Management Controls">
-        <span>🏛️ Admin AR Overview</span>
+        <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><polygon points="12 3 21 8 3 8 12 3"/><line x1="5" y1="11" x2="5" y2="18"/><line x1="12" y1="11" x2="12" y2="18"/><line x1="19" y1="11" x2="19" y2="18"/><line x1="3" y1="20" x2="21" y2="20"/></svg></span><span>Admin AR Overview</span></span>
       </button>
     <?php endif; ?>
 
@@ -329,21 +332,33 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
           : ['operations' => true, 'crm' => $isAdm, 'billing' => $canBilling, 'hris' => true, 'payroll' => $isAdm];
     ?>
     <div class="sb-sec">Connected Systems</div>
-    <a class="nav-btn" href="../Human%20Resources%20Information%20System/portal_select.php" style="color:#34d399;"><span>⇄ Switch Portal</span></a>
+    <a class="nav-btn" href="../Human%20Resources%20Information%20System/portal_select.php" style="color:#10b981;font-weight:700;">
+      <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><polyline points="17 2 21 6 17 10"/><line x1="3" y1="6" x2="21" y2="6"/><polyline points="7 22 3 18 7 14"/><line x1="21" y1="18" x2="3" y2="18"/></svg></span><span>Switch Portal</span></span>
+    </a>
     <?php if ($canBilling || !empty($colEff['billing'])): ?>
-      <a class="nav-btn" href="../KMC_Billing/index.php"><span>🧾 Billing Portal</span></a>
+      <a class="nav-btn" href="../KMC_Billing/index.php" style="color:#38bdf8;font-weight:700;">
+        <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="13" x2="16" y2="13"/></svg></span><span>Billing Portal</span></span>
+      </a>
     <?php endif; ?>
     <?php if ($isAdm || !empty($colEff['operations'])): ?>
-      <a class="nav-btn" href="../KMC_Operations/index.php"><span>🏢 KMC Operations</span></a>
+      <a class="nav-btn" href="../KMC_Operations/index.php" style="color:#38bdf8;font-weight:700;">
+        <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg></span><span>KMC Operations</span></span>
+      </a>
     <?php endif; ?>
     <?php if ($isAdm || !empty($colEff['crm'])): ?>
-      <a class="nav-btn" href="../CRM_and_Proposal_Pipeline/index.php"><span>📣 Marketing Portal</span></a>
+      <a class="nav-btn" href="../CRM_and_Proposal_Pipeline/index.php" style="color:#38bdf8;font-weight:700;">
+        <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><polygon points="3 11 21 4 14 21 11 14 3 11"/></svg></span><span>Marketing Portal</span></span>
+      </a>
     <?php endif; ?>
     <?php if ($isAdm || !empty($colEff['hris'])): ?>
-      <a class="nav-btn" href="../Human%20Resources%20Information%20System/index.php"><span>👥 HRIS System</span></a>
+      <a class="nav-btn" href="../Human%20Resources%20Information%20System/index.php" style="color:#38bdf8;font-weight:700;">
+        <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 19c0-3 3-5 6-5s6 2 6 5"/></svg></span><span>HRIS System</span></span>
+      </a>
     <?php endif; ?>
     <?php if ($isAdm || !empty($colEff['payroll'])): ?>
-      <a class="nav-btn" href="../KMC_Payroll/index.php"><span>💳 Payroll System</span></a>
+      <a class="nav-btn" href="../KMC_Payroll/index.php" style="color:#38bdf8;font-weight:700;">
+        <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg></span><span>Payroll System</span></span>
+      </a>
     <?php endif; ?>
 
     <div class="sb-foot">

@@ -2418,6 +2418,7 @@ function kmc_mkt_status_badge(string $status): string {
     </a>
 
     <nav class="mkt-nav">
+      <div style="font-size:10.5px;font-weight:800;letter-spacing:0.8px;color:#94a3b8;text-transform:uppercase;padding:4px 10px 6px;">MARKETING OPERATIONS</div>
       <button class="mkt-nav-btn <?= $activeTab === 'view-dashboard' ? 'active' : '' ?>" data-tab="view-dashboard">
         <span class="mkt-nav-left"><span class="mkt-nav-icon"><svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg></span><span>Dashboard</span></span>
       </button>

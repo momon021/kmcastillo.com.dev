@@ -3695,6 +3695,7 @@ function kmc_mkt_status_badge(string $status): string {
                 <div id="genClientDropdown" style="display:none;position:absolute;left:0;right:0;top:calc(100% + 4px);max-height:260px;overflow-y:auto;background:#fff;border:1.5px solid #93c5fd;border-radius:10px;box-shadow:0 12px 30px rgba(15,23,42,0.16);z-index:250;"></div>
               </div>
               <select name="client_id" id="genClientId" required onchange="onGenClientChange(this);updateSmartClientBar();" style="display:none;">
+                <option value="" selected>-- Select a Client --</option>
                 <?php foreach ($store['clients'] as $c):
                   $cCtLow = strtolower((string)($c['contract_type'] ?? ''));
                   $cNatDef = (strpos($cCtLow, 'audit') !== false)
@@ -3763,6 +3764,10 @@ function kmc_mkt_status_badge(string $status): string {
 
             function clearSmartClientSearch() {
               const inp = document.getElementById('genClientSearch');
+              const sel = document.getElementById('genClientId');
+              const bar = document.getElementById('smartClientContextBar');
+              if (sel) sel.value = '';
+              if (bar) bar.style.display = 'none';
               if (inp) { inp.value = ''; inp.focus(); }
               renderSmartClientList('');
               const dd = document.getElementById('genClientDropdown');
@@ -3850,6 +3855,19 @@ function kmc_mkt_status_badge(string $status): string {
 
             document.addEventListener('DOMContentLoaded', function() {
               updateSmartClientBar();
+              const propForm = document.getElementById('proposalGenForm');
+              if (propForm) {
+                propForm.addEventListener('submit', function(e) {
+                  const sel = document.getElementById('genClientId');
+                  if (!sel || !sel.value) {
+                    e.preventDefault();
+                    alert('Please search and select a Client first.');
+                    openSmartClientList();
+                    const inp = document.getElementById('genClientSearch');
+                    if (inp) inp.focus();
+                  }
+                });
+              }
               const origLaunch = window.launchProposalForClient;
               if (typeof origLaunch === 'function') {
                 window.launchProposalForClient = function() {

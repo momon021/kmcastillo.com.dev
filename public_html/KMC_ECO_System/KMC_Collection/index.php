@@ -174,38 +174,29 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
 <title>KMC Collection &amp; Accounts Receivable Portal</title>
 <style>
   :root {
-    --navy:#0B132B; --teal:#0d9488; --teal2:#0f766e; --blue:#1D4ED8; --sky:#0284c7;
-    --green:#16a34a; --amber:#F59E0B; --red:#dc2626; --slate:#475569; --muted:#64748b;
-    --bg:#f4f6fa; --card:#ffffff; --border:#e2e8f0;
+    --navy:#0B132B; --teal:#0d9488; --teal2:#0f766e; --blue:#1d4ed8; --sky:#0284c7;
+    --green:#16a34a; --amber:#d97706; --red:#dc2626; --slate:#475569; --muted:#64748b;
+    --bg:#f1f5f9; --card:#ffffff; --border:#e2e8f0;
   }
-  * { box-sizing:border-box; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif; }
-  body { margin:0; background:var(--bg); color:#1e293b; -webkit-font-smoothing:antialiased; overflow-x:hidden; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:'Segoe UI',system-ui,-apple-system,sans-serif; background:var(--bg); color:#0f172a; }
   .layout { display:flex; min-height:100vh; }
-  .sidebar { width:255px; background:var(--navy); color:#E2E8F0; display:flex; flex-direction:column; flex-shrink:0; position:sticky; top:0; height:100vh; overflow-y:auto; padding:18px 14px 14px; border-right:1px solid rgba(255,255,255,.08); box-shadow:2px 0 16px rgba(0,0,0,.18); scrollbar-width:thin; scrollbar-color:rgba(148,163,184,.28) transparent; }
+  .sidebar { width:264px; background:var(--navy); color:#e2e8f0; display:flex; flex-direction:column; flex-shrink:0; position:sticky; top:0; height:100vh; overflow-y:auto; scrollbar-width:thin; scrollbar-color:rgba(148,163,184,.28) transparent; }
   .sidebar::-webkit-scrollbar { width:5px; }
   .sidebar::-webkit-scrollbar-track { background:transparent; }
   .sidebar::-webkit-scrollbar-thumb { background:rgba(148,163,184,.28); border-radius:999px; }
-  .sb-brand { display:flex; align-items:center; gap:11px; padding:6px 6px 16px; border-bottom:1px solid rgba(255,255,255,.08); margin-bottom:14px; text-decoration:none; }
-  .sb-brand img { height:42px; width:auto; object-fit:contain; flex-shrink:0; }
-  .sb-brand .u-title { font-size:14px; font-weight:800; letter-spacing:.4px; color:#fff; line-height:1.15; }
-  .sb-brand .u-mod { font-size:11px; font-weight:800; letter-spacing:.6px; color:#F59E0B; text-transform:uppercase; margin-top:2px; display:block; }
-  .sb-brand .u-sub { font-size:10px; font-weight:500; color:#94a3b8; display:block; margin-top:1px; }
-  .sb-sec { padding:14px 10px 6px; font-size:10.5px; font-weight:800; letter-spacing:.8px; text-transform:uppercase; color:#94a3b8; }
-  .nav-btn { display:flex; align-items:center; justify-content:space-between; width:100%; margin:2px 0; padding:10px 12px; border:0; border-radius:9px; background:transparent; color:#cbd5e1; font-size:13px; font-weight:500; cursor:pointer; text-align:left; text-decoration:none; transition:.15s; }
-  .nav-btn:hover { background:rgba(255,255,255,.06); color:#fff; }
-  .nav-btn.active { background:var(--teal); color:#fff; font-weight:600; box-shadow:0 4px 14px rgba(13,148,136,.38); }
-  .nav-left { display:flex; align-items:center; gap:11px; min-width:0; }
-  .nav-ico { width:18px; height:18px; flex-shrink:0; display:inline-flex; align-items:center; justify-content:center; opacity:.92; }
-  .nav-ico svg { width:17px; height:17px; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; display:block; }
+  .sb-brand { padding:18px 18px 14px; border-bottom:1px solid rgba(255,255,255,.08); }
+  .sb-brand h1 { margin:0; font-size:16px; font-weight:800; color:#fff; }
+  .sb-brand .sub { font-size:11px; color:#5eead4; margin-top:3px; font-weight:600; }
+  .sb-sec { padding:14px 16px 6px; font-size:10px; font-weight:800; letter-spacing:.9px; text-transform:uppercase; color:#64748b; }
+  .nav-btn { display:flex; align-items:center; justify-content:space-between; width:calc(100% - 20px); margin:2px 10px; padding:10px 12px; border:0; border-radius:9px; background:transparent; color:#cbd5e1; font-size:13px; font-weight:600; cursor:pointer; text-align:left; text-decoration:none; transition:.15s; }
+  .nav-btn:hover { background:rgba(255,255,255,.08); color:#fff; }
+  .nav-btn.active { background:var(--teal); color:#fff; box-shadow:0 6px 16px rgba(13,148,136,.35); }
   .nav-badge { background:rgba(255,255,255,.16); color:#fff; font-size:11px; font-weight:700; padding:2px 7px; border-radius:999px; }
   .nav-badge.warn { background:#f59e0b; color:#111827; }
-  .sb-foot { margin-top:auto; padding-top:14px; border-top:1px solid rgba(255,255,255,.1); display:flex; flex-direction:column; gap:10px; }
-  .user-mini { display:flex; align-items:center; gap:10px; padding:10px; background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.08); border-radius:10px; }
-  .user-mini .avatar { width:34px; height:34px; border-radius:50%; background:linear-gradient(135deg,#0d9488,#14b8a6); color:#fff; font-size:12px; font-weight:800; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
-  .user-mini .u-name { font-size:12.5px; font-weight:700; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .user-mini .u-role { font-size:10.5px; color:#94a3b8; }
-  .sb-logout { display:flex; align-items:center; justify-content:center; gap:6px; padding:8px 10px; border-radius:8px; background:rgba(239,68,68,.12); border:1px solid rgba(239,68,68,.28); color:#fca5a5; font-size:12px; font-weight:700; text-decoration:none; transition:.15s; }
-  .sb-logout:hover { background:rgba(239,68,68,.22); color:#fff; }
+  .sb-foot { margin-top:auto; padding:14px 16px; border-top:1px solid rgba(255,255,255,.08); font-size:12px; }
+  .sb-foot .u-name { font-weight:700; color:#fff; }
+  .sb-foot .u-role { font-size:11px; color:#94a3b8; }
 
   .main { flex:1; min-width:0; display:flex; flex-direction:column; }
   .topbar { background:#fff; border-bottom:1px solid var(--border); padding:14px 24px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; position:sticky; top:0; z-index:20; }
@@ -288,41 +279,37 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
 <body>
 <div class="layout">
   <aside class="sidebar">
-    <a href="#" class="sb-brand" onclick="event.preventDefault();switchView('view-overview');">
-      <img src="../CRM_and_Proposal_Pipeline/assets/images/KenLogo_white.png" alt="KM Castillo">
-      <div>
-        <div class="u-title">KMC ECOSYSTEM</div>
-        <span class="u-mod">KMC COLLECTION</span>
-        <span class="u-sub">Accounts Receivable &amp; Payments</span>
-      </div>
-    </a>
+    <div class="sb-brand">
+      <h1>KMC Collection Portal</h1>
+      <div class="sub">Accounts Receivable &amp; Payments</div>
+    </div>
 
     <div class="sb-sec">Collection Operations</div>
     <button type="button" class="nav-btn active" data-view="view-overview" data-title="Collection Dashboard" data-sub="Total Billings, Collections, Outstanding AR, Aging &amp; Future Collectibles">
-      <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></span><span>Collection Dashboard</span></span>
+      <span>💰 Collection Dashboard</span>
     </button>
     <button type="button" class="nav-btn" data-view="view-register" data-title="Collection Register (Receivables)" data-sub="Issued SOAs from Billing · Record &amp; Verify Payments, Proofs &amp; Dispatch">
-      <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="13" y2="16"/></svg></span><span>Collection Register</span></span>
+      <span>📋 Collection Register</span>
       <span class="nav-badge"><?= count($issuedBillings) ?></span>
     </button>
     <button type="button" class="nav-btn" data-view="view-receipts" data-title="Official Receipts &amp; Payment Proofs" data-sub="Verified Bank Receipts, Uploaded Proofs &amp; Printable ORs">
-      <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="7" y1="15" x2="11" y2="15"/></svg></span><span>Official Receipts</span></span>
+      <span>🧾 Official Receipts</span>
       <span class="nav-badge"><?= count($payments) ?></span>
     </button>
     <button type="button" class="nav-btn" data-view="view-followups" data-title="Promise to Pay &amp; Follow-ups" data-sub="Client Payment Commitments, Call Logs &amp; Overdue PTP Alerts">
-      <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg></span><span>Promise to Pay</span></span>
+      <span>📞 Promise to Pay</span>
       <?php if ($openPtpCount > 0): ?><span class="nav-badge warn"><?= $openPtpCount ?></span><?php endif; ?>
     </button>
     <button type="button" class="nav-btn" data-view="view-monthly-report" data-title="Monthly Collectible Report" data-sub="Monthly Management Report: Collected vs. Remaining Collectible &amp; Future Retainers">
-      <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><line x1="6" y1="20" x2="6" y2="14"/><line x1="12" y1="20" x2="12" y2="10"/><line x1="18" y1="20" x2="18" y2="5"/></svg></span><span>Monthly Collectibles</span></span>
+      <span>📊 Monthly Collectibles</span>
     </button>
     <button type="button" class="nav-btn" data-view="view-special" data-title="Special Cases (Owner Clearance)" data-sub="Proceed-Without-50%-DP Requests Requiring Owner / Admin Approval">
-      <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><polygon points="12 2 19 6 19 14 12 22 5 14 5 6 12 2"/></svg></span><span>Special Cases</span></span>
+      <span>⚡ Special Cases</span>
       <?php if ($pendingSpCount > 0): ?><span class="nav-badge warn"><?= $pendingSpCount ?></span><?php endif; ?>
     </button>
     <?php if ($isAdm): ?>
       <button type="button" class="nav-btn" data-view="view-admin" data-title="AR Admin Overview" data-sub="Consolidated Billing vs. Collection Performance &amp; Management Controls">
-        <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><polygon points="12 3 21 8 3 8 12 3"/><line x1="5" y1="11" x2="5" y2="18"/><line x1="12" y1="11" x2="12" y2="18"/><line x1="19" y1="11" x2="19" y2="18"/><line x1="3" y1="20" x2="21" y2="20"/></svg></span><span>Admin AR Overview</span></span>
+        <span>🏛️ Admin AR Overview</span>
       </button>
     <?php endif; ?>
 
@@ -332,48 +319,26 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
           : ['operations' => true, 'crm' => $isAdm, 'billing' => $canBilling, 'hris' => true, 'payroll' => $isAdm];
     ?>
     <div class="sb-sec">Connected Systems</div>
-    <a class="nav-btn" href="../Human%20Resources%20Information%20System/portal_select.php" style="color:#10b981;font-weight:700;">
-      <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><polyline points="17 2 21 6 17 10"/><line x1="3" y1="6" x2="21" y2="6"/><polyline points="7 22 3 18 7 14"/><line x1="21" y1="18" x2="3" y2="18"/></svg></span><span>Switch Portal</span></span>
-    </a>
+    <a class="nav-btn" href="../Human%20Resources%20Information%20System/portal_select.php" style="color:#34d399;"><span>⇄ Switch Portal</span></a>
     <?php if ($canBilling || !empty($colEff['billing'])): ?>
-      <a class="nav-btn" href="../KMC_Billing/index.php" style="color:#38bdf8;font-weight:700;">
-        <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="13" x2="16" y2="13"/></svg></span><span>Billing Portal</span></span>
-      </a>
+      <a class="nav-btn" href="../KMC_Billing/index.php"><span>🧾 Billing Portal</span></a>
     <?php endif; ?>
     <?php if ($isAdm || !empty($colEff['operations'])): ?>
-      <a class="nav-btn" href="../KMC_Operations/index.php" style="color:#38bdf8;font-weight:700;">
-        <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg></span><span>KMC Operations</span></span>
-      </a>
+      <a class="nav-btn" href="../KMC_Operations/index.php"><span>🏢 KMC Operations</span></a>
     <?php endif; ?>
     <?php if ($isAdm || !empty($colEff['crm'])): ?>
-      <a class="nav-btn" href="../CRM_and_Proposal_Pipeline/index.php" style="color:#38bdf8;font-weight:700;">
-        <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><polygon points="3 11 21 4 14 21 11 14 3 11"/></svg></span><span>Marketing Portal</span></span>
-      </a>
+      <a class="nav-btn" href="../CRM_and_Proposal_Pipeline/index.php"><span>📣 Marketing Portal</span></a>
     <?php endif; ?>
     <?php if ($isAdm || !empty($colEff['hris'])): ?>
-      <a class="nav-btn" href="../Human%20Resources%20Information%20System/index.php" style="color:#38bdf8;font-weight:700;">
-        <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 19c0-3 3-5 6-5s6 2 6 5"/></svg></span><span>HRIS System</span></span>
-      </a>
+      <a class="nav-btn" href="../Human%20Resources%20Information%20System/index.php"><span>👥 HRIS System</span></a>
     <?php endif; ?>
     <?php if ($isAdm || !empty($colEff['payroll'])): ?>
-      <a class="nav-btn" href="../KMC_Payroll/index.php" style="color:#38bdf8;font-weight:700;">
-        <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg></span><span>Payroll System</span></span>
-      </a>
+      <a class="nav-btn" href="../KMC_Payroll/index.php"><span>💳 Payroll System</span></a>
     <?php endif; ?>
 
     <div class="sb-foot">
-      <?php
-        $cParts = preg_split('/\s+/', trim((string)($me['full_name'] ?? 'U')));
-        $cInit  = strtoupper(substr($cParts[0] ?? 'U', 0, 1) . substr($cParts[count($cParts)-1] ?? '', 0, 1));
-      ?>
-      <div class="user-mini">
-        <div class="avatar"><?= ops_e($cInit) ?></div>
-        <div style="overflow:hidden;flex:1;">
-          <div class="u-name"><?= ops_e($me['full_name']) ?></div>
-          <div class="u-role"><?= ops_e($isAdm ? 'Owner / Administrator' : 'Collection Department') ?></div>
-        </div>
-      </div>
-      <a href="../Human%20Resources%20Information%20System/logout.php" class="sb-logout">Sign Out</a>
+      <div class="u-name"><?= ops_e($me['full_name']) ?></div>
+      <div class="u-role"><?= ops_e($isAdm ? 'Owner / Administrator' : 'Collection Department') ?></div>
     </div>
   </aside>
 

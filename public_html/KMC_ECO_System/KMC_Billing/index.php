@@ -116,38 +116,29 @@ $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status
 <title>KMC Billing &amp; Statement of Account Portal</title>
 <style>
   :root {
-    --navy:#0B132B; --navy2:#132042; --blue:#1D4ED8; --sky:#0284c7; --teal:#0d9488;
-    --green:#16a34a; --amber:#F59E0B; --red:#dc2626; --slate:#475569; --muted:#64748b;
-    --bg:#f4f6fa; --card:#ffffff; --border:#e2e8f0;
+    --navy:#0B132B; --navy2:#132042; --blue:#1d4ed8; --sky:#0284c7; --teal:#0d9488;
+    --green:#16a34a; --amber:#d97706; --red:#dc2626; --slate:#475569; --muted:#64748b;
+    --bg:#f1f5f9; --card:#ffffff; --border:#e2e8f0;
   }
-  * { box-sizing:border-box; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif; }
-  body { margin:0; background:var(--bg); color:#1e293b; -webkit-font-smoothing:antialiased; overflow-x:hidden; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:'Segoe UI',system-ui,-apple-system,sans-serif; background:var(--bg); color:#0f172a; }
   .layout { display:flex; min-height:100vh; }
-  .sidebar { width:255px; background:var(--navy); color:#E2E8F0; display:flex; flex-direction:column; flex-shrink:0; position:sticky; top:0; height:100vh; overflow-y:auto; padding:18px 14px 14px; border-right:1px solid rgba(255,255,255,.08); box-shadow:2px 0 16px rgba(0,0,0,.18); scrollbar-width:thin; scrollbar-color:rgba(148,163,184,.28) transparent; }
+  .sidebar { width:260px; background:var(--navy); color:#e2e8f0; display:flex; flex-direction:column; flex-shrink:0; position:sticky; top:0; height:100vh; overflow-y:auto; scrollbar-width:thin; scrollbar-color:rgba(148,163,184,.28) transparent; }
   .sidebar::-webkit-scrollbar { width:5px; }
   .sidebar::-webkit-scrollbar-track { background:transparent; }
   .sidebar::-webkit-scrollbar-thumb { background:rgba(148,163,184,.28); border-radius:999px; }
-  .sb-brand { display:flex; align-items:center; gap:11px; padding:6px 6px 16px; border-bottom:1px solid rgba(255,255,255,.08); margin-bottom:14px; text-decoration:none; }
-  .sb-brand img { height:42px; width:auto; object-fit:contain; flex-shrink:0; }
-  .sb-brand .u-title { font-size:14px; font-weight:800; letter-spacing:.4px; color:#fff; line-height:1.15; }
-  .sb-brand .u-mod { font-size:11px; font-weight:800; letter-spacing:.6px; color:#F59E0B; text-transform:uppercase; margin-top:2px; display:block; }
-  .sb-brand .u-sub { font-size:10px; font-weight:500; color:#94a3b8; display:block; margin-top:1px; }
-  .sb-sec { padding:14px 10px 6px; font-size:10.5px; font-weight:800; letter-spacing:.8px; text-transform:uppercase; color:#94a3b8; }
-  .nav-btn { display:flex; align-items:center; justify-content:space-between; width:100%; margin:2px 0; padding:10px 12px; border:0; border-radius:9px; background:transparent; color:#cbd5e1; font-size:13px; font-weight:500; cursor:pointer; text-align:left; text-decoration:none; transition:.15s; }
-  .nav-btn:hover { background:rgba(255,255,255,.06); color:#fff; }
-  .nav-btn.active { background:var(--blue); color:#fff; font-weight:600; box-shadow:0 4px 14px rgba(29,78,216,.38); }
-  .nav-left { display:flex; align-items:center; gap:11px; min-width:0; }
-  .nav-ico { width:18px; height:18px; flex-shrink:0; display:inline-flex; align-items:center; justify-content:center; opacity:.92; }
-  .nav-ico svg { width:18px; height:18px; fill:currentColor; display:block; }
+  .sb-brand { padding:18px 18px 14px; border-bottom:1px solid rgba(255,255,255,.08); }
+  .sb-brand h1 { margin:0; font-size:16px; font-weight:800; color:#fff; letter-spacing:.2px; }
+  .sb-brand .sub { font-size:11px; color:#93c5fd; margin-top:3px; font-weight:600; }
+  .sb-sec { padding:14px 16px 6px; font-size:10px; font-weight:800; letter-spacing:.9px; text-transform:uppercase; color:#64748b; }
+  .nav-btn { display:flex; align-items:center; justify-content:space-between; width:calc(100% - 20px); margin:2px 10px; padding:10px 12px; border:0; border-radius:9px; background:transparent; color:#cbd5e1; font-size:13px; font-weight:600; cursor:pointer; text-align:left; text-decoration:none; transition:.15s; }
+  .nav-btn:hover { background:rgba(255,255,255,.08); color:#fff; }
+  .nav-btn.active { background:var(--blue); color:#fff; box-shadow:0 6px 16px rgba(29,78,216,.35); }
   .nav-badge { background:rgba(255,255,255,.16); color:#fff; font-size:11px; font-weight:700; padding:2px 7px; border-radius:999px; }
   .nav-badge.warn { background:#f59e0b; color:#111827; }
-  .sb-foot { margin-top:auto; padding-top:14px; border-top:1px solid rgba(255,255,255,.1); display:flex; flex-direction:column; gap:10px; }
-  .user-mini { display:flex; align-items:center; gap:10px; padding:10px; background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.08); border-radius:10px; }
-  .user-mini .avatar { width:34px; height:34px; border-radius:50%; background:linear-gradient(135deg,#1d4ed8,#3b82f6); color:#fff; font-size:12px; font-weight:800; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
-  .user-mini .u-name { font-size:12.5px; font-weight:700; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .user-mini .u-role { font-size:10.5px; color:#94a3b8; }
-  .sb-logout { display:flex; align-items:center; justify-content:center; gap:6px; padding:8px 10px; border-radius:8px; background:rgba(239,68,68,.12); border:1px solid rgba(239,68,68,.28); color:#fca5a5; font-size:12px; font-weight:700; text-decoration:none; transition:.15s; }
-  .sb-logout:hover { background:rgba(239,68,68,.22); color:#fff; }
+  .sb-foot { margin-top:auto; padding:14px 16px; border-top:1px solid rgba(255,255,255,.08); font-size:12px; }
+  .sb-foot .u-name { font-weight:700; color:#fff; }
+  .sb-foot .u-role { font-size:11px; color:#94a3b8; }
 
   .main { flex:1; min-width:0; display:flex; flex-direction:column; }
   .topbar { background:#fff; border-bottom:1px solid var(--border); padding:14px 24px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; position:sticky; top:0; z-index:20; }
@@ -225,33 +216,29 @@ $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status
 <body>
 <div class="layout">
   <aside class="sidebar">
-    <a href="#" class="sb-brand" onclick="event.preventDefault();switchView('view-overview');">
-      <img src="../CRM_and_Proposal_Pipeline/assets/images/KenLogo_white.png" alt="KM Castillo">
-      <div>
-        <div class="u-title">KMC ECOSYSTEM</div>
-        <span class="u-mod">KMC BILLING</span>
-        <span class="u-sub">Billing &amp; Statement of Account</span>
-      </div>
-    </a>
+    <div class="sb-brand">
+      <h1>KMC Billing Portal</h1>
+      <div class="sub">Billing &amp; Statement of Account</div>
+    </div>
 
     <div class="sb-sec">Billing Operations</div>
     <button type="button" class="nav-btn active" data-view="view-overview" data-title="Billing Dashboard" data-sub="Expected Billings, Generated SOAs, Unbilled Queue &amp; Completion Rate">
-      <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg></span><span>Billing Dashboard</span></span>
+      <span>📊 Billing Dashboard</span>
     </button>
     <button type="button" class="nav-btn" data-view="view-queue" data-title="Unbilled &amp; Billing Queue" data-sub="Issue SOAs, Email Clients &amp; Monitor Issued Billing Register">
-      <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm1 17H7v-2h8v2zm2-4H7v-2h10v2zm-4-6V3.5L18.5 9H13z"/></svg></span><span>Billing Queue</span></span>
+      <span>🧾 Billing Queue</span>
       <?php if ($unbilledCount > 0): ?><span class="nav-badge warn"><?= $unbilledCount ?></span><?php endif; ?>
     </button>
     <button type="button" class="nav-btn" data-view="view-recurring" data-title="Recurring &amp; Retainer Schedules" data-sub="Per-Service Frequency, Billing Day of Month &amp; Future Scheduled Billings">
-      <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg></span><span>Recurring Schedules</span></span>
+      <span>🔁 Recurring Schedules</span>
       <span class="nav-badge"><?= $activeRetainers ?></span>
     </button>
     <button type="button" class="nav-btn" data-view="view-adjustments" data-title="Billing Adjustments" data-sub="Credit Memos, Debit Memos &amp; Owner / Admin Approvals">
-      <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 14h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg></span><span>Adjustments</span></span>
+      <span>⚖️ Adjustments</span>
       <?php if ($pendingAdjCount > 0): ?><span class="nav-badge warn"><?= $pendingAdjCount ?></span><?php endif; ?>
     </button>
     <button type="button" class="nav-btn" data-view="view-reports" data-title="Billing Reports" data-sub="Billing Volume by Service Line, Monthly Summary &amp; CSV Exports">
-      <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M5 9.2h3V19H5zM10.6 5h2.8v14h-2.8zm5.6 8H19v6h-2.8z"/></svg></span><span>Billing Reports</span></span>
+      <span>📈 Billing Reports</span>
     </button>
 
     <?php
@@ -260,48 +247,26 @@ $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status
           : ['operations' => true, 'crm' => $isAdm, 'collection' => $canCollection, 'hris' => true, 'payroll' => $isAdm];
     ?>
     <div class="sb-sec">Connected Systems</div>
-    <a class="nav-btn" href="../Human%20Resources%20Information%20System/portal_select.php" style="color:#10b981;font-weight:700;">
-      <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M6.99 11L3 15l3.99 4v-3H14v-2H6.99v-3zM21 9l-3.99-4v3H10v2h7.01v3L21 9z"/></svg></span><span>Switch Portal</span></span>
-    </a>
+    <a class="nav-btn" href="../Human%20Resources%20Information%20System/portal_select.php" style="color:#34d399;"><span>⇄ Switch Portal</span></a>
     <?php if ($canCollection || !empty($billEff['collection'])): ?>
-      <a class="nav-btn" href="../KMC_Collection/index.php" style="color:#5eead4;font-weight:700;">
-        <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M11.8 10.9c-2.27-.59-3-1.2-3-2.15 0-1.09 1.01-1.85 2.7-1.85 1.78 0 2.44.85 2.5 2.1h2.21c-.07-1.72-1.12-3.3-3.21-3.81V3h-3v2.16c-1.94.42-3.5 1.68-3.5 3.61 0 2.31 1.91 3.46 4.7 4.13 2.5.6 3 1.48 3 2.41 0 .69-.49 1.79-2.7 1.79-2.06 0-2.87-.92-2.98-2.1h-2.2c.12 2.19 1.76 3.42 3.68 3.83V21h3v-2.15c1.95-.37 3.5-1.5 3.5-3.55 0-2.84-2.43-3.81-4.7-4.4z"/></svg></span><span>Collection Portal</span></span>
-      </a>
+      <a class="nav-btn" href="../KMC_Collection/index.php"><span>💰 Collection Portal</span></a>
     <?php endif; ?>
     <?php if ($isAdm || !empty($billEff['operations'])): ?>
-      <a class="nav-btn" href="../KMC_Operations/index.php" style="color:#38bdf8;font-weight:700;">
-        <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M12 7V3H2v18h20V7H12zM6 19H4v-2h2v2zm0-4H4v-2h2v2zm0-4H4V9h2v2zm0-4H4V5h2v2zm4 12H8v-2h2v2zm0-4H8v-2h2v2zm0-4H8V9h2v2zm0-4H8V5h2v2zm10 12h-8v-2h2v-2h-2v-2h2v-2h-2V9h8v10z"/></svg></span><span>KMC Operations</span></span>
-      </a>
+      <a class="nav-btn" href="../KMC_Operations/index.php"><span>🏢 KMC Operations</span></a>
     <?php endif; ?>
     <?php if ($isAdm || !empty($billEff['crm'])): ?>
-      <a class="nav-btn" href="../CRM_and_Proposal_Pipeline/index.php" style="color:#38bdf8;font-weight:700;">
-        <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M18 11v2h4v-2h-4zm-2 6.61c.96.71 2.21 1.65 3.2 2.39.4-.53.8-1.07 1.2-1.6-.99-.74-2.24-1.68-3.2-2.4-.4.54-.8 1.08-1.2 1.61zM20.4 5.6c-.4-.53-.8-1.07-1.2-1.6-.99.74-2.24 1.68-3.2 2.4.4.53.8 1.07 1.2 1.6.96-.72 2.21-1.65 3.2-2.4zM4 9c-1.1 0-2 .9-2 2v2c0 1.1.9 2 2 2h1v4h2v-4h1l5 3V6L8 9H4zm11.5 3c0-1.33-.58-2.53-1.5-3.35v6.69c.92-.81 1.5-2.01 1.5-3.34z"/></svg></span><span>Marketing Portal</span></span>
-      </a>
+      <a class="nav-btn" href="../CRM_and_Proposal_Pipeline/index.php"><span>📣 Marketing Portal</span></a>
     <?php endif; ?>
     <?php if ($isAdm || !empty($billEff['hris'])): ?>
-      <a class="nav-btn" href="../Human%20Resources%20Information%20System/index.php" style="color:#38bdf8;font-weight:700;">
-        <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg></span><span>HRIS System</span></span>
-      </a>
+      <a class="nav-btn" href="../Human%20Resources%20Information%20System/index.php"><span>👥 HRIS System</span></a>
     <?php endif; ?>
     <?php if ($isAdm || !empty($billEff['payroll'])): ?>
-      <a class="nav-btn" href="../KMC_Payroll/index.php" style="color:#38bdf8;font-weight:700;">
-        <span class="nav-left"><span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M20 4H4c-1.11 0-1.99.89-1.99 2L2 18c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V6c0-1.11-.89-2-2-2zm0 14H4v-6h16v6zm0-10H4V6h16v2z"/></svg></span><span>Payroll System</span></span>
-      </a>
+      <a class="nav-btn" href="../KMC_Payroll/index.php"><span>💳 Payroll System</span></a>
     <?php endif; ?>
 
     <div class="sb-foot">
-      <?php
-        $bParts = preg_split('/\s+/', trim((string)($me['full_name'] ?? 'U')));
-        $bInit  = strtoupper(substr($bParts[0] ?? 'U', 0, 1) . substr($bParts[count($bParts)-1] ?? '', 0, 1));
-      ?>
-      <div class="user-mini">
-        <div class="avatar"><?= ops_e($bInit) ?></div>
-        <div style="overflow:hidden;flex:1;">
-          <div class="u-name"><?= ops_e($me['full_name']) ?></div>
-          <div class="u-role"><?= ops_e($isAdm ? 'Owner / Administrator' : 'Billing Department') ?></div>
-        </div>
-      </div>
-      <a href="../Human%20Resources%20Information%20System/logout.php" class="sb-logout">Sign Out</a>
+      <div class="u-name"><?= ops_e($me['full_name']) ?></div>
+      <div class="u-role"><?= ops_e($isAdm ? 'Owner / Administrator' : 'Billing Department') ?></div>
     </div>
   </aside>
 

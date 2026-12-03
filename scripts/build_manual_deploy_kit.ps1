@@ -127,8 +127,11 @@ if (Test-Path $JsonCleanSrc) {
 }
 if (Test-Path $MktStoreSrc) {
     $cleanJsonOut = Join-Path $MktDir "marketing_module_store.json"
+    $tmpCleaner = Join-Path $env:TEMP "kmc_clean_mkt_$Stamp.php"
     $phpCleanCode = @'
-$src = $argv[1]; $dst = $argv[2];
+<?php
+$src = $argv[1];
+$dst = $argv[2];
 $raw = file_get_contents($src);
 if (strncmp($raw, "\xEF\xBB\xBF", 3) === 0) $raw = substr($raw, 3);
 $d = json_decode($raw, true);
@@ -141,9 +144,14 @@ $d['notifications'] = [];
 file_put_contents($dst, json_encode($d, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
 echo "Cleaned Marketing JSON ready | master_pf=" . count($d['master_pf'] ?? []) . " | clients=0 | proposals=0\n";
 '@
-    $cleanOut = & $PhpExe -r $phpCleanCode $MktStoreSrc $cleanJsonOut 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "Failed generating clean marketing_module_store.json: $cleanOut" }
-    Write-Host "      $cleanOut" -ForegroundColor Green
+    [System.IO.File]::WriteAllText($tmpCleaner, $phpCleanCode, (New-Object System.Text.UTF8Encoding($false)))
+    try {
+        $cleanOut = & $PhpExe $tmpCleaner $MktStoreSrc $cleanJsonOut 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "Failed generating clean marketing_module_store.json: $cleanOut" }
+        Write-Host "      $cleanOut" -ForegroundColor Green
+    } finally {
+        if (Test-Path $tmpCleaner) { Remove-Item -Force $tmpCleaner }
+    }
 }
 
 Write-Host "[1/3] Staged $($StagedFiles.Count) code files + SQL & Fresh-Start Marketing JSON." -ForegroundColor Green

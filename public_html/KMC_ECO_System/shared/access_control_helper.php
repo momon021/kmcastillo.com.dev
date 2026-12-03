@@ -237,9 +237,29 @@ if (!function_exists('kmc_ac_save_store')) {
 
 if (!function_exists('kmc_ac_role_default_apps')) {
     function kmc_ac_role_default_apps(array $u): array {
-        $isAdmin = function_exists('is_admin') ? is_admin($u) : (($u['role'] ?? '') === 'admin');
-        $isHr    = function_exists('is_hr') ? is_hr($u) : in_array($u['role'] ?? '', ['admin', 'hr'], true);
-        $isMkt   = function_exists('is_marketing_team') ? is_marketing_team($u) : $isAdmin;
+        $role    = strtolower(trim((string)($u['role'] ?? 'employee')));
+        $isAdmin = function_exists('is_admin') ? is_admin($u) : in_array($role, ['admin', 'owner'], true);
+        $isHr    = function_exists('is_hr') ? is_hr($u) : in_array($role, ['admin', 'owner', 'hr'], true);
+        if (function_exists('is_marketing_team')) {
+            $isMkt = is_marketing_team($u);
+        } else {
+            $email = strtolower(trim((string)($u['email'] ?? '')));
+            $name  = strtolower(trim((string)($u['name'] ?? ($u['full_name'] ?? ''))));
+            $code  = strtoupper(trim((string)($u['code'] ?? ($u['employee_code'] ?? ''))));
+            $dept  = strtolower(trim((string)($u['department'] ?? ($u['team'] ?? ''))));
+            $pos   = strtolower(trim((string)($u['position'] ?? ($u['designation'] ?? ''))));
+            $isMkt = $isAdmin
+                || strpos($dept, 'marketing') !== false || strpos($pos, 'marketing') !== false
+                || strpos($dept, 'proposal') !== false  || strpos($pos, 'proposal') !== false
+                || strpos($dept, 'crm') !== false       || strpos($pos, 'crm') !== false
+                || strpos($name, 'kayla') !== false     || strpos($email, 'kayla') !== false
+                || strpos($name, 'angel') !== false     || strpos($email, 'angel') !== false
+                || strpos($name, 'beyonce') !== false   || strpos($email, 'beyonce') !== false
+                || strpos($name, 'sheila') !== false    || strpos($email, 'sheila') !== false
+                || strpos($name, 'monica') !== false    || strpos($email, 'monica') !== false
+                || strpos($name, 'kenneth') !== false   || strpos($email, 'kenneth') !== false
+                || in_array($code, ['009', 'KMC-001', 'KMC-003', 'KMC-011', 'KMC-012', 'KMC-020'], true);
+        }
 
         if ($isAdmin) {
             return [

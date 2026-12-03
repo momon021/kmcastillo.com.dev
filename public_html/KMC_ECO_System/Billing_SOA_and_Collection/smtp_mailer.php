@@ -8,12 +8,28 @@ require_once __DIR__ . '/../shared/db_config.php';
  */
 function kmc_send_smtp_email(array $smtpConfig, string $toEmail, string $subject, string $htmlBody, string $plainBody, string $pdfFilename = '', string $pdfBinary = ''): array {
     $env = function_exists('kmc_db_credentials') ? kmc_db_credentials() : [];
-    $host = trim((string)($smtpConfig['host'] ?: ($env['smtp_host'] ?? 'smtp.hostinger.com')));
-    $port = (int)($smtpConfig['port'] ?: ($env['smtp_port'] ?? 465));
-    $username = trim((string)($smtpConfig['username'] ?: ($env['smtp_user'] ?? 'admin@kmcastillo.com')));
-    $password = (string)($smtpConfig['password'] !== '' ? $smtpConfig['password'] : ($env['smtp_pass'] ?? ''));
-    $fromName = trim((string)($smtpConfig['from_name'] ?? 'KM CASTILLO TAX AND ACCOUNTING SERVICES'));
+    $host = trim((string)(($smtpConfig['host'] ?? '') !== '' ? $smtpConfig['host'] : ($env['smtp_host'] ?? 'smtp.hostinger.com')));
+    $port = (int)(!empty($smtpConfig['port']) ? $smtpConfig['port'] : ($env['smtp_port'] ?? 465));
+    $username = trim((string)(($smtpConfig['username'] ?? '') !== '' ? $smtpConfig['username'] : ($env['smtp_user'] ?? 'admin@kmcastillo.com')));
+    $password = (string)(($smtpConfig['password'] ?? '') !== '' ? $smtpConfig['password'] : ($env['smtp_pass'] ?? ''));
+    $fromName = trim((string)(($smtpConfig['from_name'] ?? '') !== '' ? $smtpConfig['from_name'] : 'KM CASTILLO TAX AND ACCOUNTING SERVICES'));
     $fromEmail = $username !== '' && strpos($username, '@') !== false ? $username : 'admin@kmcastillo.com';
+
+    // Parse optional CC recipients (string, comma-separated string, or array)
+    $ccRaw = $smtpConfig['cc'] ?? [];
+    if (is_string($ccRaw)) {
+        $ccRaw = array_map('trim', explode(',', $ccRaw));
+    }
+    $ccList = [];
+    if (is_array($ccRaw)) {
+        foreach ($ccRaw as $ccAddr) {
+            $ccClean = trim((string)$ccAddr);
+            if ($ccClean !== '' && filter_var($ccClean, FILTER_VALIDATE_EMAIL) && strcasecmp($ccClean, $toEmail) !== 0) {
+                $ccList[strtolower($ccClean)] = $ccClean;
+            }
+        }
+    }
+    $ccEmails = array_values($ccList);
 
     $boundary = '==KMC_MIME_' . bin2hex(random_bytes(8));
     $altBoundary = '==KMC_ALT_' . bin2hex(random_bytes(8));
@@ -22,10 +38,13 @@ function kmc_send_smtp_email(array $smtpConfig, string $toEmail, string $subject
         "Date: " . date('r'),
         "From: \"{$fromName}\" <{$fromEmail}>",
         "To: <{$toEmail}>",
-        "Subject: {$subject}",
-        "MIME-Version: 1.0",
-        "Content-Type: multipart/mixed; boundary=\"{$boundary}\"",
     ];
+    if (!empty($ccEmails)) {
+        $headers[] = "Cc: " . implode(', ', array_map(static fn(string $a): string => "<{$a}>", $ccEmails));
+    }
+    $headers[] = "Subject: {$subject}";
+    $headers[] = "MIME-Version: 1.0";
+    $headers[] = "Content-Type: multipart/mixed; boundary=\"{$boundary}\"";
 
     $mimeBody = "--{$boundary}\r\n";
     $mimeBody .= "Content-Type: multipart/alternative; boundary=\"{$altBoundary}\r\n\r\n";
@@ -61,11 +80,14 @@ function kmc_send_smtp_email(array $smtpConfig, string $toEmail, string $subject
     // If no SMTP password was configured yet, attempt PHP mail() fallback and return clear status
     if ($password === '') {
         $mailHeaders = "MIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\nFrom: \"{$fromName}\" <{$fromEmail}>\r\n";
+        if (!empty($ccEmails)) {
+            $mailHeaders .= "Cc: " . implode(', ', $ccEmails) . "\r\n";
+        }
         $sent = @mail($toEmail, $subject, $htmlBody, $mailHeaders);
         return [
             'ok' => true,
             'mode' => $sent ? 'php_mail' : 'logged_preview',
-            'message' => "Invoice email queued and archived for {$toEmail}! (Tip: Enter your SMTP App Password in SMTP Settings to dispatch directly via {$host}:{$port})."
+            'message' => "Email queued and archived for {$toEmail}" . (!empty($ccEmails) ? " (CC: " . implode(', ', $ccEmails) . ")" : "") . "! (Tip: Enter your SMTP App Password in SMTP Settings to dispatch directly via {$host}:{$port})."
         ];
     }
 
@@ -115,6 +137,9 @@ function kmc_send_smtp_email(array $smtpConfig, string $toEmail, string $subject
         fclose($fp);
         return ['ok' => false, 'error' => "SMTP Recipient rejected ({$toEmail}): " . trim($rcptResp)];
     }
+    foreach ($ccEmails as $ccEmail) {
+        $cmd("RCPT TO:<{$ccEmail}>");
+    }
 
     $cmd("DATA");
     $fullData = implode("\r\n", $headers) . "\r\n\r\n" . $mimeBody . "\r\n.";
@@ -129,6 +154,6 @@ function kmc_send_smtp_email(array $smtpConfig, string $toEmail, string $subject
     return [
         'ok' => true,
         'mode' => 'smtp_live',
-        'message' => "Invoice SOA sent via SMTP ({$host}:{$port}) to {$toEmail} with PDF attachment ({$pdfFilename})!"
+        'message' => "Email sent via SMTP ({$host}:{$port}) to {$toEmail}" . (!empty($ccEmails) ? " (CC: " . implode(', ', $ccEmails) . ")" : "") . ($pdfFilename !== '' ? " with attachment ({$pdfFilename})" : "") . "!"
     ];
 }

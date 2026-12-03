@@ -624,7 +624,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     . "</div>";
                 $plainBody = "Engagement Proposal {$p['ref_no']} for {$p['client_name']} - Scope: {$p['scope_summary']} - Agreed PF: PHP " . number_format((float)$p['final_pf'], 2) . "\nContract Link: {$contractUrl}";
 
-                $res = kmc_send_smtp_email([], $p['client_email'], $subject, $htmlBody, $plainBody);
+                $res = kmc_send_smtp_email(['cc' => 'kenneth.castillo@kmcastillo.com'], $p['client_email'], $subject, $htmlBody, $plainBody);
                 $p['status'] = 'Sent';
                 $p['email_sent_at'] = date('Y-m-d H:i');
 
@@ -637,11 +637,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'remarks'         => 'Follow-up on sent ' . ($p['contract_type'] ?? 'proposal') . ' (' . $p['scope_summary'] . ')',
                     'assigned_to'     => $p['prepared_by'],
                     'status'          => 'For Follow-up',
-                    'client_response' => 'Proposal emailed to ' . $p['client_email'] . '; awaiting client signed conforme.',
+                    'client_response' => 'Proposal emailed to ' . $p['client_email'] . ' (CC: kenneth.castillo@kmcastillo.com); awaiting client signed conforme.',
                 ]);
 
                 kmc_mkt_save($store);
-                $flash = "Approved Proposal [{$refNo}] emailed to {$p['client_email']} ({$res['message']}) and scheduled in Follow-up Tracker!";
+                $flash = "Approved Proposal [{$refNo}] emailed to {$p['client_email']} (CC: kenneth.castillo@kmcastillo.com) — " . ($res['message'] ?? $res['error'] ?? 'Sent') . " and scheduled in Follow-up Tracker!";
                 break;
             }
         }

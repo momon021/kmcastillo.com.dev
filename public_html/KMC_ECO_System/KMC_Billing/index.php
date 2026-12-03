@@ -677,16 +677,38 @@ $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status
 <!-- MODAL: ISSUE / EDIT SOA -->
 <div class="modal-bg" id="issueSoaModal">
   <div class="modal">
+<?php
+  $stdPayTerms = [
+    '50% DP / 50% Upon Delivery',
+    '100% Full Payment Upon Engagement',
+    'Monthly Retainer — Due 5th of Following Month',
+    'Quarterly Retainer — Due 5th of Following Month',
+    'Semi-Annual Retainer — Due 5th of Following Month',
+    'Annual Retainer — Due 5th of Following Month',
+    'Net 15 Days',
+    'Net 30 Days',
+  ];
+?>
     <div class="modal-hd"><h3>Issue / Update Statement of Account</h3><button type="button" class="btn btn-ghost btn-sm" onclick="closeModal('issueSoaModal')">✕</button></div>
     <form onsubmit="submitForm(event, 'issue_soa', 'issueSoaModal')">
       <div class="modal-bd">
         <input type="hidden" name="billing_id" id="issBillId">
         <div class="fg"><label>SOA No / Client</label><input type="text" id="issLabel" readonly style="background:#f8fafc;"></div>
         <div class="fg-row">
-          <div class="fg"><label>Professional Fee (PHP) *</label><input type="number" step="0.01" min="0" name="total_fee" id="issFee" required></div>
+          <div class="fg"><label>Professional Fee (PHP) *</label><input type="number" step="0.01" min="0.01" name="total_fee" id="issFee" required></div>
           <div class="fg"><label>Due Date *</label><input type="date" name="due_date" id="issDue" required></div>
         </div>
-        <div class="fg"><label>Payment Terms *</label><input type="text" name="payment_terms" id="issTerms" required></div>
+        <div class="fg">
+          <label>Payment Terms *</label>
+          <select id="issTermsSel" onchange="syncTermsSelect('issTermsSel','issTerms','issTermsCustom')" required>
+            <?php foreach ($stdPayTerms as $pt): ?>
+              <option value="<?= ops_e($pt) ?>"><?= ops_e($pt) ?></option>
+            <?php endforeach; ?>
+            <option value="__CUSTOM__">Custom Payment Terms...</option>
+          </select>
+          <input type="text" id="issTermsCustom" placeholder="Enter custom payment terms..." oninput="document.getElementById('issTerms').value=this.value" style="display:none;margin-top:6px;">
+          <input type="hidden" name="payment_terms" id="issTerms" value="50% DP / 50% Upon Delivery">
+        </div>
       </div>
       <div class="modal-ft">
         <button type="button" class="btn btn-ghost" onclick="closeModal('issueSoaModal')">Cancel</button>
@@ -706,7 +728,17 @@ $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status
         <div class="fg"><label>Client Email *</label><input type="email" name="to_email" id="emTo" required></div>
         <div class="fg"><label>Email Subject</label><input type="text" name="subject" id="emSubj"></div>
         <div class="fg-row">
-          <div class="fg"><label>Payment Terms</label><input type="text" name="payment_terms" id="emTerms"></div>
+          <div class="fg">
+            <label>Payment Terms</label>
+            <select id="emTermsSel" onchange="syncTermsSelect('emTermsSel','emTerms','emTermsCustom')">
+              <?php foreach ($stdPayTerms as $pt): ?>
+                <option value="<?= ops_e($pt) ?>"><?= ops_e($pt) ?></option>
+              <?php endforeach; ?>
+              <option value="__CUSTOM__">Custom Payment Terms...</option>
+            </select>
+            <input type="text" id="emTermsCustom" placeholder="Enter custom payment terms..." oninput="document.getElementById('emTerms').value=this.value" style="display:none;margin-top:6px;">
+            <input type="hidden" name="payment_terms" id="emTerms" value="50% DP / 50% Upon Delivery">
+          </div>
           <div class="fg"><label>Due Date</label><input type="date" name="due_date" id="emDue"></div>
         </div>
         <div class="fg"><label>Custom Note (Optional)</label><textarea name="custom_note" rows="3" placeholder="Additional billing instructions..."></textarea></div>
@@ -738,11 +770,21 @@ $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status
         </div>
         <div class="fg"><label>Billing Description *</label><input type="text" name="description" id="manDesc" required></div>
         <div class="fg-row">
-          <div class="fg"><label>Amount (PHP) *</label><input type="number" step="0.01" min="1" name="total_fee" id="manFee" required></div>
+          <div class="fg"><label>Amount (PHP) *</label><input type="number" step="0.01" min="0.01" name="total_fee" id="manFee" required></div>
           <div class="fg"><label>Due Date *</label><input type="date" name="due_date" value="<?= date('Y-m-d', strtotime('+15 days')) ?>" required></div>
         </div>
         <div class="fg-row">
-          <div class="fg"><label>Payment Terms</label><input type="text" name="payment_terms" value="50% DP / 50% Upon Delivery"></div>
+          <div class="fg">
+            <label>Payment Terms *</label>
+            <select id="manTermsSel" onchange="syncTermsSelect('manTermsSel','manTerms','manTermsCustom')">
+              <?php foreach ($stdPayTerms as $pt): ?>
+                <option value="<?= ops_e($pt) ?>"><?= ops_e($pt) ?></option>
+              <?php endforeach; ?>
+              <option value="__CUSTOM__">Custom Payment Terms...</option>
+            </select>
+            <input type="text" id="manTermsCustom" placeholder="Enter custom payment terms..." oninput="document.getElementById('manTerms').value=this.value" style="display:none;margin-top:6px;">
+            <input type="hidden" name="payment_terms" id="manTerms" value="50% DP / 50% Upon Delivery">
+          </div>
           <div class="fg">
             <label>Initial Status</label>
             <select name="initial_status">
@@ -866,12 +908,59 @@ document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.addEventListener
 function openModal(id) { document.getElementById(id).classList.add('open'); }
 function closeModal(id) { document.getElementById(id).classList.remove('open'); }
 
+function syncTermsSelect(selId, hiddenId, customId) {
+  const sel = document.getElementById(selId);
+  const hid = document.getElementById(hiddenId);
+  const cus = document.getElementById(customId);
+  if (!sel || !hid || !cus) return;
+  if (sel.value === '__CUSTOM__') {
+    cus.style.display = 'block';
+    cus.required = true;
+    hid.value = cus.value;
+    cus.focus();
+  } else {
+    cus.style.display = 'none';
+    cus.required = false;
+    hid.value = sel.value;
+  }
+}
+
+function setTermsValue(selId, hiddenId, customId, val) {
+  const sel = document.getElementById(selId);
+  const hid = document.getElementById(hiddenId);
+  const cus = document.getElementById(customId);
+  if (!sel || !hid || !cus) return;
+  const v = (val || '').trim() || '50% DP / 50% Upon Delivery';
+  const hasOpt = Array.from(sel.options).some(o => o.value === v);
+  if (hasOpt) {
+    sel.value = v;
+    cus.style.display = 'none';
+    cus.required = false;
+    cus.value = '';
+    hid.value = v;
+  } else {
+    sel.value = '__CUSTOM__';
+    cus.style.display = 'block';
+    cus.required = true;
+    cus.value = v;
+    hid.value = v;
+  }
+}
+
+function defaultTermsForFreq(freq) {
+  if (freq === 'Monthly') return 'Monthly Retainer — Due 5th of Following Month';
+  if (freq === 'Quarterly') return 'Quarterly Retainer — Due 5th of Following Month';
+  if (freq === 'Semi-Annual') return 'Semi-Annual Retainer — Due 5th of Following Month';
+  if (freq === 'Annual') return 'Annual Retainer — Due 5th of Following Month';
+  return '50% DP / 50% Upon Delivery';
+}
+
 function openIssueSoaModal(b) {
   document.getElementById('issBillId').value = b.id;
   document.getElementById('issLabel').value = b.soa_no + ' — ' + b.client_name;
-  document.getElementById('issFee').value = Number(b.total_fee || 0).toFixed(2);
+  document.getElementById('issFee').value = Number(b.total_fee || 0) > 0 ? Number(b.total_fee).toFixed(2) : '';
   document.getElementById('issDue').value = b.due_date || new Date(Date.now() + 7*86400000).toISOString().slice(0,10);
-  document.getElementById('issTerms').value = b.payment_terms || '50% DP / 50% Upon Delivery';
+  setTermsValue('issTermsSel', 'issTerms', 'issTermsCustom', b.payment_terms || defaultTermsForFreq(b.eng_freq));
   openModal('issueSoaModal');
 }
 
@@ -879,7 +968,7 @@ function openEmailSoaModal(b) {
   document.getElementById('emBillId').value = b.id;
   document.getElementById('emTo').value = b.soa_sent_to || b.contact_email || '';
   document.getElementById('emSubj').value = 'Statement of Account (' + b.soa_no + ') — ' + b.client_name;
-  document.getElementById('emTerms').value = b.payment_terms || '50% DP / 50% Upon Delivery';
+  setTermsValue('emTermsSel', 'emTerms', 'emTermsCustom', b.payment_terms || defaultTermsForFreq(b.eng_freq));
   document.getElementById('emDue').value = b.due_date || new Date(Date.now() + 7*86400000).toISOString().slice(0,10);
   openModal('emailSoaModal');
 }
@@ -891,6 +980,7 @@ function prefillManualSoa() {
   if (!opt || !opt.value) return;
   document.getElementById('manDesc').value = opt.getAttribute('data-title') || '';
   document.getElementById('manFee').value = opt.getAttribute('data-fee') || '';
+  setTermsValue('manTermsSel', 'manTerms', 'manTermsCustom', defaultTermsForFreq(opt.getAttribute('data-freq') || 'One-Time'));
 }
 
 function openScheduleModal(eg) {

@@ -634,11 +634,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     // 4. Email Approved Proposal to Client via SMTP (Strictly Blocked if not Approved)
+    elseif ($act === 'save_proposal_email_settings') {
+        $store['email_settings'] = [
+            'from_name'       => trim((string)($_POST['default_from_name'] ?? 'K.M. Castillo Tax and Accounting Services')) ?: 'K.M. Castillo Tax and Accounting Services',
+            'default_cc'      => trim((string)($_POST['default_cc'] ?? '')),
+            'default_subject' => trim((string)($_POST['default_subject'] ?? 'Official Engagement Proposal ({ref_no}) - {client_name}')),
+            'default_message' => trim((string)($_POST['default_message'] ?? '')),
+        ];
+        kmc_mkt_save($store);
+        $flash = 'Proposal Email Default Settings saved!';
+        $activeTab = trim((string)($_POST['return_tab'] ?? 'view-proposal-monitoring')) ?: 'view-proposal-monitoring';
+    }
+
     elseif ($act === 'send_proposal_email') {
         $refNo      = trim($_POST['ref_no'] ?? '');
         $overrideTo = trim($_POST['to_email'] ?? '');
+        $ccInput    = array_key_exists('cc_emails', $_POST)
+            ? trim((string)$_POST['cc_emails'])
+            : trim((string)($store['email_settings']['default_cc'] ?? ''));
         $customSubj = trim($_POST['custom_subject'] ?? '');
         $customNote = trim($_POST['custom_note'] ?? '');
+        $fromName   = trim((string)($store['email_settings']['from_name'] ?? ($branding['company_name'] ?? 'K.M. Castillo Tax and Accounting Services')));
         foreach ($store['proposals'] as &$p) {
             if ($p['ref_no'] === $refNo) {
                 if (!in_array($p['status'], ['Approved', 'Sent', 'For Follow-up', 'Pending Docs'], true)) {
@@ -692,10 +708,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     . "</div>";
                 $plainBody = "Engagement Proposal {$p['ref_no']} for {$p['client_name']} - Scope: {$p['scope_summary']} - Agreed PF: PHP " . number_format((float)$p['final_pf'], 2) . "\n" . ($customNote !== '' ? "Note: {$customNote}\n" : '') . "Proposal PDF Link: {$contractUrl}";
 
-                $res = kmc_send_smtp_email(['cc' => 'kenneth.castillo@kmcastillo.com'], $targetEmail, $subject, $htmlBody, $plainBody);
+                $smtpOpts = ['from_name' => $fromName];
+                if ($ccInput !== '') {
+                    $smtpOpts['cc'] = $ccInput;
+                }
+                $res = kmc_send_smtp_email($smtpOpts, $targetEmail, $subject, $htmlBody, $plainBody);
                 $p['status'] = 'Sent';
                 $p['email_sent_at'] = date('Y-m-d H:i');
 
+                $ccNote = $ccInput !== '' ? " (CC: {$ccInput})" : '';
                 array_unshift($store['followups'], [
                     'id'              => 'FUP-' . strtoupper(substr(bin2hex(random_bytes(2)), 0, 4)),
                     'ref_no'          => $p['ref_no'],
@@ -705,11 +726,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'remarks'         => 'Follow-up on sent ' . ($p['contract_type'] ?? 'proposal') . ' (' . $p['scope_summary'] . ')',
                     'assigned_to'     => $p['prepared_by'],
                     'status'          => 'For Follow-up',
-                    'client_response' => 'Approved proposal emailed to ' . $targetEmail . '; awaiting client signed conforme.',
+                    'client_response' => 'Approved proposal emailed to ' . $targetEmail . $ccNote . '; awaiting client signed conforme.',
                 ]);
 
                 kmc_mkt_save($store);
-                $flash = "Approved Proposal [{$refNo}] emailed to {$targetEmail} — " . ($res['message'] ?? $res['error'] ?? 'Sent') . " and scheduled in Follow-up Tracker!";
+                $flash = "Approved Proposal [{$refNo}] emailed to {$targetEmail}{$ccNote} — " . ($res['message'] ?? $res['error'] ?? 'Sent') . " and scheduled in Follow-up Tracker!";
                 break;
             }
         }
@@ -3874,7 +3895,10 @@ function kmc_mkt_status_badge(string $status): string {
               Showing <b id="pmVisibleCount"><?= count($store['proposals']) ?></b> of <?= count($store['proposals']) ?> proposals &bull; <?= count($store['followups'] ?? []) ?> follow-up logs
             </div>
           </div>
-          <button type="button" class="btn btn-sm" id="btnTogglePmFollowup" onclick="togglePmFollowupDrawer()" style="background:#0284c7;">+ Log Follow-up</button>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline btn-sm" onclick="openEmailSettingsModal()" style="padding:7px 12px;">⚙ Email Defaults</button>
+            <button type="button" class="btn btn-sm" id="btnTogglePmFollowup" onclick="togglePmFollowupDrawer()" style="background:#0284c7;">+ Log Follow-up</button>
+          </div>
         </div>
 
         <!-- Prominent Top Search Bar -->
@@ -6526,6 +6550,34 @@ window.prefillProposalForEdit = function(refNo) {
   if (typeof recalcProposalPF === 'function') recalcProposalPF();
 };
 
+<?php
+  $savedEmailCfg = is_array($store['email_settings'] ?? null) ? $store['email_settings'] : [];
+  $defFromName   = trim((string)($savedEmailCfg['from_name'] ?? 'K.M. Castillo Tax and Accounting Services')) ?: 'K.M. Castillo Tax and Accounting Services';
+  $defCc         = trim((string)($savedEmailCfg['default_cc'] ?? ''));
+  $defSubjTpl    = trim((string)($savedEmailCfg['default_subject'] ?? 'Official Engagement Proposal ({ref_no}) - {client_name}')) ?: 'Official Engagement Proposal ({ref_no}) - {client_name}';
+  $defMsgTpl     = trim((string)($savedEmailCfg['default_message'] ?? ''));
+  if ($defMsgTpl === '') {
+      $defMsgTpl = "Thank you for your interest in partnering with K.M. Castillo Tax and Accounting Services.\n\n"
+                 . "Please review our approved Engagement Proposal ({ref_no}) for {scope} using the link below. "
+                 . "Should everything be in order, kindly reply with your confirmation or signed conforme so we can proceed with billing and onboarding.\n\n"
+                 . "Please let us know if you have any questions or would like to schedule a quick call to discuss the scope and timeline.";
+  }
+?>
+const PROPOSAL_EMAIL_DEFAULTS = <?= json_encode([
+  'from_name'       => $defFromName,
+  'default_cc'      => $defCc,
+  'default_subject' => $defSubjTpl,
+  'default_message' => $defMsgTpl,
+], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
+
+function applyEmailTpl(tpl, vars) {
+  return String(tpl || '')
+    .replace(/\{ref_no\}/gi, vars.ref || '')
+    .replace(/\{client_name\}/gi, vars.client || '')
+    .replace(/\{scope\}/gi, vars.scope || 'your requested services')
+    .replace(/\{pf\}/gi, vars.pf || '0.00');
+}
+
 function openSendProposalEmailModal(btn) {
   const modal = document.getElementById('sendProposalEmailModal');
   if (!modal || !btn) return;
@@ -6534,17 +6586,15 @@ function openSendProposalEmailModal(btn) {
   const email  = btn.getAttribute('data-email') || '';
   const scope  = btn.getAttribute('data-scope') || '';
   const pf     = btn.getAttribute('data-pf') || '0.00';
+  const vars   = { ref, client, scope, pf };
 
   document.getElementById('spe_ref_no').value = ref;
   document.getElementById('spe_summary').textContent = ref + ' — ' + client + ' (₱' + pf + ')';
   document.getElementById('spe_scope_preview').textContent = scope || 'Approved Engagement Proposal';
   document.getElementById('spe_to_email').value = email;
-  document.getElementById('spe_subject').value = 'Official Engagement Proposal (' + ref + ') - ' + client;
-  document.getElementById('spe_note').value =
-    'Thank you for your interest in partnering with K.M. Castillo Tax and Accounting Services.\n\n' +
-    'Please review our approved Engagement Proposal (' + ref + ') for ' + (scope || 'your requested services') + ' using the link below. ' +
-    'Should everything be in order, kindly reply with your confirmation or signed conforme so we can proceed with billing and onboarding.\n\n' +
-    'Please let us know if you have any questions or would like to schedule a quick call to discuss the scope and timeline.';
+  document.getElementById('spe_cc_emails').value = PROPOSAL_EMAIL_DEFAULTS.default_cc || '';
+  document.getElementById('spe_subject').value = applyEmailTpl(PROPOSAL_EMAIL_DEFAULTS.default_subject, vars);
+  document.getElementById('spe_note').value = applyEmailTpl(PROPOSAL_EMAIL_DEFAULTS.default_message, vars);
   document.getElementById('spe_pdf_link').href = 'proposal_pdf.php?ref=' + encodeURIComponent(ref);
   modal.style.display = 'flex';
 }
@@ -6553,11 +6603,20 @@ function closeSendProposalEmailModal() {
   const modal = document.getElementById('sendProposalEmailModal');
   if (modal) modal.style.display = 'none';
 }
+
+function openEmailSettingsModal() {
+  const m = document.getElementById('emailSettingsModal');
+  if (m) m.style.display = 'flex';
+}
+function closeEmailSettingsModal() {
+  const m = document.getElementById('emailSettingsModal');
+  if (m) m.style.display = 'none';
+}
 </script>
 
 <!-- Modal: Send Approved Proposal Email to Client -->
 <div id="sendProposalEmailModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.58);z-index:9999;align-items:center;justify-content:center;padding:16px;">
-  <div style="background:#fff;border-radius:14px;max-width:540px;width:100%;box-shadow:0 24px 60px rgba(15,23,42,0.28);overflow:hidden;">
+  <div style="background:#fff;border-radius:14px;max-width:560px;width:100%;max-height:92vh;overflow-y:auto;box-shadow:0 24px 60px rgba(15,23,42,0.28);">
     <div style="background:#0B132B;color:#fff;padding:15px 20px;display:flex;justify-content:space-between;align-items:center;">
       <div>
         <h3 style="margin:0;font-size:15.5px;font-weight:800;">✉️ Email Approved Proposal to Client</h3>
@@ -6578,8 +6637,16 @@ function closeSendProposalEmailModal() {
       </div>
 
       <div class="f-group" style="margin-bottom:12px;">
-        <label style="display:block;font-size:11.5px;font-weight:700;margin-bottom:4px;">Client Email Address *</label>
+        <label style="display:block;font-size:11.5px;font-weight:700;margin-bottom:4px;">Client Email Address (To) *</label>
         <input type="email" name="to_email" id="spe_to_email" required placeholder="client@company.com" style="width:100%;padding:8px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:13px;box-sizing:border-box;">
+      </div>
+
+      <div class="f-group" style="margin-bottom:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+          <label style="font-size:11.5px;font-weight:700;margin:0;">CC Email(s) <span style="font-weight:500;color:#64748b;">(comma-separated, optional)</span></label>
+          <button type="button" onclick="closeSendProposalEmailModal();openEmailSettingsModal();" style="background:none;border:none;color:#1d4ed8;font-size:11px;font-weight:700;cursor:pointer;padding:0;">⚙ Edit Default CC &amp; Message</button>
+        </div>
+        <input type="text" name="cc_emails" id="spe_cc_emails" placeholder="e.g. manager@company.com, team@company.com" style="width:100%;padding:8px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:13px;box-sizing:border-box;">
       </div>
 
       <div class="f-group" style="margin-bottom:12px;">
@@ -6599,6 +6666,49 @@ function closeSendProposalEmailModal() {
       <div style="display:flex;justify-content:flex-end;gap:10px;padding-top:12px;border-top:1px solid #e2e8f0;">
         <button type="button" onclick="closeSendProposalEmailModal()" style="padding:8px 16px;border-radius:7px;border:1px solid #cbd5e1;background:#f8fafc;color:#334155;font-weight:700;cursor:pointer;">Cancel</button>
         <button type="submit" class="btn" style="background:#16a34a;padding:8px 18px;">✉️ Send Proposal Email</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal: Proposal Email Default Settings -->
+<div id="emailSettingsModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.58);z-index:9999;align-items:center;justify-content:center;padding:16px;">
+  <div style="background:#fff;border-radius:14px;max-width:560px;width:100%;max-height:92vh;overflow-y:auto;box-shadow:0 24px 60px rgba(15,23,42,0.28);">
+    <div style="background:#0B132B;color:#fff;padding:15px 20px;display:flex;justify-content:space-between;align-items:center;">
+      <div>
+        <h3 style="margin:0;font-size:15.5px;font-weight:800;">⚙ Proposal Email Default Settings</h3>
+        <div style="font-size:11.5px;color:#93c5fd;margin-top:2px;">Pre-filled automatically whenever sending an approved proposal</div>
+      </div>
+      <button type="button" onclick="closeEmailSettingsModal()" style="background:none;border:none;color:#cbd5e1;font-size:22px;cursor:pointer;line-height:1;">&times;</button>
+    </div>
+    <form method="post" style="padding:18px 20px;">
+      <input type="hidden" name="mkt_action" value="save_proposal_email_settings">
+      <input type="hidden" name="return_tab" value="view-proposal-monitoring">
+
+      <div class="f-group" style="margin-bottom:12px;">
+        <label style="display:block;font-size:11.5px;font-weight:700;margin-bottom:4px;">Default Sender Display Name *</label>
+        <input type="text" name="default_from_name" required value="<?= htmlspecialchars($defFromName) ?>" style="width:100%;padding:8px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:13px;box-sizing:border-box;">
+      </div>
+
+      <div class="f-group" style="margin-bottom:12px;">
+        <label style="display:block;font-size:11.5px;font-weight:700;margin-bottom:4px;">Default CC Email(s) <span style="font-weight:500;color:#64748b;">(comma-separated, optional)</span></label>
+        <input type="text" name="default_cc" value="<?= htmlspecialchars($defCc) ?>" placeholder="e.g. management@kmcastillo.com, sales@kmcastillo.com" style="width:100%;padding:8px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:13px;box-sizing:border-box;">
+      </div>
+
+      <div class="f-group" style="margin-bottom:12px;">
+        <label style="display:block;font-size:11.5px;font-weight:700;margin-bottom:4px;">Default Email Subject Template *</label>
+        <input type="text" name="default_subject" required value="<?= htmlspecialchars($defSubjTpl) ?>" style="width:100%;padding:8px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:13px;box-sizing:border-box;">
+      </div>
+
+      <div class="f-group" style="margin-bottom:12px;">
+        <label style="display:block;font-size:11.5px;font-weight:700;margin-bottom:4px;">Default Cover Message Template</label>
+        <textarea name="default_message" rows="6" style="width:100%;padding:8px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:13px;box-sizing:border-box;line-height:1.45;"><?= htmlspecialchars($defMsgTpl) ?></textarea>
+        <div style="font-size:11px;color:#64748b;margin-top:4px;">Available placeholders: <code>{ref_no}</code>, <code>{client_name}</code>, <code>{scope}</code>, <code>{pf}</code></div>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;gap:10px;padding-top:12px;border-top:1px solid #e2e8f0;">
+        <button type="button" onclick="closeEmailSettingsModal()" style="padding:8px 16px;border-radius:7px;border:1px solid #cbd5e1;background:#f8fafc;color:#334155;font-weight:700;cursor:pointer;">Cancel</button>
+        <button type="submit" class="btn" style="background:#1d4ed8;padding:8px 18px;">💾 Save Email Defaults</button>
       </div>
     </form>
   </div>

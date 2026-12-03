@@ -646,10 +646,35 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
               <button type="button" class="ops-notif-tab active" data-ntab="ALL" onclick="setOpsNotifTab(this, 'ALL')">All</button>
               <button type="button" class="ops-notif-tab" data-ntab="UNREAD" onclick="setOpsNotifTab(this, 'UNREAD')">Unread (<span id="opsNotifUnreadTabCnt"><?=$unreadNotifCnt?></span>)</button>
             </div>
-            <div class="ops-notif-pinned" id="opsNotifPinned" style="<?=$pendingApprovalsCount > 0 ? '' : 'display:none;'?>">
+            <?php
+              $sdToday = date('Y-m-d');
+              $sdSoon  = date('Y-m-d', strtotime('+3 days'));
+              $sdUnassigned = 0; $sdDueSoon = 0; $sdQaWait = 0; $sdArchiveReady = 0;
+              foreach ($engagements as $egAlert) {
+                  $stNo = (int)($egAlert['stage_no'] ?? 0);
+                  if ($stNo >= 8 && $stNo <= 11) {
+                      if (empty($egAlert['assigned_user_id'])) $sdUnassigned++;
+                      $egDue = (string)($egAlert['due_date'] ?? '');
+                      if ($egDue !== '' && $egDue <= $sdSoon) $sdDueSoon++;
+                      if ($stNo === 10) $sdQaWait++;
+                      if ($stNo === 11) $sdArchiveReady++;
+                  }
+              }
+              $sdSmartAlerts = [];
+              if ($sdUnassigned > 0) $sdSmartAlerts[] = ['color' => '#d97706', 'txt' => "{$sdUnassigned} unassigned service ticket(s) waiting for team pickup", 'tab' => 'view-dashboard'];
+              if ($sdDueSoon > 0)    $sdSmartAlerts[] = ['color' => '#dc2626', 'txt' => "{$sdDueSoon} active engagement(s) overdue or due within 3 days", 'tab' => 'view-dashboard'];
+              if ($sdQaWait > 0)     $sdSmartAlerts[] = ['color' => '#7c3aed', 'txt' => "{$sdQaWait} ticket(s) waiting in Quality Review", 'tab' => 'view-dashboard'];
+              if ($sdArchiveReady > 0) $sdSmartAlerts[] = ['color' => '#0284c7', 'txt' => "{$sdArchiveReady} delivered engagement(s) ready for Permanent Archive", 'tab' => 'view-documents'];
+            ?>
+            <div class="ops-notif-pinned" id="opsNotifPinned" style="<?= ($pendingApprovalsCount > 0 || !empty($sdSmartAlerts)) ? '' : 'display:none;' ?>">
               <?php if ($pendingApprovalsCount > 0): ?>
-                ⚡ <b><?=$pendingApprovalsCount?> pending approval<?=$pendingApprovalsCount>1?'s':''?></b> awaiting review — <a href="#view-approvals" onclick="event.preventDefault();switchOpsTab('view-approvals');document.getElementById('opsNotifPanel').classList.remove('open');">Review Now →</a>
+                <div style="margin-bottom:4px;">⚡ <b><?=$pendingApprovalsCount?> pending approval<?=$pendingApprovalsCount>1?'s':''?></b> awaiting review — <a href="#view-approvals" onclick="event.preventDefault();switchOpsTab('view-approvals');document.getElementById('opsNotifPanel').classList.remove('open');">Review Now →</a></div>
               <?php endif; ?>
+              <?php foreach ($sdSmartAlerts as $sa): ?>
+                <div style="margin-top:4px;padding-left:8px;border-left:3px solid <?=$sa['color']?>;font-size:11.5px;">
+                  <a href="#<?=$sa['tab']?>" onclick="event.preventDefault();switchOpsTab('<?=$sa['tab']?>');document.getElementById('opsNotifPanel').classList.remove('open');" style="color:#0f172a;text-decoration:none;font-weight:700;"><?=ops_e($sa['txt'])?> →</a>
+                </div>
+              <?php endforeach; ?>
             </div>
             <div class="ops-notif-bar">
               <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" id="opsNotifMarkSelected">Mark Selected Read</button>

@@ -2608,16 +2608,15 @@ function kmc_mkt_status_badge(string $status): string {
           </div>
         </div>
 
-        <div class="mkt-user-pill" onclick="switchMktTab('view-user-management')" style="cursor:pointer;" title="Logged in as <?= htmlspecialchars($hrisUserName) ?>">
+        <div class="mkt-user-pill" title="Logged in as <?= htmlspecialchars($hrisUserName) ?>">
           <div class="mkt-avatar" style="overflow:hidden;">
             <?php if ($hrisPhotoUrl !== ''): ?>
-              <img src="<?= htmlspecialchars($hrisPhotoUrl) ?>" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%;">
+              <img src="<?= htmlspecialchars($hrisPhotoUrl) ?>" alt="<?= htmlspecialchars($hrisUserName) ?>" style="width:100%;height:100%;object-fit:cover;border-radius:50%;">
             <?php else: ?>
               <?= htmlspecialchars(kmc_initials($hrisUserName)) ?>
             <?php endif; ?>
           </div>
           <span><?= htmlspecialchars($hrisUserName) ?></span>
-          <span style="color:#64748b;font-size:10px;">&#9660;</span>
         </div>
       </div>
     </header>
@@ -2629,96 +2628,125 @@ function kmc_mkt_status_badge(string $status): string {
     <?php endif; ?>
 
     <!-- =====================================================================
-         TAB 1: DASHBOARD (LIVE CONNECTED METRICS + PROCESS FLOW BAR)
+         TAB 1: DASHBOARD (REWORKED MODERN MARKETING PIPELINE & INTELLIGENT ALERTS)
          ===================================================================== -->
     <section class="mkt-view <?= $activeTab === 'view-dashboard' ? 'active' : '' ?>" id="view-dashboard">
+      <?php
+        $mktToday = date('Y-m-d');
+        $approvedUnsentCnt = 0;
+        foreach (($store['proposals'] ?? []) as $prChk) {
+            if ((string)($prChk['status'] ?? '') === 'Approved' && empty($prChk['email_sent_at'])) {
+                $approvedUnsentCnt++;
+            }
+        }
+        $overdueFuCnt = 0;
+        foreach (($store['followups'] ?? []) as $fuChk) {
+            $fuSt = strtolower(trim((string)($fuChk['status'] ?? '')));
+            $fuDue = (string)($fuChk['due_date'] ?? '');
+            if (!in_array($fuSt, ['engaged', 'declined', 'closed'], true) && $fuDue !== '' && $fuDue <= $mktToday) {
+                $overdueFuCnt++;
+            }
+        }
+        $totalClientsCnt = count($store['clients'] ?? []);
+        $qualifiedClientsCnt = count(array_filter($store['clients'] ?? [], fn($c) => strtolower(trim((string)($c['status'] ?? ''))) === 'qualified'));
+        $newLeadsCnt = max(0, $totalClientsCnt - $qualifiedClientsCnt);
+      ?>
 
-      <!-- Dashboard Global Filter & Saved Options Bar -->
-      <div class="m-card" style="margin-bottom:14px;padding:11px 14px;background:#f8fafc;border:1px solid #e2e8f0;display:grid;gap:9px;">
-        <!-- Row 1: Global Data Filters + Saved Presets -->
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-          <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:12px;">
-            <b style="color:#0f172a;font-size:12.5px;">Dashboard Filters:</b>
-            <select id="dashGlobalYear" onchange="applyGlobalDashboardFilters()" style="padding:4px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;font-weight:700;background:#fff;">
-              <option value="ALL">All Years</option>
-            </select>
-            <select id="dashGlobalMonth" onchange="applyGlobalDashboardFilters()" style="padding:4px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;background:#fff;">
-              <option value="ALL">All Months</option>
-              <option value="01">January</option><option value="02">February</option><option value="03">March</option>
-              <option value="04">April</option><option value="05">May</option><option value="06">June</option>
-              <option value="07">July</option><option value="08">August</option><option value="09">September</option>
-              <option value="10">October</option><option value="11">November</option><option value="12">December</option>
-            </select>
-            <select id="dashGlobalNature" onchange="applyGlobalDashboardFilters()" style="padding:4px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;background:#fff;max-width:155px;">
-              <option value="ALL">All Natures</option>
-            </select>
-            <select id="dashGlobalSpecialist" onchange="applyGlobalDashboardFilters()" style="padding:4px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;background:#fff;max-width:155px;">
-              <option value="ALL">All Specialists</option>
-            </select>
+      <!-- Intelligent Actionable Alerts Strip -->
+      <?php if ($approvedUnsentCnt > 0 || $overdueFuCnt > 0 || (int)$metrics['for_approval'] > 0 || $newLeadsCnt > 0): ?>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:14px;">
+        <?php if ($approvedUnsentCnt > 0): ?>
+        <div onclick="switchMktTab('view-proposal-monitoring')" style="cursor:pointer;background:#f0fdf4;border:1px solid #86efac;border-left:4px solid #16a34a;border-radius:10px;padding:10px 13px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div>
+            <div style="font-size:11px;font-weight:800;color:#166534;text-transform:uppercase;">Ready to Email Client</div>
+            <div style="font-size:12.5px;font-weight:700;color:#0f172a;margin-top:2px;"><?= $approvedUnsentCnt ?> approved proposal(s) unsent</div>
           </div>
-          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            <select id="dashPresetSelect" onchange="loadNamedDashPreset(this.value)" style="padding:4px 8px;border:1px solid #93c5fd;border-radius:6px;font-size:11.5px;font-weight:700;background:#eff6ff;color:#1e40af;max-width:165px;">
-              <option value="">Saved Filter Views...</option>
-            </select>
-            <button type="button" class="btn btn-outline btn-sm" onclick="saveNamedDashPreset()" style="padding:4px 9px;font-size:11px;">+ Save Preset</button>
-            <button type="button" class="btn btn-outline btn-sm" onclick="deleteNamedDashPreset()" title="Delete selected preset" style="padding:4px 7px;font-size:11px;color:#b91c1c;border-color:#fecaca;">🗑</button>
-          </div>
+          <span style="font-size:12px;font-weight:800;color:#16a34a;">Send →</span>
         </div>
+        <?php endif; ?>
+        <?php if ($overdueFuCnt > 0): ?>
+        <div onclick="switchMktTab('view-proposal-monitoring')" style="cursor:pointer;background:#fef2f2;border:1px solid #fecaca;border-left:4px solid #dc2626;border-radius:10px;padding:10px 13px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div>
+            <div style="font-size:11px;font-weight:800;color:#991b1b;text-transform:uppercase;">Follow-ups Due</div>
+            <div style="font-size:12.5px;font-weight:700;color:#0f172a;margin-top:2px;"><?= $overdueFuCnt ?> client follow-up(s) due / overdue</div>
+          </div>
+          <span style="font-size:12px;font-weight:800;color:#dc2626;">View →</span>
+        </div>
+        <?php endif; ?>
+        <?php if ((int)$metrics['for_approval'] > 0): ?>
+        <div onclick="switchMktTab('view-approval-center')" style="cursor:pointer;background:#fffbeb;border:1px solid #fde68a;border-left:4px solid #d97706;border-radius:10px;padding:10px 13px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div>
+            <div style="font-size:11px;font-weight:800;color:#92400e;text-transform:uppercase;">Pending Approval</div>
+            <div style="font-size:12.5px;font-weight:700;color:#0f172a;margin-top:2px;"><?= (int)$metrics['for_approval'] ?> awaiting Owner / Admin</div>
+          </div>
+          <span style="font-size:12px;font-weight:800;color:#d97706;">Review →</span>
+        </div>
+        <?php endif; ?>
+        <?php if ($newLeadsCnt > 0): ?>
+        <div onclick="switchMktTab('view-inquiries')" style="cursor:pointer;background:#eff6ff;border:1px solid #bfdbfe;border-left:4px solid #1d4ed8;border-radius:10px;padding:10px 13px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div>
+            <div style="font-size:11px;font-weight:800;color:#1e40af;text-transform:uppercase;">Active Client Leads</div>
+            <div style="font-size:12.5px;font-weight:700;color:#0f172a;margin-top:2px;"><?= $newLeadsCnt ?> inquiry lead(s) in pipeline</div>
+          </div>
+          <span style="font-size:12px;font-weight:800;color:#1d4ed8;">Open →</span>
+        </div>
+        <?php endif; ?>
+      </div>
+      <?php endif; ?>
 
-        <!-- Row 2: Section Visibility Toggles + Save Default -->
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-top:7px;border-top:1px dashed #cbd5e1;">
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;">
-            <b style="color:#475569;font-size:11.5px;">Show Sections:</b>
-            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-weight:600;color:#334155;">
-              <input type="checkbox" class="dash-sec-toggle" data-sec="kpi" checked onchange="applyDashboardPrefs()"> KPI Cards
-            </label>
-            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-weight:600;color:#334155;">
-              <input type="checkbox" class="dash-sec-toggle" data-sec="nature" checked onchange="applyDashboardPrefs()"> Nature Breakdown
-            </label>
-            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-weight:600;color:#334155;">
-              <input type="checkbox" class="dash-sec-toggle" data-sec="pipeline" checked onchange="applyDashboardPrefs()"> Pipeline Stages
-            </label>
-            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-weight:600;color:#334155;">
-              <input type="checkbox" class="dash-sec-toggle" data-sec="trend" checked onchange="applyDashboardPrefs()"> Trend Analytics
-            </label>
-            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-weight:600;color:#334155;">
-              <input type="checkbox" class="dash-sec-toggle" data-sec="bottom" checked onchange="applyDashboardPrefs()"> Recent &amp; Follow-ups
-            </label>
-          </div>
-          <div style="display:flex;align-items:center;gap:7px;">
-            <span id="dashPrefsSavedBadge" style="display:none;font-size:11px;font-weight:700;color:#15803d;background:#dcfce7;padding:3px 8px;border-radius:999px;">&#10003; Saved</span>
-            <button type="button" class="btn btn-primary btn-sm" onclick="saveDashboardPrefs()" style="padding:5px 11px;font-size:11.5px;">💾 Save My Default</button>
-            <button type="button" class="btn btn-outline btn-sm" onclick="resetDashboardPrefs()" style="padding:5px 10px;font-size:11.5px;">Reset</button>
-          </div>
+      <!-- Clean 1-Row Filter & Quick Action Bar -->
+      <div class="m-card" style="margin-bottom:14px;padding:10px 14px;background:#fff;border:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:12px;">
+          <b style="color:#0f172a;font-size:12px;">Filter Pipeline:</b>
+          <select id="dashGlobalYear" onchange="applyGlobalDashboardFilters()" style="padding:5px 9px;border:1px solid #cbd5e1;border-radius:7px;font-size:12px;font-weight:700;background:#fff;">
+            <option value="ALL">All Years</option>
+          </select>
+          <select id="dashGlobalMonth" onchange="applyGlobalDashboardFilters()" style="padding:5px 9px;border:1px solid #cbd5e1;border-radius:7px;font-size:12px;background:#fff;">
+            <option value="ALL">All Months</option>
+            <option value="01">January</option><option value="02">February</option><option value="03">March</option>
+            <option value="04">April</option><option value="05">May</option><option value="06">June</option>
+            <option value="07">July</option><option value="08">August</option><option value="09">September</option>
+            <option value="10">October</option><option value="11">November</option><option value="12">December</option>
+          </select>
+          <select id="dashGlobalNature" onchange="applyGlobalDashboardFilters()" style="padding:5px 9px;border:1px solid #cbd5e1;border-radius:7px;font-size:12px;background:#fff;max-width:165px;">
+            <option value="ALL">All Service Lines</option>
+          </select>
+          <select id="dashGlobalSpecialist" onchange="applyGlobalDashboardFilters()" style="padding:5px 9px;border:1px solid #cbd5e1;border-radius:7px;font-size:12px;background:#fff;max-width:165px;">
+            <option value="ALL">All Specialists</option>
+          </select>
+        </div>
+        <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-outline btn-sm" onclick="switchMktTab('view-inquiries')" style="padding:6px 11px;font-size:12px;">+ New Inquiry</button>
+          <button type="button" class="btn btn-sm" onclick="switchMktTab('view-create-proposal')" style="padding:6px 12px;font-size:12px;">+ Create Proposal</button>
         </div>
       </div>
 
-      <!-- 5 Top KPI Cards (100% Live from Database) -->
+      <!-- 5 Clean Operational KPI Cards (Zero Hardcoded Names) -->
       <div class="kpi-row" id="dashSecKpi">
         <div class="kpi-card kpi-blue" onclick="switchMktTab('view-proposal-monitoring')">
           <div class="kpi-icon" style="color:#2563eb;">📄</div>
           <div class="kpi-info">
             <div class="k-label">Total Proposals</div>
             <div class="k-val" id="kpiValTotal"><?= number_format($metrics['total_proposals']) ?></div>
-            <div class="k-sub up" id="kpiSubTotal">&#9650; Live Active Registry</div>
+            <div class="k-sub up" id="kpiSubTotal">Live Active Registry</div>
           </div>
         </div>
 
         <div class="kpi-card kpi-amber" onclick="switchMktTab('view-approval-center')">
           <div class="kpi-icon" style="color:#d97706;">🕒</div>
           <div class="kpi-info">
-            <div class="k-label">For My Approval</div>
+            <div class="k-label">Pending Approval</div>
             <div class="k-val" id="kpiValApproval"><?= number_format($metrics['for_approval']) ?></div>
-            <div class="k-sub">Pending Kenneth Review</div>
+            <div class="k-sub">Awaiting Owner / Admin Review</div>
           </div>
         </div>
 
         <div class="kpi-card kpi-cyan" onclick="switchMktTab('view-proposal-monitoring')">
           <div class="kpi-icon" style="color:#0284c7;">✈️</div>
           <div class="kpi-info">
-            <div class="k-label">Proposals Sent</div>
+            <div class="k-label">Approved &amp; Sent</div>
             <div class="k-val" id="kpiValSent"><?= number_format($metrics['proposals_sent']) ?></div>
-            <div class="k-sub up">Approved &amp; Dispatched</div>
+            <div class="k-sub up"><?= $approvedUnsentCnt > 0 ? "{$approvedUnsentCnt} ready to email" : 'All approved dispatched' ?></div>
           </div>
         </div>
 
@@ -2731,21 +2759,21 @@ function kmc_mkt_status_badge(string $status): string {
           </div>
         </div>
 
-        <div class="kpi-card kpi-purple" onclick="switchMktTab('view-marketing-reports')">
-          <div class="kpi-icon" style="color:#7c3aed;">🪙</div>
+        <div class="kpi-card kpi-purple" onclick="switchMktTab('view-inquiries')">
+          <div class="kpi-icon" style="color:#7c3aed;">🏢</div>
           <div class="kpi-info">
-            <div class="k-label">Total Quotation Value</div>
-            <div class="k-val" id="kpiValQuotation">&#8369;<?= number_format($metrics['total_value'], 0) ?></div>
-            <div class="k-sub" id="kpiSubQuotation">Quoted (filtered view)</div>
+            <div class="k-label">Client Inquiries</div>
+            <div class="k-val" id="kpiValQuotation"><?= number_format($totalClientsCnt) ?></div>
+            <div class="k-sub" id="kpiSubQuotation"><?= $qualifiedClientsCnt ?> Qualified &bull; <?= $newLeadsCnt ?> Active Leads</div>
           </div>
         </div>
       </div>
 
-      <!-- Middle Row: 3 Official Proposal Natures + 6-Stage Proposal Pipeline & Monthly Trend -->
+      <!-- Middle Row: Service Line Breakdown + 6-Stage Proposal Pipeline & Monthly Trend -->
       <div class="mid-grid" id="dashSecMid">
         <div class="m-card" id="dashSecNature">
           <div class="m-card-head">
-            <h3>Proposals by Nature of Engagement (Live)</h3>
+            <h3>Proposals by Service Line (Live)</h3>
             <span style="font-size:11.5px;color:#64748b;">Click slice or row to filter</span>
           </div>
           <div class="nature-wrap">
@@ -2760,10 +2788,9 @@ function kmc_mkt_status_badge(string $status): string {
             <table class="nature-table">
               <thead>
                 <tr>
-                  <th>Nature / Assigned Specialist</th>
+                  <th>Service Line</th>
                   <th style="text-align:right;">Count</th>
-                  <th style="text-align:right;">%</th>
-                  <th style="text-align:right;">Avg. PF</th>
+                  <th style="text-align:right;">Share</th>
                 </tr>
               </thead>
               <tbody>
@@ -2771,12 +2798,10 @@ function kmc_mkt_status_badge(string $status): string {
                   <tr onclick="jumpFilterByNature('<?= htmlspecialchars($cat['key'], ENT_QUOTES) ?>')" style="cursor:pointer;" title="Click to filter Proposal Monitoring by <?= htmlspecialchars($cat['name']) ?>">
                     <td>
                       <span class="color-sq" style="background:<?= htmlspecialchars($cat['color']) ?>;"></span>
-                      <b><?= htmlspecialchars($cat['name']) ?></b><br>
-                      <small style="color:#64748b;padding-left:18px;">Specialist: <?= htmlspecialchars($cat['specialist']) ?></small>
+                      <b><?= htmlspecialchars($cat['name']) ?></b>
                     </td>
-                    <td style="text-align:right;"><?= (int)$cat['count'] ?></td>
+                    <td style="text-align:right;font-weight:700;"><?= (int)$cat['count'] ?></td>
                     <td style="text-align:right;"><?= (int)$cat['pct'] ?>%</td>
-                    <td style="text-align:right;">&#8369;<?= number_format((float)$cat['avg_pf']) ?></td>
                   </tr>
                 <?php endforeach; ?>
               </tbody>

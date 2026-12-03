@@ -11,12 +11,16 @@ require_once __DIR__ . '/config.php';
   <meta name="description" content="Expert bookkeeping, BIR tax compliance, payroll processing, DTI/SEC registration, business permits, and corporate accounting services based in Malabon City, Metro Manila.">
   <meta name="keywords" content="KM Castillo, accounting services Philippines, tax compliance Malabon, BIR filing, DTI registration, SEC registration, business permit, Philippine bookkeeping">
   
-  <!-- Open Graph / Facebook -->
-  <meta property="og:type" content="business.business">
+  <!-- Open Graph / Social Preview -->
+  <meta property="og:type" content="website">
   <meta property="og:title" content="<?php echo SITE_NAME; ?>">
   <meta property="og:description" content="<?php echo SITE_TAGLINE; ?>">
   <meta property="og:url" content="<?php echo SITE_URL; ?>">
-  <meta property="og:image" content="assets/images/KenBanner_white-2-1024x420.webp">
+  <meta property="og:image" content="<?php echo rtrim(SITE_URL, '/'); ?>/assets/images/KenBanner_white-2-1024x420.webp">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="<?php echo SITE_NAME; ?>">
+  <meta name="twitter:description" content="<?php echo SITE_TAGLINE; ?>">
+  <meta name="twitter:image" content="<?php echo rtrim(SITE_URL, '/'); ?>/assets/images/KenBanner_white-2-1024x420.webp">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="assets/images/cropped-km-castillo-logo.png">

@@ -19,7 +19,7 @@ Options -Indexes
     </IfModule>
 </FilesMatch>
 
-# 3b. Explicitly Allow Web App Manifests (PWA & Desktop Software Icons)
+# 3b. Explicitly Allow Web App Manifests & robots.txt
 <Files "manifest.json">
     <IfModule mod_authz_core.c>
         Require all granted
@@ -32,6 +32,32 @@ Options -Indexes
         AddType application/manifest+json .json
     </IfModule>
 </Files>
+<Files "robots.txt">
+    <IfModule mod_authz_core.c>
+        Require all granted
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Allow from all
+    </IfModule>
+</Files>
+
+# 3c. Custom 404 Page
+ErrorDocument 404 /404.php
+
+# 3d. Load Speed — Gzip Compression & Browser Caching
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/html text/plain text/xml text/css text/javascript application/javascript application/json image/svg+xml
+</IfModule>
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType image/webp "access plus 6 months"
+    ExpiresByType image/png "access plus 6 months"
+    ExpiresByType image/jpeg "access plus 6 months"
+    ExpiresByType image/svg+xml "access plus 6 months"
+    ExpiresByType text/css "access plus 1 month"
+    ExpiresByType application/javascript "access plus 1 month"
+</IfModule>
 
 # 4. Security Headers
 <IfModule mod_headers.c>
@@ -45,6 +71,12 @@ Options -Indexes
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
+    # Force HTTPS on production (skip localhost / 127.0.0.1 for local dev)
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+    RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1)(:\d+)?$ [NC]
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+
     # Block Common Malicious Query String Injections
     RewriteCond %{QUERY_STRING} (<|%3C).*script.*(>|%3E) [NC,OR]
     RewriteCond %{QUERY_STRING} GLOBALS(=|\[|\%[0-9A-Z]{0,2}) [OR]
@@ -52,8 +84,10 @@ Options -Indexes
     RewriteCond %{QUERY_STRING} (union.*select|concat.*\(|information_schema|benchmark\(|sleep\() [NC]
     RewriteRule .* - [F,L]
 
-    # Clean URL routing for login and download_page
+    # Clean URL routing for login, legal pages, and download_page
     RewriteRule ^login/?$ "login.php" [L,QSA]
+    RewriteRule ^privacy-policy/?$ "privacy-policy.php" [L,QSA]
+    RewriteRule ^terms/?$ "terms.php" [L,QSA]
     RewriteRule ^download_page/?$ "KMC Website/download_page/index.php" [L,QSA]
 
     # Seamless Compatibility for Existing Installed Android APK & iPhone Web Clips

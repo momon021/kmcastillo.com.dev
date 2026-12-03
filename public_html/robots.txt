@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Allow: /privacy-policy
+Allow: /terms
+Disallow: /KMC_ECO_System/
+Disallow: /Inventory System/
+Disallow: /login.php
+Disallow: /login_dispatch.php
+
+Sitemap: https://kmcastillo.com/sitemap.xml

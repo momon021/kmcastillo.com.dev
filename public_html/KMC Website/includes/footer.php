@@ -176,6 +176,17 @@ require_once __DIR__ . '/config.php';
     </div>
   </div>
 
+  <!-- Lightweight Cookie & Privacy Notice Banner -->
+  <div id="kmcCookieBanner" role="region" aria-label="Cookie Notice" style="display:none;position:fixed;left:16px;right:16px;bottom:16px;max-width:720px;margin:0 auto;background:#0B132B;color:#e2e8f0;border:1px solid rgba(255,255,255,.15);border-radius:12px;padding:13px 16px;box-shadow:0 16px 40px rgba(0,0,0,.35);z-index:9998;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12.5px;">
+    <div style="flex:1;min-width:220px;line-height:1.45;">
+      We use essential cookies to keep this site secure and improve your experience. View our <a href="/privacy-policy" style="color:#93c5fd;font-weight:700;text-decoration:underline;">Privacy Policy</a> and <a href="/terms" style="color:#93c5fd;font-weight:700;text-decoration:underline;">Terms of Service</a>.
+    </div>
+    <button type="button" onclick="try{localStorage.setItem('kmc_cookie_ok','1');}catch(e){}document.getElementById('kmcCookieBanner').style.display='none';" style="background:#1d4ed8;color:#fff;border:0;border-radius:8px;padding:8px 15px;font-weight:700;font-size:12px;cursor:pointer;white-space:nowrap;">Accept</button>
+  </div>
+  <script>
+    (function(){try{if(!localStorage.getItem('kmc_cookie_ok')){var b=document.getElementById('kmcCookieBanner');if(b)b.style.display='flex';}}catch(e){}})();
+  </script>
+
   <!-- Core JavaScript -->
   <script src="assets/js/main.js?v=<?php echo @filemtime(__DIR__ . '/../assets/js/main.js') ?: time(); ?>"></script>
   <script defer src="/KMC_ECO_System/shared/kmc_telemetry.js"></script>

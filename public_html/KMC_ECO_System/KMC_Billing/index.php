@@ -114,6 +114,8 @@ $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>KMC Billing &amp; Statement of Account Portal</title>
+<meta name="description" content="KMC Ecosystem Billing Portal for Statements of Account, recurring retainer schedules, and billing reports.">
+<link rel="icon" type="image/png" href="../../KMC%20Website/assets/images/cropped-km-castillo-logo.png">
 <style>
   :root {
     --navy:#0B132B; --navy2:#132042; --blue:#1d4ed8; --sky:#0284c7; --teal:#0d9488;
@@ -278,6 +280,47 @@ $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <span class="control-pill">🔒 Billing-Only Control · Stops at SOA Issuance</span>
+        <?php
+          $billNotifs = [];
+          if ($unbilledCount > 0) {
+              $billNotifs[] = ['lvl' => 'warn', 'title' => "{$unbilledCount} Unbilled Engagement(s) Waiting", 'msg' => 'Total ₱' . number_format($unbilledTotal, 2) . ' queued for SOA issuance.', 'view' => 'view-queue'];
+          }
+          $unsentIssued = count(array_filter($billings, fn($x) => (string)$x['payment_status'] === 'SOA Issued' && empty($x['soa_sent_at'])));
+          if ($unsentIssued > 0) {
+              $billNotifs[] = ['lvl' => 'info', 'title' => "{$unsentIssued} Issued SOA(s) Not Yet Emailed", 'msg' => 'Send statements to clients so Collection can follow up.', 'view' => 'view-queue'];
+          }
+          $next7Str = date('Y-m-d', strtotime('+7 days'));
+          $dueSoonRet = array_filter($futureProj['items'], fn($fi) => (string)$fi['billing_date'] <= $next7Str);
+          if (count($dueSoonRet) > 0) {
+              $billNotifs[] = ['lvl' => 'info', 'title' => count($dueSoonRet) . ' Retainer(s) Due Within 7 Days', 'msg' => 'Upcoming scheduled billing cycles — ₱' . number_format(array_sum(array_column($dueSoonRet, 'amount')), 2) . '.', 'view' => 'view-recurring'];
+          }
+          if ($pendingAdjCount > 0) {
+              $billNotifs[] = ['lvl' => 'danger', 'title' => "{$pendingAdjCount} Pending Billing Adjustment(s)", 'msg' => 'Credit/Debit memo request(s) awaiting Owner / Admin approval.', 'view' => 'view-adjustments'];
+          }
+        ?>
+        <div style="position:relative;">
+          <button type="button" class="btn btn-ghost btn-sm" onclick="var p=document.getElementById('billNotifPanel');p.style.display=(p.style.display==='block'?'none':'block');" style="position:relative;padding:7px 11px;" title="Intelligent Billing Alerts">
+            🔔 Alerts <?php if (count($billNotifs) > 0): ?><span style="background:#dc2626;color:#fff;font-size:10px;font-weight:800;padding:1px 6px;border-radius:999px;margin-left:4px;"><?= count($billNotifs) ?></span><?php endif; ?>
+          </button>
+          <div id="billNotifPanel" style="display:none;position:absolute;right:0;top:calc(100% + 6px);width:340px;background:#fff;border:1px solid #cbd5e1;border-radius:12px;box-shadow:0 16px 40px rgba(15,23,42,.18);z-index:300;overflow:hidden;">
+            <div style="background:#0B132B;color:#fff;padding:11px 14px;font-size:12.5px;font-weight:800;display:flex;justify-content:space-between;align-items:center;">
+              <span>🔔 Intelligent Billing Alerts</span>
+              <button type="button" onclick="document.getElementById('billNotifPanel').style.display='none'" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:16px;">&times;</button>
+            </div>
+            <div style="max-height:320px;overflow-y:auto;">
+              <?php if (empty($billNotifs)): ?>
+                <div style="padding:18px;text-align:center;font-size:12.5px;color:#64748b;">All caught up! No urgent billing alerts.</div>
+              <?php else: foreach ($billNotifs as $bn):
+                $bc = $bn['lvl'] === 'danger' ? '#dc2626' : ($bn['lvl'] === 'warn' ? '#d97706' : '#0284c7');
+              ?>
+                <div onclick="document.getElementById('billNotifPanel').style.display='none';switchView('<?= $bn['view'] ?>');" style="padding:11px 14px;border-bottom:1px solid #f1f5f9;border-left:4px solid <?= $bc ?>;cursor:pointer;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='#fff'">
+                  <div style="font-size:12.5px;font-weight:800;color:#0f172a;"><?= ops_e($bn['title']) ?></div>
+                  <div style="font-size:11.5px;color:#475569;margin-top:2px;"><?= ops_e($bn['msg']) ?></div>
+                </div>
+              <?php endforeach; endif; ?>
+            </div>
+          </div>
+        </div>
         <button type="button" class="btn btn-teal btn-sm" onclick="runRecurringNow()">🔁 Run Due Retainers</button>
         <button type="button" class="btn btn-primary btn-sm" onclick="openManualSoaModal()">+ Create Billing / SOA</button>
       </div>

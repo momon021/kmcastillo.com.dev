@@ -172,6 +172,8 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>KMC Collection &amp; Accounts Receivable Portal</title>
+<meta name="description" content="KMC Ecosystem Collection Portal for payment verification, Official Receipts, Promises to Pay, AR aging, and monthly collectible reports.">
+<link rel="icon" type="image/png" href="../../KMC%20Website/assets/images/cropped-km-castillo-logo.png">
 <style>
   :root {
     --navy:#0B132B; --teal:#0d9488; --teal2:#0f766e; --blue:#1d4ed8; --sky:#0284c7;
@@ -350,6 +352,53 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <span class="control-pill">🏦 Authorized Payment Verification Only</span>
+        <?php
+          $colNotifs = [];
+          $crit60Cnt = $aging['d61_90']['cnt'] + $aging['over90']['cnt'];
+          $crit60Amt = $aging['d61_90']['amt'] + $aging['over90']['amt'];
+          if ($crit60Cnt > 0) {
+              $colNotifs[] = ['lvl' => 'danger', 'title' => "{$crit60Cnt} Critical Overdue Invoice(s) (60+ Days)", 'msg' => '₱' . number_format($crit60Amt, 2) . ' past 60 days — prioritize collection follow-up.', 'view' => 'view-register'];
+          }
+          $over1_60Cnt = $aging['d1_30']['cnt'] + $aging['d31_60']['cnt'];
+          $over1_60Amt = $aging['d1_30']['amt'] + $aging['d31_60']['amt'];
+          if ($over1_60Cnt > 0) {
+              $colNotifs[] = ['lvl' => 'warn', 'title' => "{$over1_60Cnt} Overdue Receivable(s) (1–60 Days)", 'msg' => '₱' . number_format($over1_60Amt, 2) . ' awaiting payment verification.', 'view' => 'view-register'];
+          }
+          $duePtpCnt = count(array_filter($followups, fn($f) => (string)$f['status'] === 'Open' && !empty($f['ptp_date']) && (string)$f['ptp_date'] <= $todayStr));
+          if ($duePtpCnt > 0) {
+              $colNotifs[] = ['lvl' => 'danger', 'title' => "{$duePtpCnt} Promise(s) to Pay Due / Overdue", 'msg' => 'Follow up with client or verify if deposit arrived.', 'view' => 'view-followups'];
+          }
+          $readyDispatchCnt = count(array_filter($issuedBillings, fn($x) => (int)$x['stage_no'] < 8 && ((float)$x['amount_paid'] > 0 || !empty($x['dp_waived']))));
+          if ($readyDispatchCnt > 0) {
+              $colNotifs[] = ['lvl' => 'info', 'title' => "{$readyDispatchCnt} Paid Engagement(s) Ready for Ops Dispatch", 'msg' => 'Click Dispatch Ops in Collection Register to hand off.', 'view' => 'view-register'];
+          }
+          if ($pendingSpCount > 0) {
+              $colNotifs[] = ['lvl' => 'warn', 'title' => "{$pendingSpCount} Pending Special Case Clearance(s)", 'msg' => 'Proceed-without-DP request(s) awaiting Owner / Admin.', 'view' => 'view-special'];
+          }
+        ?>
+        <div style="position:relative;">
+          <button type="button" class="btn btn-ghost btn-sm" onclick="var p=document.getElementById('colNotifPanel');p.style.display=(p.style.display==='block'?'none':'block');" style="position:relative;padding:7px 11px;" title="Intelligent Collection Alerts">
+            🔔 Alerts <?php if (count($colNotifs) > 0): ?><span style="background:#dc2626;color:#fff;font-size:10px;font-weight:800;padding:1px 6px;border-radius:999px;margin-left:4px;"><?= count($colNotifs) ?></span><?php endif; ?>
+          </button>
+          <div id="colNotifPanel" style="display:none;position:absolute;right:0;top:calc(100% + 6px);width:350px;background:#fff;border:1px solid #cbd5e1;border-radius:12px;box-shadow:0 16px 40px rgba(15,23,42,.18);z-index:300;overflow:hidden;">
+            <div style="background:#0B132B;color:#fff;padding:11px 14px;font-size:12.5px;font-weight:800;display:flex;justify-content:space-between;align-items:center;">
+              <span>🔔 Intelligent Collection Alerts</span>
+              <button type="button" onclick="document.getElementById('colNotifPanel').style.display='none'" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:16px;">&times;</button>
+            </div>
+            <div style="max-height:320px;overflow-y:auto;">
+              <?php if (empty($colNotifs)): ?>
+                <div style="padding:18px;text-align:center;font-size:12.5px;color:#64748b;">All caught up! No overdue AR or PTP alerts.</div>
+              <?php else: foreach ($colNotifs as $cn):
+                $bc = $cn['lvl'] === 'danger' ? '#dc2626' : ($cn['lvl'] === 'warn' ? '#d97706' : '#0d9488');
+              ?>
+                <div onclick="document.getElementById('colNotifPanel').style.display='none';switchView('<?= $cn['view'] ?>');" style="padding:11px 14px;border-bottom:1px solid #f1f5f9;border-left:4px solid <?= $bc ?>;cursor:pointer;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='#fff'">
+                  <div style="font-size:12.5px;font-weight:800;color:#0f172a;"><?= ops_e($cn['title']) ?></div>
+                  <div style="font-size:11.5px;color:#475569;margin-top:2px;"><?= ops_e($cn['msg']) ?></div>
+                </div>
+              <?php endforeach; endif; ?>
+            </div>
+          </div>
+        </div>
         <a class="btn btn-ghost btn-sm" href="collection_api.php?action=export_monthly_collectibles_csv">⬇ Monthly Report CSV</a>
         <a class="btn btn-ghost btn-sm" href="collection_api.php?action=export_aging_csv">⬇ AR Aging CSV</a>
       </div>

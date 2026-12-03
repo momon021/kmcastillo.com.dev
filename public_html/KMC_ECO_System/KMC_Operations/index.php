@@ -1227,9 +1227,9 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
                       <?php endif; ?>
                     </div>
                     <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-                      <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="openClient360(<?=$cid?>)">360° Profile</button>
+                      <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="openClient360(<?=$cid?>)">360° Profile</button>
                       <button type="button" class="ops-btn ops-btn-primary ops-btn-sm" onclick="openDocModalForClient(<?=$cid?>)">+ Upload</button>
-                      <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="var b=document.getElementById('clDocsBody_<?=$cid?>');if(b)b.style.display=(b.style.display==='none'?'block':'none');">Files (<?=count($cDocs)?>) ▾</button>
+                      <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="var b=document.getElementById('clDocsBody_<?=$cid?>');if(b)b.style.display=(b.style.display==='none'?'block':'none');">Files (<?=count($cDocs)?>) ▾</button>
                     </div>
                   </div>
 

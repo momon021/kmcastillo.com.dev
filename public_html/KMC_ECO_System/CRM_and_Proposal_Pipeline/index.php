@@ -3594,10 +3594,62 @@ function kmc_mkt_status_badge(string $status): string {
           <input type="hidden" name="mkt_action" value="create_proposal">
           <input type="hidden" name="return_tab" value="view-approval-center">
 
-          <div class="form-grid" style="margin-bottom:16px;">
-            <div class="f-group">
-              <label>Select Client *</label>
-              <select name="client_id" id="genClientId" required onchange="onGenClientChange(this)">
+          <?php
+            // Pre-index existing proposals per client for intelligent duplicate/context alerts
+            $propsByClient = [];
+            foreach (($store['proposals'] ?? []) as $prItem) {
+                $kId = (string)($prItem['client_id'] ?? '');
+                $kNm = strtolower(trim((string)($prItem['client_name'] ?? '')));
+                $summaryItem = [
+                    'ref'    => (string)($prItem['ref_no'] ?? ''),
+                    'status' => (string)($prItem['status'] ?? ''),
+                    'pf'     => (float)($prItem['final_pf'] ?? 0),
+                    'scope'  => (string)($prItem['scope_summary'] ?? ''),
+                ];
+                if ($kId !== '') $propsByClient[$kId][] = $summaryItem;
+                if ($kNm !== '') $propsByClient['name:' . $kNm][] = $summaryItem;
+            }
+            $smartClientsPayload = [];
+            foreach ($store['clients'] as $c) {
+                $cidStr = (string)($c['id'] ?? '');
+                $cName  = (string)($c['company_name'] ?? '');
+                $cCtLow = strtolower((string)($c['contract_type'] ?? ''));
+                $cNatDef = (strpos($cCtLow, 'audit') !== false)
+                    ? 'Audit'
+                    : ((strpos($cCtLow, 'month') !== false) ? 'Monthly' : 'Tax Department (includes LOA and SEC)');
+                $cProps = $propsByClient[$cidStr] ?? ($propsByClient['name:' . strtolower(trim($cName))] ?? []);
+                $activeProps = array_values(array_filter($cProps, fn($x) => !in_array(strtolower($x['status']), ['declined', 'engaged'], true)));
+                $smartClientsPayload[$cidStr] = [
+                    'id'          => $cidStr,
+                    'name'        => $cName,
+                    'email'       => (string)($c['email'] ?? ''),
+                    'tin'         => (string)($c['tin'] ?? ''),
+                    'btype'       => (string)($c['business_type'] ?? 'Corporation'),
+                    'vat'         => (string)($c['vat_status'] ?? 'VAT'),
+                    'status'      => (string)($c['status'] ?? 'New Lead'),
+                    'nature'      => $cNatDef,
+                    'spec'        => (string)($c['assigned_specialist'] ?? $c['specialist_assigned'] ?? ''),
+                    'prop_count'  => count($cProps),
+                    'active_refs' => array_slice($activeProps, 0, 3),
+                ];
+            }
+          ?>
+          <div class="form-grid" style="margin-bottom:12px;">
+            <div class="f-group" style="position:relative;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                <label style="margin:0;">Select Client *</label>
+                <a href="#" onclick="event.preventDefault();switchMktTab('view-inquiries');" style="font-size:11px;font-weight:700;color:#1d4ed8;text-decoration:none;">+ New Client</a>
+              </div>
+              <div style="position:relative;">
+                <span style="position:absolute;left:10px;top:50%;transform:translateY(-50%);font-size:12px;color:#64748b;pointer-events:none;">🔍</span>
+                <input type="text" id="genClientSearch" autocomplete="off" placeholder="Search client name, ID, TIN, or email..."
+                  onfocus="openSmartClientList()" oninput="renderSmartClientList(this.value)"
+                  style="width:100%;padding:8px 30px 8px 30px;border:1.5px solid #93c5fd;border-radius:8px;font-size:13px;font-weight:600;background:#fff;box-sizing:border-box;">
+                <button type="button" onclick="clearSmartClientSearch()" title="Clear search"
+                  style="position:absolute;right:8px;top:50%;transform:translateY(-50%);border:none;background:none;color:#94a3b8;cursor:pointer;font-size:14px;padding:0 4px;">&times;</button>
+                <div id="genClientDropdown" style="display:none;position:absolute;left:0;right:0;top:calc(100% + 4px);max-height:260px;overflow-y:auto;background:#fff;border:1.5px solid #93c5fd;border-radius:10px;box-shadow:0 12px 30px rgba(15,23,42,0.16);z-index:250;"></div>
+              </div>
+              <select name="client_id" id="genClientId" required onchange="onGenClientChange(this);updateSmartClientBar();" style="display:none;">
                 <?php foreach ($store['clients'] as $c):
                   $cCtLow = strtolower((string)($c['contract_type'] ?? ''));
                   $cNatDef = (strpos($cCtLow, 'audit') !== false)
@@ -3630,6 +3682,20 @@ function kmc_mkt_status_badge(string $status): string {
               </select>
             </div>
 
+            <!-- Intelligent Client Context & Duplicate Proposal Guard -->
+            <div id="smartClientContextBar" style="grid-column:1 / -1;display:none;background:#f8fafc;border:1px solid #cbd5e1;border-left:4px solid #1d4ed8;border-radius:10px;padding:10px 14px;font-size:12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <b id="scCtxName" style="color:#0f172a;font-size:13px;"></b>
+                  <span id="scCtxId" style="font-size:11px;font-weight:700;color:#1d4ed8;background:#eff6ff;padding:2px 8px;border-radius:999px;"></span>
+                  <span id="scCtxStatus" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;"></span>
+                  <span id="scCtxMeta" style="color:#475569;"></span>
+                </div>
+                <div id="scCtxEmailWrap" style="font-size:11.5px;color:#334155;"></div>
+              </div>
+              <div id="scCtxDupWarn" style="display:none;margin-top:8px;padding:7px 10px;background:#fffbeb;border:1px solid #fcd34d;border-radius:7px;color:#92400e;font-size:11.5px;font-weight:600;"></div>
+            </div>
+
             <div class="f-group" style="grid-column: 1 / -1;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
                 <label style="margin:0;">Specific Contract / Proposal Type * <span style="font-weight:500;color:#64748b;text-transform:none;">(Select one or multiple — updates automatically with Nature of Proposal)</span></label>
@@ -3639,6 +3705,115 @@ function kmc_mkt_status_badge(string $status): string {
               <div id="genContractTypesBox" style="display:flex;flex-wrap:wrap;gap:8px;padding:10px 12px;background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:10px;"></div>
             </div>
           </div>
+
+          <script>
+            window.__SMART_CLIENTS = <?= json_encode($smartClientsPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
+
+            function openSmartClientList() {
+              const inp = document.getElementById('genClientSearch');
+              renderSmartClientList(inp ? inp.value : '');
+              const dd = document.getElementById('genClientDropdown');
+              if (dd) dd.style.display = 'block';
+            }
+
+            function clearSmartClientSearch() {
+              const inp = document.getElementById('genClientSearch');
+              if (inp) { inp.value = ''; inp.focus(); }
+              renderSmartClientList('');
+              const dd = document.getElementById('genClientDropdown');
+              if (dd) dd.style.display = 'block';
+            }
+
+            function renderSmartClientList(query) {
+              const dd = document.getElementById('genClientDropdown');
+              if (!dd) return;
+              const q = String(query || '').toLowerCase().trim();
+              const all = Object.values(window.__SMART_CLIENTS || {});
+              const matches = all.filter(c => {
+                if (!q) return true;
+                const hay = (c.name + ' ' + c.id + ' ' + c.tin + ' ' + c.email).toLowerCase();
+                return hay.includes(q);
+              }).slice(0, 40);
+
+              if (!matches.length) {
+                dd.innerHTML = '<div style="padding:12px 14px;font-size:12px;color:#64748b;text-align:center;">No matching client found. Click <b>+ New Client</b> above to add one.</div>';
+                return;
+              }
+              const curId = (document.getElementById('genClientId') || {}).value || '';
+              dd.innerHTML = matches.map(c => {
+                const isSel = c.id === curId;
+                const stClr = (c.status || '').toLowerCase() === 'qualified' ? '#166534;background:#dcfce7' : '#92400e;background:#fef3c7';
+                const esc = s => String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+                return '<div onclick="pickSmartClient(\'' + esc(c.id) + '\')" style="padding:9px 12px;cursor:pointer;border-bottom:1px solid #f1f5f9;background:' + (isSel ? '#eff6ff' : '#fff') + ';display:flex;justify-content:space-between;align-items:center;gap:8px;" onmouseover="this.style.background=\'#f8fafc\'" onmouseout="this.style.background=\'' + (isSel ? '#eff6ff' : '#fff') + '\'">' +
+                  '<div style="min-width:0;">' +
+                    '<div style="font-size:12.5px;font-weight:700;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(c.name) + '</div>' +
+                    '<div style="font-size:11px;color:#64748b;">' + esc(c.id) + (c.email ? ' &bull; ' + esc(c.email) : '') + (c.prop_count > 0 ? ' &bull; ' + c.prop_count + ' proposal(s)' : '') + '</div>' +
+                  '</div>' +
+                  '<span style="font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;flex-shrink:0;color:' + stClr + ';">' + esc(c.status || 'Lead') + '</span>' +
+                '</div>';
+              }).join('');
+            }
+
+            function pickSmartClient(cid) {
+              const sel = document.getElementById('genClientId');
+              const dd  = document.getElementById('genClientDropdown');
+              if (sel) {
+                sel.value = cid;
+                if (typeof onGenClientChange === 'function') onGenClientChange(sel);
+              }
+              if (dd) dd.style.display = 'none';
+              updateSmartClientBar();
+            }
+
+            function updateSmartClientBar() {
+              const sel = document.getElementById('genClientId');
+              const inp = document.getElementById('genClientSearch');
+              const bar = document.getElementById('smartClientContextBar');
+              if (!sel || !bar) return;
+              const c = (window.__SMART_CLIENTS || {})[sel.value];
+              if (!c) { bar.style.display = 'none'; return; }
+              if (inp && document.activeElement !== inp) inp.value = c.name;
+              bar.style.display = 'block';
+              document.getElementById('scCtxName').textContent = c.name;
+              document.getElementById('scCtxId').textContent = c.id;
+              const stEl = document.getElementById('scCtxStatus');
+              stEl.textContent = c.status || 'New Lead';
+              const isQual = (c.status || '').toLowerCase() === 'qualified';
+              stEl.style.background = isQual ? '#dcfce7' : '#fef3c7';
+              stEl.style.color = isQual ? '#166534' : '#92400e';
+              document.getElementById('scCtxMeta').textContent = (c.btype || 'Corporation') + ' • ' + (c.vat || 'VAT') + (c.prop_count > 0 ? ' • ' + c.prop_count + ' existing proposal(s)' : ' • First proposal');
+              const emWrap = document.getElementById('scCtxEmailWrap');
+              emWrap.innerHTML = c.email
+                ? '✉️ <b>' + c.email.replace(/</g,'&lt;') + '</b>'
+                : '<span style="color:#dc2626;font-weight:700;">⚠️ No email on file (can add when sending)</span>';
+              const dup = document.getElementById('scCtxDupWarn');
+              if (c.active_refs && c.active_refs.length > 0) {
+                dup.style.display = 'block';
+                dup.innerHTML = '💡 Active proposal(s) already exist for this client: ' + c.active_refs.map(r => '<b>' + r.ref + '</b> (' + r.status + ')').join(', ') + ' — confirm before creating a duplicate.';
+              } else {
+                dup.style.display = 'none';
+              }
+            }
+
+            document.addEventListener('click', function(e) {
+              const dd = document.getElementById('genClientDropdown');
+              const inp = document.getElementById('genClientSearch');
+              if (dd && inp && !dd.contains(e.target) && e.target !== inp) {
+                dd.style.display = 'none';
+              }
+            });
+
+            document.addEventListener('DOMContentLoaded', function() {
+              updateSmartClientBar();
+              const origLaunch = window.launchProposalForClient;
+              if (typeof origLaunch === 'function') {
+                window.launchProposalForClient = function() {
+                  origLaunch.apply(this, arguments);
+                  setTimeout(updateSmartClientBar, 30);
+                };
+              }
+            });
+          </script>
 
           <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:10px;">
             <?php

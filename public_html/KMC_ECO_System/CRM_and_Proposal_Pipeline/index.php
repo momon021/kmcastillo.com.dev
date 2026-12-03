@@ -801,6 +801,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ]);
         }
 
+        // Automatically qualify Client inquiry status when Proposal becomes ENGAGED
+        if ($newStatus === 'Engaged' && $engagedProp) {
+            $engCid  = (string)($engagedProp['client_id'] ?? '');
+            $engName = (string)($engagedProp['client_name'] ?? $clientName);
+            foreach ($store['clients'] as &$clItem) {
+                if (($engCid !== '' && (string)($clItem['id'] ?? '') === $engCid)
+                    || ($engName !== '' && strcasecmp((string)($clItem['company_name'] ?? ''), $engName) === 0)
+                ) {
+                    $clItem['status'] = 'Qualified';
+                    break;
+                }
+            }
+            unset($clItem);
+        }
+
         kmc_mkt_save($store);
 
         // Automated Turnover when Status becomes ENGAGED -> One Engagement ID & One Client Database -> Billing + Operations
@@ -3972,7 +3987,7 @@ function kmc_mkt_status_badge(string $status): string {
             <b style="font-size:13.5px;color:#0f172a;">📝 Record Client Follow-up / Update Proposal Status</b>
             <button type="button" onclick="togglePmFollowupDrawer(false)" style="background:none;border:none;color:#64748b;font-size:18px;cursor:pointer;line-height:1;">&times;</button>
           </div>
-          <form method="post">
+          <form method="post" onsubmit="return confirmEngagementSubmit(this);">
             <input type="hidden" name="mkt_action" value="update_followup">
             <input type="hidden" name="return_tab" value="view-proposal-monitoring">
             <div class="form-grid" style="gap:10px;">
@@ -4168,7 +4183,7 @@ function kmc_mkt_status_badge(string $status): string {
             <!-- Status Update Form -->
             <div style="background:#fff;border:1.5px solid #bfdbfe;border-radius:10px;padding:15px 17px;margin-bottom:16px;">
               <div style="font-weight:800;font-size:13.5px;color:#0f172a;margin-bottom:10px;">🔄 Update Proposal Status &amp; Follow-up</div>
-              <form method="post" id="p360StatusForm">
+              <form method="post" id="p360StatusForm" onsubmit="return confirmEngagementSubmit(this);">
                 <input type="hidden" name="mkt_action" value="update_followup">
                 <input type="hidden" name="return_tab" value="view-proposal-monitoring">
                 <input type="hidden" name="ref_no" id="p360RefInput" value="">
@@ -4178,7 +4193,7 @@ function kmc_mkt_status_badge(string $status): string {
                     <select name="new_status" id="p360StatusSelect" onchange="onP360StatusChange(this.value)" required>
                       <option value="For Follow-up">For Follow-up (Pending Client Decision)</option>
                       <option value="Pending Docs">Pending Docs (Waiting for COR / GIS)</option>
-                      <option value="Engaged" id="p360OptEngaged">Engaged (Auto-Turnover → Billing &amp; Operations)</option>
+                      <option value="Engaged" id="p360OptEngaged">Engaged (Auto-Qualify &amp; Turnover → Billing &amp; Operations)</option>
                       <option value="Declined">Declined / Closed</option>
                     </select>
                   </div>
@@ -4200,8 +4215,23 @@ function kmc_mkt_status_badge(string $status): string {
                   </div>
                 </div>
                 <div id="p360EngagedBanner" style="display:none;margin-top:8px;padding:9px 12px;border-radius:8px;background:#f0fdf4;border:1px solid #86efac;color:#166534;font-size:12px;font-weight:700;">
-                  ⚡ Automated Turnover: Saving as <b>Engaged</b> will immediately sync this single Engagement ID &amp; Client record to <b>Billing</b> (for SOA preparation) and <b>Operations</b> (for team assignment).
+                  ⚡ Automated Turnover: Saving as <b>Engaged</b> will automatically set Client status to <b>Qualified</b> and immediately sync this Engagement &amp; Client record to <b>Billing</b> (for SOA preparation) and <b>Operations</b> (for team assignment).
                 </div>
+                <script>
+                  function confirmEngagementSubmit(form) {
+                    var stEl = form.querySelector('select[name="new_status"]');
+                    if (stEl && stEl.value === 'Engaged') {
+                      return confirm(
+                        'Confirm Client Engagement?\n\n' +
+                        'Proceeding will:\n' +
+                        '• Automatically update Client status to Qualified\n' +
+                        '• Turn over this engagement to Billing & Operations\n\n' +
+                        'Are you sure you want to proceed?'
+                      );
+                    }
+                    return true;
+                  }
+                </script>
                 <div id="p360ApprovalWarn" style="display:none;margin-top:8px;padding:9px 12px;border-radius:8px;background:#fffbeb;border:1px solid #fcd34d;color:#92400e;font-size:12px;font-weight:700;">
                   ⚠️ This proposal is still awaiting Admin approval. It must be approved in the Approval Center before it can be marked <b>Engaged</b>.
                 </div>

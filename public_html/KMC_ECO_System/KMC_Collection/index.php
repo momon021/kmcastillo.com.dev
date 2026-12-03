@@ -1037,6 +1037,44 @@ function filterColTable() {
     tr.style.display = (okQ && okB && okS) ? '' : 'none';
   });
 }
+
+// Preserve active tab across live auto-sync reloads
+const _origColSwitch = switchView;
+switchView = function(id) {
+  _origColSwitch(id);
+  try { history.replaceState(null, '', '#' + id); } catch (e) {}
+};
+if (location.hash && document.getElementById(location.hash.slice(1))) {
+  _origColSwitch(location.hash.slice(1));
+}
+
+// On-The-Fly Live Auto-Sync (no manual refresh required)
+let _colLiveHash = null;
+async function checkLiveCollectionUpdates() {
+  if (document.hidden) return;
+  try {
+    const res = await fetch('collection_api.php?action=live_heartbeat', { cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data || !data.ok || !data.hash) return;
+    if (_colLiveHash === null) { _colLiveHash = data.hash; return; }
+    if (data.hash !== _colLiveHash) {
+      _colLiveHash = data.hash;
+      const hasOpenModal = !!document.querySelector('.modal-bg.open');
+      const activeTag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
+      const isTyping = (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select');
+      if (!hasOpenModal && !isTyping) {
+        showToast('🔄 New issued SOA / payment update detected — syncing...', true);
+        setTimeout(() => location.reload(), 450);
+      } else {
+        showToast('🔄 New collection queue update arrived — close modal to refresh.', true);
+      }
+    }
+  } catch (e) {}
+}
+checkLiveCollectionUpdates();
+setInterval(checkLiveCollectionUpdates, 12000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkLiveCollectionUpdates(); });
 </script>
 </body>
 </html>

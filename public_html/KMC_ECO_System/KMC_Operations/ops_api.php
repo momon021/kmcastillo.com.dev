@@ -8,6 +8,16 @@ $pdo = ops_db();
 
 $action = (string)($_REQUEST['action'] ?? '');
 
+// Live Heartbeat for On-The-Fly Queue Updates (no manual refresh needed)
+if ($action === 'live_heartbeat') {
+    $st = $pdo->query("SELECT COUNT(*) AS cnt, COALESCE(SUM(stage_no),0) AS stsum, COALESCE(MAX(updated_at),'') AS mx FROM ops_engagements")->fetch(PDO::FETCH_ASSOC);
+    $ap = (int)$pdo->query("SELECT COUNT(*) FROM ops_approvals WHERE status='Pending'")->fetchColumn();
+    $sig = md5(($st['cnt'] ?? 0) . '|' . ($st['stsum'] ?? 0) . '|' . ($st['mx'] ?? '') . '|' . $ap);
+    header('Content-Type: application/json; charset=UTF-8');
+    echo json_encode(['ok' => true, 'hash' => $sig, 'engagements' => (int)($st['cnt'] ?? 0), 'pending_approvals' => $ap]);
+    exit;
+}
+
 // CSV Report Export (GET)
 if ($action === 'export_report_csv') {
     $type = (string)($_GET['type'] ?? 'engagements');

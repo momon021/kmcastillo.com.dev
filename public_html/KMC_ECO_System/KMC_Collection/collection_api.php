@@ -44,6 +44,16 @@ if (in_array($action, $billingOnlyActions, true)) {
     exit;
 }
 
+// Live Heartbeat for On-The-Fly Queue Updates (no manual refresh needed)
+if ($action === 'live_heartbeat') {
+    $st = $pdo->query("SELECT COUNT(*) AS cnt, COALESCE(SUM(amount_paid),0) AS pd, COALESCE(MAX(updated_at),'') AS mx FROM ops_billing_ledger WHERE payment_status NOT IN ('Unbilled','Queued for Billing','')")->fetch(PDO::FETCH_ASSOC);
+    $ptpCnt = (int)$pdo->query("SELECT COUNT(*) FROM collection_followups")->fetchColumn();
+    $sig = md5(($st['cnt'] ?? 0) . '|' . ($st['pd'] ?? 0) . '|' . ($st['mx'] ?? '') . '|' . $ptpCnt);
+    header('Content-Type: application/json; charset=UTF-8');
+    echo json_encode(['ok' => true, 'hash' => $sig, 'issued' => (int)($st['cnt'] ?? 0)]);
+    exit;
+}
+
 // CSV Export 1: Verified Payments & Official Receipts
 if ($action === 'export_collections_csv') {
     header('Content-Type: text/csv; charset=UTF-8');

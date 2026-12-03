@@ -1453,4 +1453,32 @@
     const sInp = document.getElementById('opsGlobalSearch');
     if (sInp) sInp.placeholder = SEARCH_HINTS['view-dashboard'];
   }
+
+  // On-The-Fly Live Auto-Sync for KMC Operations (no manual refresh needed)
+  let _opsLiveHash = null;
+  async function checkLiveOpsUpdates() {
+    if (document.hidden) return;
+    try {
+      const res = await fetch('ops_api.php?action=live_heartbeat', { cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data || !data.ok || !data.hash) return;
+      if (_opsLiveHash === null) { _opsLiveHash = data.hash; return; }
+      if (data.hash !== _opsLiveHash) {
+        _opsLiveHash = data.hash;
+        const hasOpenModal = !!document.querySelector('.ops-modal-bg.open, .modal-bg.open');
+        const activeTag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
+        const isTyping = (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select');
+        if (!hasOpenModal && !isTyping) {
+          if (typeof toast === 'function') toast('🔄 New operations queue update detected — syncing...', true);
+          setTimeout(() => location.reload(), 450);
+        } else if (typeof toast === 'function') {
+          toast('🔄 New operations update arrived — close modal to refresh.', true);
+        }
+      }
+    } catch (e) {}
+  }
+  checkLiveOpsUpdates();
+  setInterval(checkLiveOpsUpdates, 12000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkLiveOpsUpdates(); });
 })();

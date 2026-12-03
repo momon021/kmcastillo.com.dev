@@ -21,6 +21,18 @@ if (in_array($action, $collectionOnlyActions, true)) {
     exit;
 }
 
+// Live Heartbeat for On-The-Fly Queue Updates (no manual refresh needed)
+if ($action === 'live_heartbeat') {
+    ops_sync_external_portals($pdo, $me);
+    ops_sync_recurring_billings($pdo, $me);
+    $st = $pdo->query("SELECT COUNT(*) AS cnt, COALESCE(SUM(total_fee + COALESCE(adjustment_amount,0)),0) AS tot, COALESCE(MAX(updated_at),'') AS mx, SUM(CASE WHEN payment_status IN ('Unbilled','Queued for Billing','') THEN 1 ELSE 0 END) AS unb FROM ops_billing_ledger")->fetch(PDO::FETCH_ASSOC);
+    $adjCnt = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHERE status='Pending'")->fetchColumn();
+    $sig = md5(($st['cnt'] ?? 0) . '|' . ($st['tot'] ?? 0) . '|' . ($st['mx'] ?? '') . '|' . ($st['unb'] ?? 0) . '|' . $adjCnt);
+    header('Content-Type: application/json; charset=UTF-8');
+    echo json_encode(['ok' => true, 'hash' => $sig, 'unbilled' => (int)($st['unb'] ?? 0), 'total' => (int)($st['cnt'] ?? 0)]);
+    exit;
+}
+
 // CSV Export: Billing / SOA Register
 if ($action === 'export_soa_register_csv') {
     header('Content-Type: text/csv; charset=UTF-8');

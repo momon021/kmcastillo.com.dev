@@ -1227,6 +1227,44 @@ function filterRecTable() {
     tr.style.display = (okQ && okF) ? '' : 'none';
   });
 }
+
+// Preserve active tab across live auto-sync reloads
+const _origSwitchView = switchView;
+switchView = function(id) {
+  _origSwitchView(id);
+  try { history.replaceState(null, '', '#' + id); } catch (e) {}
+};
+if (location.hash && document.getElementById(location.hash.slice(1))) {
+  _origSwitchView(location.hash.slice(1));
+}
+
+// On-The-Fly Live Auto-Sync (no manual refresh required)
+let _liveHash = null;
+async function checkLiveBillingUpdates() {
+  if (document.hidden) return;
+  try {
+    const res = await fetch('billing_api.php?action=live_heartbeat', { cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data || !data.ok || !data.hash) return;
+    if (_liveHash === null) { _liveHash = data.hash; return; }
+    if (data.hash !== _liveHash) {
+      _liveHash = data.hash;
+      const hasOpenModal = !!document.querySelector('.modal-bg.open');
+      const activeTag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
+      const isTyping = (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select');
+      if (!hasOpenModal && !isTyping) {
+        showToast('🔄 New billing queue update detected — syncing...', true);
+        setTimeout(() => location.reload(), 450);
+      } else {
+        showToast('🔄 New billing queue item arrived — close modal to refresh.', true);
+      }
+    }
+  } catch (e) {}
+}
+checkLiveBillingUpdates();
+setInterval(checkLiveBillingUpdates, 12000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkLiveBillingUpdates(); });
 </script>
 </body>
 </html>

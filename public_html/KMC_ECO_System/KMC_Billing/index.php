@@ -116,29 +116,35 @@ $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status
 <title>KMC Billing &amp; Statement of Account Portal</title>
 <style>
   :root {
-    --navy:#0B132B; --navy2:#132042; --blue:#1d4ed8; --sky:#0284c7; --teal:#0d9488;
-    --green:#16a34a; --amber:#d97706; --red:#dc2626; --slate:#475569; --muted:#64748b;
-    --bg:#f1f5f9; --card:#ffffff; --border:#e2e8f0;
+    --navy:#0B132B; --navy2:#132042; --blue:#1D4ED8; --sky:#0284c7; --teal:#0d9488;
+    --green:#16a34a; --amber:#F59E0B; --red:#dc2626; --slate:#475569; --muted:#64748b;
+    --bg:#f4f6fa; --card:#ffffff; --border:#e2e8f0;
   }
-  * { box-sizing:border-box; }
-  body { margin:0; font-family:'Segoe UI',system-ui,-apple-system,sans-serif; background:var(--bg); color:#0f172a; }
+  * { box-sizing:border-box; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif; }
+  body { margin:0; background:var(--bg); color:#1e293b; -webkit-font-smoothing:antialiased; overflow-x:hidden; }
   .layout { display:flex; min-height:100vh; }
-  .sidebar { width:260px; background:var(--navy); color:#e2e8f0; display:flex; flex-direction:column; flex-shrink:0; position:sticky; top:0; height:100vh; overflow-y:auto; scrollbar-width:thin; scrollbar-color:rgba(148,163,184,.28) transparent; }
+  .sidebar { width:255px; background:var(--navy); color:#E2E8F0; display:flex; flex-direction:column; flex-shrink:0; position:sticky; top:0; height:100vh; overflow-y:auto; padding:18px 14px 14px; border-right:1px solid rgba(255,255,255,.08); box-shadow:2px 0 16px rgba(0,0,0,.18); scrollbar-width:thin; scrollbar-color:rgba(148,163,184,.28) transparent; }
   .sidebar::-webkit-scrollbar { width:5px; }
   .sidebar::-webkit-scrollbar-track { background:transparent; }
   .sidebar::-webkit-scrollbar-thumb { background:rgba(148,163,184,.28); border-radius:999px; }
-  .sb-brand { padding:18px 18px 14px; border-bottom:1px solid rgba(255,255,255,.08); }
-  .sb-brand h1 { margin:0; font-size:16px; font-weight:800; color:#fff; letter-spacing:.2px; }
-  .sb-brand .sub { font-size:11px; color:#93c5fd; margin-top:3px; font-weight:600; }
-  .sb-sec { padding:14px 16px 6px; font-size:10px; font-weight:800; letter-spacing:.9px; text-transform:uppercase; color:#64748b; }
-  .nav-btn { display:flex; align-items:center; justify-content:space-between; width:calc(100% - 20px); margin:2px 10px; padding:10px 12px; border:0; border-radius:9px; background:transparent; color:#cbd5e1; font-size:13px; font-weight:600; cursor:pointer; text-align:left; text-decoration:none; transition:.15s; }
-  .nav-btn:hover { background:rgba(255,255,255,.08); color:#fff; }
-  .nav-btn.active { background:var(--blue); color:#fff; box-shadow:0 6px 16px rgba(29,78,216,.35); }
+  .sb-brand { display:flex; align-items:center; gap:11px; padding:6px 6px 16px; border-bottom:1px solid rgba(255,255,255,.08); margin-bottom:14px; text-decoration:none; }
+  .sb-brand img { height:42px; width:auto; object-fit:contain; flex-shrink:0; }
+  .sb-brand .u-title { font-size:14px; font-weight:800; letter-spacing:.4px; color:#fff; line-height:1.15; }
+  .sb-brand .u-mod { font-size:11px; font-weight:800; letter-spacing:.6px; color:#F59E0B; text-transform:uppercase; margin-top:2px; display:block; }
+  .sb-brand .u-sub { font-size:10px; font-weight:500; color:#94a3b8; display:block; margin-top:1px; }
+  .sb-sec { padding:14px 10px 6px; font-size:10.5px; font-weight:800; letter-spacing:.8px; text-transform:uppercase; color:#94a3b8; }
+  .nav-btn { display:flex; align-items:center; justify-content:space-between; width:100%; margin:2px 0; padding:10px 12px; border:0; border-radius:9px; background:transparent; color:#cbd5e1; font-size:13px; font-weight:500; cursor:pointer; text-align:left; text-decoration:none; transition:.15s; }
+  .nav-btn:hover { background:rgba(255,255,255,.06); color:#fff; }
+  .nav-btn.active { background:var(--blue); color:#fff; font-weight:600; box-shadow:0 4px 14px rgba(29,78,216,.38); }
   .nav-badge { background:rgba(255,255,255,.16); color:#fff; font-size:11px; font-weight:700; padding:2px 7px; border-radius:999px; }
   .nav-badge.warn { background:#f59e0b; color:#111827; }
-  .sb-foot { margin-top:auto; padding:14px 16px; border-top:1px solid rgba(255,255,255,.08); font-size:12px; }
-  .sb-foot .u-name { font-weight:700; color:#fff; }
-  .sb-foot .u-role { font-size:11px; color:#94a3b8; }
+  .sb-foot { margin-top:auto; padding-top:14px; border-top:1px solid rgba(255,255,255,.1); display:flex; flex-direction:column; gap:10px; }
+  .user-mini { display:flex; align-items:center; gap:10px; padding:10px; background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.08); border-radius:10px; }
+  .user-mini .avatar { width:34px; height:34px; border-radius:50%; background:linear-gradient(135deg,#1d4ed8,#3b82f6); color:#fff; font-size:12px; font-weight:800; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+  .user-mini .u-name { font-size:12.5px; font-weight:700; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .user-mini .u-role { font-size:10.5px; color:#94a3b8; }
+  .sb-logout { display:flex; align-items:center; justify-content:center; gap:6px; padding:8px 10px; border-radius:8px; background:rgba(239,68,68,.12); border:1px solid rgba(239,68,68,.28); color:#fca5a5; font-size:12px; font-weight:700; text-decoration:none; transition:.15s; }
+  .sb-logout:hover { background:rgba(239,68,68,.22); color:#fff; }
 
   .main { flex:1; min-width:0; display:flex; flex-direction:column; }
   .topbar { background:#fff; border-bottom:1px solid var(--border); padding:14px 24px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; position:sticky; top:0; z-index:20; }
@@ -216,10 +222,14 @@ $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status
 <body>
 <div class="layout">
   <aside class="sidebar">
-    <div class="sb-brand">
-      <h1>KMC Billing Portal</h1>
-      <div class="sub">Billing &amp; Statement of Account</div>
-    </div>
+    <a href="#" class="sb-brand" onclick="event.preventDefault();switchView('view-overview');">
+      <img src="../CRM_and_Proposal_Pipeline/assets/images/KenLogo_white.png" alt="KM Castillo">
+      <div>
+        <div class="u-title">KMC ECOSYSTEM</div>
+        <span class="u-mod">KMC BILLING</span>
+        <span class="u-sub">Billing &amp; Statement of Account</span>
+      </div>
+    </a>
 
     <div class="sb-sec">Billing Operations</div>
     <button type="button" class="nav-btn active" data-view="view-overview" data-title="Billing Dashboard" data-sub="Expected Billings, Generated SOAs, Unbilled Queue &amp; Completion Rate">
@@ -265,8 +275,18 @@ $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status
     <?php endif; ?>
 
     <div class="sb-foot">
-      <div class="u-name"><?= ops_e($me['full_name']) ?></div>
-      <div class="u-role"><?= ops_e($isAdm ? 'Owner / Administrator' : 'Billing Department') ?></div>
+      <?php
+        $bParts = preg_split('/\s+/', trim((string)($me['full_name'] ?? 'U')));
+        $bInit  = strtoupper(substr($bParts[0] ?? 'U', 0, 1) . substr($bParts[count($bParts)-1] ?? '', 0, 1));
+      ?>
+      <div class="user-mini">
+        <div class="avatar"><?= ops_e($bInit) ?></div>
+        <div style="overflow:hidden;flex:1;">
+          <div class="u-name"><?= ops_e($me['full_name']) ?></div>
+          <div class="u-role"><?= ops_e($isAdm ? 'Owner / Administrator' : 'Billing Department') ?></div>
+        </div>
+      </div>
+      <a href="../Human%20Resources%20Information%20System/logout.php" class="sb-logout">Sign Out</a>
     </div>
   </aside>
 

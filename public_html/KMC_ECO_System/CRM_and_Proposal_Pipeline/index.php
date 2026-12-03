@@ -352,18 +352,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $isNegotiated = abs($finalPf - $stdTotal) > 0.01;
 
         $allowedFreqs = ['One-Time', 'Monthly', 'Quarterly', 'Semi-Annual', 'Annual'];
-        $billingFreq = trim($_POST['billing_frequency'] ?? '');
+        $billingFreq = '';
+        $billingDay  = 20;
+        $dueDay      = 5;
+        // Inherit Billing & Retainer Schedule from the selected service(s) in Master Price List
+        foreach ($codes as $code) {
+            if (!isset($pfMap[$code])) continue;
+            $rawF = trim((string)($pfMap[$code]['billing_frequency'] ?? ''));
+            $normF = 'One-Time';
+            if (in_array($rawF, $allowedFreqs, true)) {
+                $normF = $rawF;
+            } elseif (stripos($rawF, 'month') !== false) {
+                $normF = 'Monthly';
+            } elseif (stripos($rawF, 'quarter') !== false) {
+                $normF = 'Quarterly';
+            } elseif (stripos($rawF, 'semi') !== false) {
+                $normF = 'Semi-Annual';
+            } elseif (stripos($rawF, 'annual') !== false || stripos($rawF, 'year') !== false) {
+                $normF = 'Annual';
+            }
+            if ($billingFreq === '' || ($billingFreq === 'One-Time' && $normF !== 'One-Time')) {
+                $billingFreq = $normF;
+                $billingDay  = max(1, min(28, (int)($pfMap[$code]['billing_day_of_month'] ?? 20)));
+                $dueDay      = max(1, min(28, (int)($pfMap[$code]['due_day_of_month'] ?? 5)));
+            }
+        }
         if (!in_array($billingFreq, $allowedFreqs, true)) {
             $billingFreq = (stripos($nature, 'monthly') !== false || stripos($contractType, 'retainer') !== false) ? 'Monthly' : 'One-Time';
         }
-        $billingDay = max(1, min(28, (int)($_POST['billing_day_of_month'] ?? 20)));
-        $dueDay     = max(1, min(28, (int)($_POST['due_day_of_month'] ?? 5)));
-        $nextBillDate = trim($_POST['next_billing_date'] ?? '');
-        if ($billingFreq !== 'One-Time' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $nextBillDate)) {
-            $nextBillDate = date('Y-m-') . str_pad((string)$billingDay, 2, '0', STR_PAD_LEFT);
-        } elseif ($billingFreq === 'One-Time') {
-            $nextBillDate = '';
-        }
+        $nextBillDate = ($billingFreq !== 'One-Time')
+            ? (date('Y-m-') . str_pad((string)$billingDay, 2, '0', STR_PAD_LEFT))
+            : '';
 
         $editRef = trim($_POST['edit_ref_no'] ?? '');
         $actorName  = trim((string)($me['name'] ?? ($_SESSION['user']['name'] ?? 'Employee')));
@@ -997,7 +1016,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $name = trim($_POST['pf_name'] ?? '');
             $scope = trim($_POST['pf_scope'] ?? '');
             $rate = (float)($_POST['pf_rate'] ?? 10000);
-            $freq = trim($_POST['pf_freq'] ?? 'Monthly Retainer Contract');
+            $allowedFreqs = ['One-Time', 'Monthly', 'Quarterly', 'Semi-Annual', 'Annual'];
+            $freq = trim($_POST['pf_freq'] ?? 'Monthly');
+            if (!in_array($freq, $allowedFreqs, true)) $freq = 'One-Time';
+            $billDay = max(1, min(28, (int)($_POST['pf_bill_day'] ?? 20)));
+            $dueDay  = max(1, min(28, (int)($_POST['pf_due_day'] ?? 5)));
 
             if ($code !== '' && $name !== '') {
                 $prefixMap = [
@@ -1016,6 +1039,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $pf['scope_of_work'] = $scope;
                         $pf['standard_pf'] = $rate;
                         $pf['billing_frequency'] = $freq;
+                        $pf['billing_day_of_month'] = $billDay;
+                        $pf['due_day_of_month'] = $dueDay;
                         $found = true;
                         break;
                     }
@@ -1032,6 +1057,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'scope_of_work' => $scope,
                         'standard_pf' => $rate,
                         'billing_frequency' => $freq,
+                        'billing_day_of_month' => $billDay,
+                        'due_day_of_month' => $dueDay,
                         'is_special_project' => $cat !== 'Monthly',
                     ];
                 }
@@ -1047,11 +1074,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $code     = strtoupper(trim((string)($_POST['pf_code'] ?? '')));
         $cat      = trim((string)($_POST['pf_category'] ?? 'Tax Department (includes LOA and SEC)'));
         $subType  = trim((string)($_POST['pf_sub_type'] ?? 'Tax Department Proposal'));
-        $spec     = trim((string)($_POST['pf_specialist'] ?? 'Kayla'));
+        $spec     = trim((string)($_POST['pf_specialist'] ?? ''));
         $name     = trim((string)($_POST['pf_name'] ?? ''));
         $scope    = trim((string)($_POST['pf_scope'] ?? ''));
         $rate     = max(0.0, (float)($_POST['pf_rate'] ?? 0));
-        $freq     = trim((string)($_POST['pf_freq'] ?? 'One-Time / Per Engagement'));
+        $allowedFreqs = ['One-Time', 'Monthly', 'Quarterly', 'Semi-Annual', 'Annual'];
+        $freq     = trim((string)($_POST['pf_freq'] ?? 'One-Time'));
+        if (!in_array($freq, $allowedFreqs, true)) $freq = 'One-Time';
+        $billDay  = max(1, min(28, (int)($_POST['pf_bill_day'] ?? 20)));
+        $dueDay   = max(1, min(28, (int)($_POST['pf_due_day'] ?? 5)));
 
         if ($name === '') {
             $flash = 'Service / Scope Name is required.';
@@ -1069,16 +1100,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $updated = false;
             foreach ($store['master_pf'] as &$pf) {
                 if (strtoupper((string)($pf['code'] ?? '')) === $matchKey) {
-                    $pf['code']               = $code;
-                    $pf['category']           = $cat;
-                    $pf['sub_type']           = $subType;
-                    $pf['default_specialist'] = $spec;
-                    $pf['prefix']             = $prefixMap[$cat] ?? 'KMC-TD';
-                    $pf['service_name']       = $name;
-                    $pf['scope_of_work']      = $scope;
-                    $pf['standard_pf']        = $rate;
-                    $pf['billing_frequency']  = $freq;
-                    $pf['is_special_project'] = ($cat !== 'Monthly');
+                    $pf['code']                 = $code;
+                    $pf['category']             = $cat;
+                    $pf['sub_type']             = $subType;
+                    $pf['default_specialist']   = $spec;
+                    $pf['prefix']               = $prefixMap[$cat] ?? 'KMC-TD';
+                    $pf['service_name']         = $name;
+                    $pf['scope_of_work']        = $scope;
+                    $pf['standard_pf']          = $rate;
+                    $pf['billing_frequency']    = $freq;
+                    $pf['billing_day_of_month'] = $billDay;
+                    $pf['due_day_of_month']     = $dueDay;
+                    $pf['is_special_project']   = ($cat !== 'Monthly');
                     $updated = true;
                     break;
                 }
@@ -1087,17 +1120,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             if (!$updated) {
                 array_unshift($store['master_pf'], [
-                    'code'               => $code,
-                    'category'           => $cat,
-                    'sub_type'           => $subType,
-                    'default_specialist' => $spec,
-                    'prefix'             => $prefixMap[$cat] ?? 'KMC-TD',
-                    'service_name'       => $name,
-                    'scope_of_work'      => $scope,
-                    'standard_pf'        => $rate,
-                    'billing_frequency'  => $freq,
-                    'is_special_project' => ($cat !== 'Monthly'),
-                    'is_disabled'        => false,
+                    'code'                 => $code,
+                    'category'             => $cat,
+                    'sub_type'             => $subType,
+                    'default_specialist'   => $spec,
+                    'prefix'               => $prefixMap[$cat] ?? 'KMC-TD',
+                    'service_name'         => $name,
+                    'scope_of_work'        => $scope,
+                    'standard_pf'          => $rate,
+                    'billing_frequency'    => $freq,
+                    'billing_day_of_month' => $billDay,
+                    'due_day_of_month'     => $dueDay,
+                    'is_special_project'   => ($cat !== 'Monthly'),
+                    'is_disabled'          => false,
                 ]);
                 $flash = "Added new proposal service [{$name}] ({$code}) — ₱" . number_format($rate, 2) . ".";
             } else {
@@ -3506,75 +3541,6 @@ function kmc_mkt_status_badge(string $status): string {
               <input type="hidden" name="contract_type" id="genContractType" value="BIR Services">
               <div id="genContractTypesBox" style="display:flex;flex-wrap:wrap;gap:8px;padding:10px 12px;background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:10px;"></div>
             </div>
-
-            <div class="f-group" style="grid-column: 1 / -1; background:#f0f9ff; border:1.5px solid #bae6fd; border-radius:10px; padding:12px 14px;">
-              <div style="font-size:11.5px;font-weight:800;color:#0369a1;text-transform:uppercase;letter-spacing:0.3px;margin-bottom:8px;">
-                Billing &amp; Retainer Schedule (Synced to Billing &amp; Collection Portals)
-              </div>
-              <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;">
-                <div>
-                  <label style="font-size:11px;font-weight:700;color:#0f172a;">Billing Frequency *</label>
-                  <select name="billing_frequency" id="genBillingFrequency" onchange="toggleProposalScheduleFields()" style="width:100%;padding:8px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:12.5px;background:#fff;">
-                    <option value="One-Time">One-Time</option>
-                    <option value="Monthly">Monthly (Retainer)</option>
-                    <option value="Quarterly">Quarterly</option>
-                    <option value="Semi-Annual">Semi-Annual</option>
-                    <option value="Annual">Annual</option>
-                  </select>
-                </div>
-                <div id="wrapBillDay" style="display:none;">
-                  <label style="font-size:11px;font-weight:700;color:#0f172a;">Billing Day of Month</label>
-                  <select name="billing_day_of_month" id="genBillingDay" style="width:100%;padding:8px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:12.5px;background:#fff;">
-                    <?php for ($d = 1; $d <= 28; $d++): ?>
-                      <option value="<?= $d ?>" <?= $d === 20 ? 'selected' : '' ?>>Every <?= $d ?><?= $d === 1 ? 'st' : ($d === 2 ? 'nd' : ($d === 3 ? 'rd' : 'th')) ?> of month</option>
-                    <?php endfor; ?>
-                  </select>
-                </div>
-                <div id="wrapDueDay" style="display:none;">
-                  <label style="font-size:11px;font-weight:700;color:#0f172a;">Payment Due Day (Next Month)</label>
-                  <select name="due_day_of_month" id="genDueDay" style="width:100%;padding:8px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:12.5px;background:#fff;">
-                    <?php for ($d = 1; $d <= 28; $d++): ?>
-                      <option value="<?= $d ?>" <?= $d === 5 ? 'selected' : '' ?>>Every <?= $d ?><?= $d === 1 ? 'st' : ($d === 2 ? 'nd' : ($d === 3 ? 'rd' : 'th')) ?> of next month</option>
-                    <?php endfor; ?>
-                  </select>
-                </div>
-                <div id="wrapNextBillDate" style="display:none;">
-                  <label style="font-size:11px;font-weight:700;color:#0f172a;">First / Next Billing Date</label>
-                  <input type="date" name="next_billing_date" id="genNextBillDate" value="<?= date('Y-m-20') ?>" style="width:100%;padding:7px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:12.5px;background:#fff;box-sizing:border-box;">
-                </div>
-              </div>
-              <div id="scheduleHintText" style="font-size:11px;color:#0369a1;margin-top:6px;">
-                One-Time engagement: billed once upon engagement (standard 50% DP / 50% upon delivery). Switch to Monthly/Quarterly/Annual for automatic recurring queue &amp; future collectibles tracking.
-              </div>
-            </div>
-            <script>
-              function toggleProposalScheduleFields() {
-                var freq = (document.getElementById('genBillingFrequency') || {}).value || 'One-Time';
-                var isRec = (freq !== 'One-Time');
-                ['wrapBillDay','wrapDueDay','wrapNextBillDate'].forEach(function(id) {
-                  var el = document.getElementById(id);
-                  if (el) el.style.display = isRec ? '' : 'none';
-                });
-                var hint = document.getElementById('scheduleHintText');
-                if (hint) {
-                  hint.textContent = isRec
-                    ? (freq + ' retainer: automatically queued in Billing on the scheduled billing day and projected in Collection future collectibles.')
-                    : 'One-Time engagement: billed once upon engagement (standard 50% DP / 50% upon delivery). Switch to Monthly/Quarterly/Annual for automatic recurring queue & future collectibles tracking.';
-                }
-              }
-              document.addEventListener('DOMContentLoaded', function() {
-                var natSel = document.getElementById('genNature');
-                if (natSel) {
-                  natSel.addEventListener('change', function() {
-                    var freqSel = document.getElementById('genBillingFrequency');
-                    if (freqSel && natSel.value === 'Monthly') {
-                      freqSel.value = 'Monthly';
-                      toggleProposalScheduleFields();
-                    }
-                  });
-                }
-              });
-            </script>
           </div>
 
           <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:10px;">
@@ -3640,8 +3606,12 @@ function kmc_mkt_status_badge(string $status): string {
                     <div style="font-size:10.5px;color:#2563eb;font-weight:700;">
                       <?php
                         $catClean = ($pf['category'] === 'Audit') ? 'Audit' : (($pf['category'] === 'Monthly') ? 'Monthly Retainers' : 'Tax Department');
+                        $pfFreqDisp = (string)($pf['billing_frequency'] ?? 'One-Time');
+                        $pfBillDay  = (int)($pf['billing_day_of_month'] ?? 20);
+                        $pfDueDay   = (int)($pf['due_day_of_month'] ?? 5);
+                        $isRecCard  = (stripos($pfFreqDisp, 'one') === false && $pfFreqDisp !== '');
                       ?>
-                      Nature: <?= htmlspecialchars($catClean) ?> &bull; <?= htmlspecialchars($pf['billing_frequency']) ?>
+                      Nature: <?= htmlspecialchars($catClean) ?> &bull; <?= htmlspecialchars($pfFreqDisp) ?><?= $isRecCard ? " (Day {$pfBillDay} / Due {$pfDueDay}th)" : '' ?>
                     </div>
                     <div style="display:flex;gap:5px;flex-shrink:0;">
                       <button type="button"
@@ -3649,11 +3619,13 @@ function kmc_mkt_status_badge(string $status): string {
                         data-code="<?= htmlspecialchars($pf['code'] ?? '') ?>"
                         data-category="<?= htmlspecialchars($pf['category'] ?? '') ?>"
                         data-subtype="<?= htmlspecialchars($pf['sub_type'] ?? '') ?>"
-                        data-specialist="<?= htmlspecialchars($pf['default_specialist'] ?? 'Kayla') ?>"
+                        data-specialist="<?= htmlspecialchars($pf['default_specialist'] ?? '') ?>"
                         data-name="<?= htmlspecialchars($pf['service_name'] ?? '') ?>"
                         data-scope="<?= htmlspecialchars($pf['scope_of_work'] ?? '') ?>"
                         data-rate="<?= (float)($pf['standard_pf'] ?? 0) ?>"
                         data-freq="<?= htmlspecialchars($pf['billing_frequency'] ?? '') ?>"
+                        data-bill-day="<?= $pfBillDay ?>"
+                        data-due-day="<?= $pfDueDay ?>"
                         style="padding:3px 9px;font-size:11px;font-weight:700;border-radius:5px;border:1px solid #93c5fd;background:#eff6ff;color:#1d4ed8;cursor:pointer;">
                         Edit
                       </button>
@@ -4938,8 +4910,30 @@ function kmc_mkt_status_badge(string $status): string {
                 <input type="number" step="0.01" name="pf_rate" required placeholder="25000.00">
               </div>
               <div class="f-group">
-                <label>Billing Frequency</label>
-                <input type="text" name="pf_freq" value="Monthly Retainer Contract">
+                <label>Billing Frequency *</label>
+                <select name="pf_freq">
+                  <option value="One-Time">One-Time</option>
+                  <option value="Monthly" selected>Monthly (Retainer)</option>
+                  <option value="Quarterly">Quarterly</option>
+                  <option value="Semi-Annual">Semi-Annual</option>
+                  <option value="Annual">Annual</option>
+                </select>
+              </div>
+              <div class="f-group">
+                <label>Billing Day of Month (Retainers)</label>
+                <select name="pf_bill_day">
+                  <?php for ($d = 1; $d <= 28; $d++): ?>
+                    <option value="<?= $d ?>" <?= $d === 20 ? 'selected' : '' ?>>Every <?= $d ?><?= $d === 1 ? 'st' : ($d === 2 ? 'nd' : ($d === 3 ? 'rd' : 'th')) ?> of month</option>
+                  <?php endfor; ?>
+                </select>
+              </div>
+              <div class="f-group">
+                <label>Payment Due Day (Next Month)</label>
+                <select name="pf_due_day">
+                  <?php for ($d = 1; $d <= 28; $d++): ?>
+                    <option value="<?= $d ?>" <?= $d === 5 ? 'selected' : '' ?>>Every <?= $d ?><?= $d === 1 ? 'st' : ($d === 2 ? 'nd' : ($d === 3 ? 'rd' : 'th')) ?> of next month</option>
+                  <?php endfor; ?>
+                </select>
               </div>
               <div class="f-group" style="grid-column: span 2;">
                 <label>Service Title *</label>
@@ -5628,6 +5622,24 @@ if (searchInput) {
   });
 }
 
+function normalizeScopeFreq(raw) {
+  const s = (raw || '').toLowerCase();
+  if (s.includes('month')) return 'Monthly';
+  if (s.includes('quarter')) return 'Quarterly';
+  if (s.includes('semi')) return 'Semi-Annual';
+  if (s.includes('annual') || s.includes('year')) return 'Annual';
+  return 'One-Time';
+}
+
+function toggleScopeScheduleDays() {
+  const f = (document.getElementById('sc_pf_freq') || {}).value || 'One-Time';
+  const show = (f !== 'One-Time');
+  ['scWrapBillDay', 'scWrapDueDay'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = show ? '' : 'none';
+  });
+}
+
 // Add / Edit / Disable Proposal Scope Modals
 function openAddScopeModal() {
   const modal = document.getElementById('scopeCrudModal');
@@ -5637,11 +5649,16 @@ function openAddScopeModal() {
   document.getElementById('sc_orig_code').value = '';
   document.getElementById('sc_pf_code').value = '';
   document.getElementById('sc_pf_name').value = '';
-  document.getElementById('sc_pf_category').value = document.getElementById('genNature')?.value || 'Tax Department (includes LOA and SEC)';
+  const natVal = document.getElementById('genNature')?.value || 'Tax Department (includes LOA and SEC)';
+  document.getElementById('sc_pf_category').value = natVal;
   document.getElementById('sc_pf_sub_type').value = document.getElementById('genContractType')?.value || 'Tax Department Proposal';
-  document.getElementById('sc_pf_specialist').value = document.getElementById('genPreparedBy')?.value || 'Kayla';
+  const prepVal = document.getElementById('genPreparedBy')?.value || '';
+  if (prepVal) document.getElementById('sc_pf_specialist').value = prepVal;
   document.getElementById('sc_pf_rate').value = '10000';
-  document.getElementById('sc_pf_freq').value = 'One-Time / Per Engagement';
+  document.getElementById('sc_pf_freq').value = (natVal === 'Monthly') ? 'Monthly' : 'One-Time';
+  document.getElementById('sc_pf_bill_day').value = '20';
+  document.getElementById('sc_pf_due_day').value = '5';
+  toggleScopeScheduleDays();
   document.getElementById('sc_pf_scope').value = '';
   modal.style.display = 'flex';
 }
@@ -5656,9 +5673,13 @@ function openEditScopeModal(btn) {
   document.getElementById('sc_pf_name').value = btn.getAttribute('data-name') || '';
   document.getElementById('sc_pf_category').value = btn.getAttribute('data-category') || 'Tax Department (includes LOA and SEC)';
   document.getElementById('sc_pf_sub_type').value = btn.getAttribute('data-subtype') || 'Tax Department Proposal';
-  document.getElementById('sc_pf_specialist').value = btn.getAttribute('data-specialist') || 'Kayla';
+  const sp = btn.getAttribute('data-specialist') || '';
+  if (sp) document.getElementById('sc_pf_specialist').value = sp;
   document.getElementById('sc_pf_rate').value = btn.getAttribute('data-rate') || '0';
-  document.getElementById('sc_pf_freq').value = btn.getAttribute('data-freq') || 'One-Time / Per Engagement';
+  document.getElementById('sc_pf_freq').value = normalizeScopeFreq(btn.getAttribute('data-freq'));
+  document.getElementById('sc_pf_bill_day').value = btn.getAttribute('data-bill-day') || '20';
+  document.getElementById('sc_pf_due_day').value = btn.getAttribute('data-due-day') || '5';
+  toggleScopeScheduleDays();
   document.getElementById('sc_pf_scope').value = btn.getAttribute('data-scope') || '';
   modal.style.display = 'flex';
 }
@@ -6337,8 +6358,30 @@ renderMonthlyTrendChart();
           </select>
         </div>
         <div class="f-group">
-          <label>Billing Frequency</label>
-          <input type="text" name="pf_freq" id="sc_pf_freq" placeholder="e.g. Monthly Retainer / One-Time" value="One-Time / Per Engagement">
+          <label>Billing Frequency *</label>
+          <select name="pf_freq" id="sc_pf_freq" onchange="toggleScopeScheduleDays()" required>
+            <option value="One-Time">One-Time</option>
+            <option value="Monthly">Monthly (Retainer)</option>
+            <option value="Quarterly">Quarterly</option>
+            <option value="Semi-Annual">Semi-Annual</option>
+            <option value="Annual">Annual</option>
+          </select>
+        </div>
+        <div class="f-group" id="scWrapBillDay" style="display:none;">
+          <label>Billing Day of Month</label>
+          <select name="pf_bill_day" id="sc_pf_bill_day">
+            <?php for ($d = 1; $d <= 28; $d++): ?>
+              <option value="<?= $d ?>" <?= $d === 20 ? 'selected' : '' ?>>Every <?= $d ?><?= $d === 1 ? 'st' : ($d === 2 ? 'nd' : ($d === 3 ? 'rd' : 'th')) ?> of month</option>
+            <?php endfor; ?>
+          </select>
+        </div>
+        <div class="f-group" id="scWrapDueDay" style="display:none;">
+          <label>Payment Due Day (Next Month)</label>
+          <select name="pf_due_day" id="sc_pf_due_day">
+            <?php for ($d = 1; $d <= 28; $d++): ?>
+              <option value="<?= $d ?>" <?= $d === 5 ? 'selected' : '' ?>>Every <?= $d ?><?= $d === 1 ? 'st' : ($d === 2 ? 'nd' : ($d === 3 ? 'rd' : 'th')) ?> of next month</option>
+            <?php endfor; ?>
+          </select>
         </div>
         <div class="f-group" style="grid-column:1 / -1;">
           <label>Scope of Work Description</label>

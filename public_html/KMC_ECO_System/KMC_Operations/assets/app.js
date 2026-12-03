@@ -527,16 +527,26 @@
         </tr>`;
       }).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:20px;">No collection records yet.</td></tr>';
 
-      // Tab 5: Operations & Assignments
+      // Tab 5: Operations & Assignments (Stage-based progress — no legacy task checklist)
       const opsRows = (d.engagements || []).map(e => {
-        const stLbl = stagesMap[e.stage_no] || 'Active';
-        const nextAct = e.next_task_title || (Number(e.stage_no) < 8 ? 'Awaiting Billing Clearance' : (Number(e.stage_no) >= 12 ? 'Completed & Archived' : stLbl));
-        const pct = Number(e.task_total || 0) > 0 ? Math.round((Number(e.task_done || 0) / Number(e.task_total || 1)) * 100) : (Number(e.stage_no) >= 12 ? 100 : 0);
+        const stNo  = Number(e.stage_no || 0);
+        const stLbl = stagesMap[stNo] || 'Active';
+        const nextActMap = {
+          8:  'Proceed to Service Execution',
+          9:  'Submit for Quality Review',
+          10: 'Proceed to Client Delivery & Filing',
+          11: 'Move to Permanent Archive',
+          12: 'Completed & Archived'
+        };
+        const nextAct = stNo < 8 ? 'Awaiting Billing / Collection Clearance' : (nextActMap[stNo] || stLbl);
+        const stepIdx = stNo >= 8 ? Math.min(5, stNo - 7) : 0;
+        const pct     = stepIdx > 0 ? Math.round((stepIdx / 5) * 100) : 0;
+        const progSub = stepIdx > 0 ? `<div style="font-size:11px;color:${stepIdx === 5 ? '#16a34a' : '#64748b'};font-weight:${stepIdx === 5 ? '700' : '500'};margin-top:2px;">Stage ${stepIdx}/5 (${pct}%)</div>` : '';
         return `<tr>
           <td><b>${esc(e.title)}</b>${e.ops_ticket_no ? `<br><small style="color:#1d4ed8;font-weight:700;">🎫 ${esc(e.ops_ticket_no)}</small>` : ''}</td>
           <td><b>${esc(e.service_line)}</b><br><small style="color:#64748b;">${esc(e.assignee_name || 'Unassigned')}</small></td>
           <td>${esc(nextAct)}</td>
-          <td><span class="pill pill-normal">${esc(stLbl)}</span>${Number(e.task_total || 0) > 0 ? `<div style="font-size:11px;color:#64748b;margin-top:2px;">${e.task_done}/${e.task_total} tasks (${pct}%)</div>` : ''}</td>
+          <td><span class="pill pill-normal">${esc(stLbl)}</span>${progSub}</td>
           <td><button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="closeOpsModal('client360Modal');openTicket360(${e.id});">Open →</button></td>
         </tr>`;
       }).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:20px;">No active operations assigned yet.</td></tr>';

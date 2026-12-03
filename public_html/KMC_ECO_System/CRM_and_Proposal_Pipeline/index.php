@@ -3354,9 +3354,14 @@ function kmc_mkt_status_badge(string $status): string {
 
           var opsRows = opsEngs.length
             ? opsEngs.map(function(e) {
-                var stLbl = stageNames[e.stage_no] || 'Active';
-                var nextAct = e.next_task_title || (Number(e.stage_no) < 8 ? 'Awaiting Billing Clearance' : (Number(e.stage_no) >= 12 ? 'Completed & Archived' : stLbl));
-                return '<tr><td><b>' + mktEsc(e.title) + '</b>' + (e.ops_ticket_no ? '<br><small style="color:#1d4ed8;font-weight:700;">🎫 ' + mktEsc(e.ops_ticket_no) + '</small>' : '') + '</td><td><b>' + mktEsc(e.service_line) + '</b><br><small style="color:#64748b;">' + mktEsc(e.assignee_name || 'Unassigned') + '</small></td><td>' + mktEsc(nextAct) + '</td><td><span class="st-pill st-sent">' + mktEsc(stLbl) + '</span></td></tr>';
+                var stNo = Number(e.stage_no || 0);
+                var stLbl = stageNames[stNo] || 'Active';
+                var nextActMap = { 8: 'Proceed to Service Execution', 9: 'Submit for Quality Review', 10: 'Proceed to Client Delivery & Filing', 11: 'Move to Permanent Archive', 12: 'Completed & Archived' };
+                var nextAct = stNo < 8 ? 'Awaiting Billing / Collection Clearance' : (nextActMap[stNo] || stLbl);
+                var stepIdx = stNo >= 8 ? Math.min(5, stNo - 7) : 0;
+                var pct = stepIdx > 0 ? Math.round((stepIdx / 5) * 100) : 0;
+                var progSub = stepIdx > 0 ? '<div style="font-size:11px;color:' + (stepIdx === 5 ? '#16a34a' : '#64748b') + ';font-weight:' + (stepIdx === 5 ? '700' : '500') + ';margin-top:2px;">Stage ' + stepIdx + '/5 (' + pct + '%)</div>' : '';
+                return '<tr><td><b>' + mktEsc(e.title) + '</b>' + (e.ops_ticket_no ? '<br><small style="color:#1d4ed8;font-weight:700;">🎫 ' + mktEsc(e.ops_ticket_no) + '</small>' : '') + '</td><td><b>' + mktEsc(e.service_line) + '</b><br><small style="color:#64748b;">' + mktEsc(e.assignee_name || 'Unassigned') + '</small></td><td>' + mktEsc(nextAct) + '</td><td><span class="st-pill st-sent">' + mktEsc(stLbl) + '</span>' + progSub + '</td></tr>';
               }).join('')
             : '<tr><td colspan="4" style="text-align:center;color:#64748b;padding:18px;">No active operations assigned yet.</td></tr>';
 

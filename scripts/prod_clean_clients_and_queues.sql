@@ -81,12 +81,14 @@ PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
 
 SET FOREIGN_KEY_CHECKS = 1;
 
--- 4. Prevent ops_engine.php from auto-seeding dummy clients or sample engagements
+-- 4. Clear cached Marketing snapshot in kmc_state_store & prevent ops_engine.php auto-seeding
 CREATE TABLE IF NOT EXISTS kmc_state_store (
     store_key VARCHAR(64) NOT NULL PRIMARY KEY,
     payload LONGTEXT NOT NULL,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+DELETE FROM kmc_state_store WHERE store_key = 'marketing_module_v2';
 
 INSERT INTO kmc_state_store (store_key, payload)
 VALUES ('ops_disable_auto_seed', '{"disabled":true,"reason":"production_fresh_start"}')

@@ -798,7 +798,7 @@ function kmc_mkt_load(): array {
             $row = $stmt->fetch();
             if ($row && !empty($row['payload'])) {
                 $dbData = json_decode((string)$row['payload'], true);
-                if (is_array($dbData) && !empty($dbData['proposals']) && !empty($dbData['master_pf'])) {
+                if (is_array($dbData) && isset($dbData['clients'], $dbData['proposals']) && is_array($dbData['clients']) && is_array($dbData['proposals']) && !empty($dbData['master_pf'])) {
                     $store = $dbData;
                 }
             }
@@ -809,8 +809,8 @@ function kmc_mkt_load(): array {
 
     if (!$store && file_exists(KMC_MKT_FILE)) {
         $data = json_decode((string)@file_get_contents(KMC_MKT_FILE), true);
-        // Ensure upgraded v2 schema with contract_type on clients
-        if (is_array($data) && !empty($data['clients'][0]['contract_type'])) {
+        // Accept valid v2 schema even when clients/proposals are intentionally empty (fresh start)
+        if (is_array($data) && isset($data['clients'], $data['proposals']) && is_array($data['clients']) && is_array($data['proposals']) && !empty($data['master_pf'])) {
             $store = $data;
         }
     }

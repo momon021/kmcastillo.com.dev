@@ -56,6 +56,7 @@ $PublicIncludePaths = @(
     "KMC_ECO_System\shared\access_control_helper.php",
     "KMC_ECO_System\Billing_SOA_and_Collection\smtp_mailer.php",
     "KMC_ECO_System\CRM_and_Proposal_Pipeline\index.php",
+    "KMC_ECO_System\CRM_and_Proposal_Pipeline\marketing_engine.php",
     "KMC_ECO_System\KMC_Billing",
     "KMC_ECO_System\KMC_Collection",
     "KMC_ECO_System\KMC_Operations"
@@ -141,6 +142,7 @@ $d['proposals'] = [];
 $d['followups'] = [];
 $d['turnovers'] = [];
 $d['notifications'] = [];
+$d['csv_synced_v1'] = true;
 file_put_contents($dst, json_encode($d, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
 echo "Cleaned Marketing JSON ready | master_pf=" . count($d['master_pf'] ?? []) . " | clients=0 | proposals=0\n";
 '@

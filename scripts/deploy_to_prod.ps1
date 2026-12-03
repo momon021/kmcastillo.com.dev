@@ -47,6 +47,7 @@ $IncludePaths = @(
     "public_html\KMC_ECO_System\shared\access_control_helper.php",
     "public_html\KMC_ECO_System\Billing_SOA_and_Collection\smtp_mailer.php",
     "public_html\KMC_ECO_System\CRM_and_Proposal_Pipeline\index.php",
+    "public_html\KMC_ECO_System\CRM_and_Proposal_Pipeline\marketing_engine.php",
     "public_html\KMC_ECO_System\KMC_Billing",
     "public_html\KMC_ECO_System\KMC_Collection",
     "public_html\KMC_ECO_System\KMC_Operations",

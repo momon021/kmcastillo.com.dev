@@ -351,13 +351,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             : $stdTotal;
         $isNegotiated = abs($finalPf - $stdTotal) > 0.01;
 
+        $allowedFreqs = ['One-Time', 'Monthly', 'Quarterly', 'Semi-Annual', 'Annual'];
+        $billingFreq = trim($_POST['billing_frequency'] ?? '');
+        if (!in_array($billingFreq, $allowedFreqs, true)) {
+            $billingFreq = (stripos($nature, 'monthly') !== false || stripos($contractType, 'retainer') !== false) ? 'Monthly' : 'One-Time';
+        }
+        $billingDay = max(1, min(28, (int)($_POST['billing_day_of_month'] ?? 20)));
+        $dueDay     = max(1, min(28, (int)($_POST['due_day_of_month'] ?? 5)));
+        $nextBillDate = trim($_POST['next_billing_date'] ?? '');
+        if ($billingFreq !== 'One-Time' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $nextBillDate)) {
+            $nextBillDate = date('Y-m-') . str_pad((string)$billingDay, 2, '0', STR_PAD_LEFT);
+        } elseif ($billingFreq === 'One-Time') {
+            $nextBillDate = '';
+        }
+
         $editRef = trim($_POST['edit_ref_no'] ?? '');
         $actorName  = trim((string)($me['name'] ?? ($_SESSION['user']['name'] ?? 'Employee')));
         $actorEmail = strtolower(trim((string)($me['email'] ?? ($_SESSION['user']['email'] ?? ''))));
         $actorUid   = (int)($me['id'] ?? ($_SESSION['user']['id'] ?? 0));
 
         if ($editRef !== '') {
-            // Reapproval rule: Any changes to approved PF or Scope of Work require reapproval by Kenneth
+            // Reapproval rule: Any changes to approved PF or Scope of Work require reapproval by Admin/Owner
             $editedClientName = $clientObj['company_name'] ?? '';
             foreach ($store['proposals'] as &$existing) {
                 if ($existing['ref_no'] === $editRef) {
@@ -368,6 +382,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $existing['scope_details'] = implode(' | ', $details);
                     $existing['standard_pf'] = $stdTotal;
                     $existing['final_pf'] = $finalPf;
+                    $existing['billing_frequency'] = $billingFreq;
+                    $existing['billing_day_of_month'] = $billingDay;
+                    $existing['due_day_of_month'] = $dueDay;
+                    $existing['next_billing_date'] = $nextBillDate;
                     $existing['is_negotiated'] = $isNegotiated;
                     $existing['status'] = 'For Approval';
                     $existing['approval_by'] = '';
@@ -439,19 +457,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'scope_summary'    => implode(' + ', $summaries),
                 'service_codes'    => $codes,
                 'scope_details'    => implode(' | ', $details),
-                'standard_pf'      => $stdTotal,
-                'final_pf'         => $finalPf,
-                'is_negotiated'    => $isNegotiated,
-                'prepared_by'      => $preparedBy,
-                'created_by_id'    => $actorUid,
-                'created_by_name'  => $actorName,
-                'created_by_email' => $actorEmail,
-                'status'           => 'For Approval',
-                'approval_by'      => '',
-                'approval_date'    => '',
-                'admin_remarks'    => $isNegotiated
-                    ? "Special / Negotiated PF (₱" . number_format($finalPf) . " vs Standard ₱" . number_format($stdTotal) . ") prepared by {$preparedBy} — Requires Kenneth Castillo approval."
-                    : "Prepared by {$preparedBy} ({$contractType}) — Pending Kenneth Castillo approval.",
+                'standard_pf'          => $stdTotal,
+                'final_pf'             => $finalPf,
+                'is_negotiated'        => $isNegotiated,
+                'billing_frequency'    => $billingFreq,
+                'billing_day_of_month' => $billingDay,
+                'due_day_of_month'     => $dueDay,
+                'next_billing_date'    => $nextBillDate,
+                'prepared_by'          => $preparedBy,
+                'created_by_id'        => $actorUid,
+                'created_by_name'      => $actorName,
+                'created_by_email'     => $actorEmail,
+                'status'               => 'For Approval',
+                'approval_by'          => '',
+                'approval_date'        => '',
+                'admin_remarks'        => $isNegotiated
+                    ? "Special / Negotiated PF (₱" . number_format($finalPf) . " vs Standard ₱" . number_format($stdTotal) . ") prepared by {$preparedBy} — Requires Owner / Admin approval."
+                    : "Prepared by {$preparedBy} ({$contractType} • {$billingFreq}) — Pending Owner / Admin approval.",
                 'email_sent_at'    => '',
                 'created_at'       => date('Y-m-d'),
             ];
@@ -3484,6 +3506,75 @@ function kmc_mkt_status_badge(string $status): string {
               <input type="hidden" name="contract_type" id="genContractType" value="BIR Services">
               <div id="genContractTypesBox" style="display:flex;flex-wrap:wrap;gap:8px;padding:10px 12px;background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:10px;"></div>
             </div>
+
+            <div class="f-group" style="grid-column: 1 / -1; background:#f0f9ff; border:1.5px solid #bae6fd; border-radius:10px; padding:12px 14px;">
+              <div style="font-size:11.5px;font-weight:800;color:#0369a1;text-transform:uppercase;letter-spacing:0.3px;margin-bottom:8px;">
+                Billing &amp; Retainer Schedule (Synced to Billing &amp; Collection Portals)
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;">
+                <div>
+                  <label style="font-size:11px;font-weight:700;color:#0f172a;">Billing Frequency *</label>
+                  <select name="billing_frequency" id="genBillingFrequency" onchange="toggleProposalScheduleFields()" style="width:100%;padding:8px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:12.5px;background:#fff;">
+                    <option value="One-Time">One-Time</option>
+                    <option value="Monthly">Monthly (Retainer)</option>
+                    <option value="Quarterly">Quarterly</option>
+                    <option value="Semi-Annual">Semi-Annual</option>
+                    <option value="Annual">Annual</option>
+                  </select>
+                </div>
+                <div id="wrapBillDay" style="display:none;">
+                  <label style="font-size:11px;font-weight:700;color:#0f172a;">Billing Day of Month</label>
+                  <select name="billing_day_of_month" id="genBillingDay" style="width:100%;padding:8px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:12.5px;background:#fff;">
+                    <?php for ($d = 1; $d <= 28; $d++): ?>
+                      <option value="<?= $d ?>" <?= $d === 20 ? 'selected' : '' ?>>Every <?= $d ?><?= $d === 1 ? 'st' : ($d === 2 ? 'nd' : ($d === 3 ? 'rd' : 'th')) ?> of month</option>
+                    <?php endfor; ?>
+                  </select>
+                </div>
+                <div id="wrapDueDay" style="display:none;">
+                  <label style="font-size:11px;font-weight:700;color:#0f172a;">Payment Due Day (Next Month)</label>
+                  <select name="due_day_of_month" id="genDueDay" style="width:100%;padding:8px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:12.5px;background:#fff;">
+                    <?php for ($d = 1; $d <= 28; $d++): ?>
+                      <option value="<?= $d ?>" <?= $d === 5 ? 'selected' : '' ?>>Every <?= $d ?><?= $d === 1 ? 'st' : ($d === 2 ? 'nd' : ($d === 3 ? 'rd' : 'th')) ?> of next month</option>
+                    <?php endfor; ?>
+                  </select>
+                </div>
+                <div id="wrapNextBillDate" style="display:none;">
+                  <label style="font-size:11px;font-weight:700;color:#0f172a;">First / Next Billing Date</label>
+                  <input type="date" name="next_billing_date" id="genNextBillDate" value="<?= date('Y-m-20') ?>" style="width:100%;padding:7px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:12.5px;background:#fff;box-sizing:border-box;">
+                </div>
+              </div>
+              <div id="scheduleHintText" style="font-size:11px;color:#0369a1;margin-top:6px;">
+                One-Time engagement: billed once upon engagement (standard 50% DP / 50% upon delivery). Switch to Monthly/Quarterly/Annual for automatic recurring queue &amp; future collectibles tracking.
+              </div>
+            </div>
+            <script>
+              function toggleProposalScheduleFields() {
+                var freq = (document.getElementById('genBillingFrequency') || {}).value || 'One-Time';
+                var isRec = (freq !== 'One-Time');
+                ['wrapBillDay','wrapDueDay','wrapNextBillDate'].forEach(function(id) {
+                  var el = document.getElementById(id);
+                  if (el) el.style.display = isRec ? '' : 'none';
+                });
+                var hint = document.getElementById('scheduleHintText');
+                if (hint) {
+                  hint.textContent = isRec
+                    ? (freq + ' retainer: automatically queued in Billing on the scheduled billing day and projected in Collection future collectibles.')
+                    : 'One-Time engagement: billed once upon engagement (standard 50% DP / 50% upon delivery). Switch to Monthly/Quarterly/Annual for automatic recurring queue & future collectibles tracking.';
+                }
+              }
+              document.addEventListener('DOMContentLoaded', function() {
+                var natSel = document.getElementById('genNature');
+                if (natSel) {
+                  natSel.addEventListener('change', function() {
+                    var freqSel = document.getElementById('genBillingFrequency');
+                    if (freqSel && natSel.value === 'Monthly') {
+                      freqSel.value = 'Monthly';
+                      toggleProposalScheduleFields();
+                    }
+                  });
+                }
+              });
+            </script>
           </div>
 
           <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:10px;">

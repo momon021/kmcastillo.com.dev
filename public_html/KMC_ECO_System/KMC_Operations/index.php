@@ -536,8 +536,8 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
         <span class="ops-nav-left"><span>🏢</span><span>Client Portfolio</span></span>
       </button>
 
-      <?php if (ops_user_has_dept($me, 'Marketing') || ops_user_has_dept($me, 'Billing')): ?>
-        <div class="ops-nav-group">Acquisition &amp; Billing</div>
+      <?php if (ops_user_has_dept($me, 'Marketing') || ops_user_has_dept($me, 'Billing') || !empty($me['can_collection'])): ?>
+        <div class="ops-nav-group">Acquisition &amp; Revenue</div>
         <?php if (ops_user_has_dept($me, 'Marketing')): ?>
           <button type="button" class="ops-nav-item" data-view="view-marketing" data-title="Marketing &amp; Proposal Pipeline" data-sub="Client Inquiry, Proposal Review &amp; Automatic Billing Handoff Upon Engagement">
             <span class="ops-nav-left"><span>📣</span><span>Marketing</span></span>
@@ -546,10 +546,14 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
         <?php endif; ?>
 
         <?php if (ops_user_has_dept($me, 'Billing')): ?>
-          <button type="button" class="ops-nav-item" data-view="view-billing" data-title="Billing, SOA &amp; Collection" data-sub="SOA Issuance, Payment Verification &amp; Automatic Service Delivery Routing">
-            <span class="ops-nav-left"><span>🧾</span><span>Billing &amp; Collection</span></span>
+          <button type="button" class="ops-nav-item" data-view="view-billing" data-title="Billing &amp; Statement of Account" data-sub="SOA Issuance, Recurring Schedules &amp; Billing Control">
+            <span class="ops-nav-left"><span>🧾</span><span>Billing &amp; SOA</span></span>
           </button>
-          <a class="ops-nav-sub" href="../KMC_Billing/index.php" target="_blank"><span>↳ Open Full Billing System</span><span>↗</span></a>
+          <a class="ops-nav-sub" href="../KMC_Billing/index.php" target="_blank"><span>↳ Open Billing Portal</span><span>↗</span></a>
+        <?php endif; ?>
+
+        <?php if (!empty($me['can_collection'])): ?>
+          <a class="ops-nav-sub" href="../KMC_Collection/index.php" target="_blank"><span>💰 Open Collection Portal</span><span>↗</span></a>
         <?php endif; ?>
       <?php endif; ?>
 

@@ -854,14 +854,15 @@ try {
             (string)$me['full_name'],
         ]);
 
-        // Notify Owners (Kenneth & Monica)
-        $ownerRows = $pdo->query("SELECT id FROM users WHERE is_active = 1 AND (LOWER(email) LIKE '%kenneth%' OR LOWER(email) LIKE '%monica%' OR LOWER(email) LIKE '%mncandres%' OR role = 'admin')")->fetchAll(PDO::FETCH_COLUMN);
+        // Notify Owners / Admins
+        $ownerRows = $pdo->query("SELECT id FROM users WHERE is_active = 1 AND role = 'admin'")->fetchAll(PDO::FETCH_COLUMN);
         ops_notify($pdo, array_map('intval', $ownerRows ?: []), "Owner Approval Needed: {$b['client_name']}", "{$me['full_name']} requested Special Case clearance on {$b['soa_no']} to proceed without payment. Note: {$note}", 'view-approvals');
-        ops_log($pdo, $me, 'Special Case Requested', "Requested Kenneth/Monica owner clearance on {$b['soa_no']} to proceed without payment. Note: {$note}", (int)$b['client_id'], (int)$b['engagement_id']);
-        ops_json_ok(['message' => 'Special Case clearance sent to Owners (Kenneth / Monica) in Approval Center!']);
+        ops_log($pdo, $me, 'Special Case Requested', "Requested Owner / Admin clearance on {$b['soa_no']} to proceed without payment. Note: {$note}", (int)$b['client_id'], (int)$b['engagement_id']);
+        ops_json_ok(['message' => 'Special Case clearance sent to Owners / Administrators in Approval Center!']);
     }
 
     if ($action === 'record_payment') {
+        ops_require_collection_access($pdo, $me, true);
         $billId = (int)($_POST['billing_id'] ?? 0);
         $amt = round((float)($_POST['amount_paid'] ?? 0), 2);
         $orRef = trim((string)($_POST['or_reference'] ?? ''));

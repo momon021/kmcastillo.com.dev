@@ -34,7 +34,7 @@ const OPS_STAGES = [
     4  => ['key' => 'status_monitoring',  'label' => 'Client Follow-Up',          'dept' => 'Marketing',  'color' => '#ea580c'],
     5  => ['key' => 'engaged',            'label' => 'Engaged',                   'dept' => 'Marketing',  'color' => '#6d28d9'],
     6  => ['key' => 'billing',            'label' => 'Billing & SOA',             'dept' => 'Billing',    'color' => '#0284c7'],
-    7  => ['key' => 'collection',         'label' => 'Payment Verification',      'dept' => 'Billing',    'color' => '#0d9488'],
+    7  => ['key' => 'collection',         'label' => 'Payment Verification',      'dept' => 'Collection', 'color' => '#0d9488'],
     8  => ['key' => 'onboarding',         'label' => 'Client Onboarding',         'dept' => 'Operations', 'color' => '#1e3a8a'],
     9  => ['key' => 'execution',          'label' => 'Service Execution',         'dept' => 'Operations', 'color' => '#dc2626'],
     10 => ['key' => 'quality_review',     'label' => 'Quality Review',            'dept' => 'Operations', 'color' => '#7c3aed'],
@@ -42,9 +42,10 @@ const OPS_STAGES = [
     12 => ['key' => 'archived',           'label' => 'Permanent Archive',         'dept' => 'Archiving',  'color' => '#92400e'],
 ];
 
-const OPS_SERVICE_LINES = ['Audit', 'Tax Department', 'Monthly'];
-const OPS_DEPARTMENTS   = ['Executive', 'Marketing', 'Billing', 'Audit', 'Tax Department', 'Monthly', 'Archiving'];
+const OPS_SERVICE_LINES = ['Audit', 'Tax Department', 'SEC', 'BIR LOA', 'Monthly'];
+const OPS_DEPARTMENTS   = ['Executive', 'Marketing', 'Billing', 'Collection', 'Audit', 'Tax Department', 'SEC', 'BIR LOA', 'Monthly', 'Archiving'];
 const OPS_PRIORITY_TAGS = ['NORMAL', 'URGENT', 'TO PASS', 'PARK'];
+const OPS_BILLING_FREQUENCIES = ['One-Time', 'Monthly', 'Quarterly', 'Semi-Annual', 'Annual'];
 const OPS_DOC_CATEGORIES = [
     'Signed Contract / Proposal',
     'SOA / Invoice / Official Receipt',
@@ -113,7 +114,11 @@ function ops_require_user(): array {
 
     if (!$isValidSession) {
         $loginUrl = '../Human%20Resources%20Information%20System/login.php';
-        if (isset($_SERVER['HTTP_X_REQUESTED_WITH']) || strpos($_SERVER['SCRIPT_NAME'] ?? '', 'ops_api.php') !== false || strpos($_SERVER['SCRIPT_NAME'] ?? '', 'billing_api.php') !== false) {
+        if (isset($_SERVER['HTTP_X_REQUESTED_WITH'])
+            || strpos($_SERVER['SCRIPT_NAME'] ?? '', 'ops_api.php') !== false
+            || strpos($_SERVER['SCRIPT_NAME'] ?? '', 'billing_api.php') !== false
+            || strpos($_SERVER['SCRIPT_NAME'] ?? '', 'collection_api.php') !== false
+        ) {
             http_response_code(401);
             header('Content-Type: application/json');
             echo json_encode(['ok' => false, 'error' => 'Session expired. Please sign in again.']);
@@ -190,23 +195,30 @@ function ops_require_user(): array {
     $row['can_waive_dp'] = (bool)$perm['can_waive_dp'];
     $row['is_exec'] = in_array($row['ops_role'], ['Owner / Manager', 'Operations Admin'], true) || strtolower((string)$row['role']) === 'admin';
 
-    // Strictly align Marketing & Billing visibility inside KMC Ops with HRIS Access Control for non-Admins
+    // Strictly align Marketing, Billing & Collection visibility with HRIS Access Control for non-Admins.
     // Regardless of HRIS department, any KMC Operations user always has full access to all Service Delivery Teams + Document Archiving + Client Portfolio.
+    $row['can_billing'] = (bool)$row['is_exec'];
+    $row['can_collection'] = (bool)$row['is_exec'];
     if (!$row['is_exec'] && (int)$row['id'] > 0) {
         $row['ops_depts'] = array_values(array_unique(array_merge(
             is_array($row['ops_depts']) ? $row['ops_depts'] : [],
-            ['Audit', 'Tax Department', 'Monthly', 'Archiving']
+            ['Audit', 'Tax Department', 'SEC', 'BIR LOA', 'Monthly', 'Archiving']
         )));
         $acFile = dirname(__DIR__) . '/shared/access_control_helper.php';
         if (is_file($acFile)) require_once $acFile;
         if (function_exists('kmc_ac_load_store') && function_exists('kmc_ac_effective_apps')) {
             $acStore = kmc_ac_load_store($pdo);
             $effApps = kmc_ac_effective_apps($row, $acStore);
+            $row['can_billing'] = !empty($effApps['billing']);
+            $row['can_collection'] = !empty($effApps['collection']);
             if (empty($effApps['crm'])) {
                 $row['ops_depts'] = array_values(array_filter($row['ops_depts'], fn($d) => $d !== 'Marketing'));
             }
             if (empty($effApps['billing'])) {
                 $row['ops_depts'] = array_values(array_filter($row['ops_depts'], fn($d) => $d !== 'Billing'));
+            }
+            if (empty($effApps['collection'])) {
+                $row['ops_depts'] = array_values(array_filter($row['ops_depts'], fn($d) => $d !== 'Collection'));
             }
         }
     }
@@ -233,14 +245,14 @@ function ops_infer_default_permissions(array $hrisUser): array {
     if ($role === 'hr') {
         return [
             'ops_role'         => 'Operations Coordinator',
-            'departments'      => ['Marketing', 'Billing', 'Audit', 'Tax Department', 'Monthly', 'Archiving'],
+            'departments'      => ['Marketing', 'Audit', 'Tax Department', 'SEC', 'BIR LOA', 'Monthly', 'Archiving'],
             'can_approve'      => 1,
             'can_manage_users' => 0,
             'can_waive_dp'     => 0,
         ];
     }
 
-    $depts = ['Audit', 'Tax Department', 'Monthly', 'Archiving'];
+    $depts = ['Audit', 'Tax Department', 'SEC', 'BIR LOA', 'Monthly', 'Archiving'];
 
     $isTL = strpos($pos, 'team leader') !== false;
     return [
@@ -537,6 +549,115 @@ function ops_ensure_schema(PDO $pdo): void {
             $pdo->exec("ALTER TABLE ops_billing_ledger ADD COLUMN soa_sent_to VARCHAR(180) NULL AFTER soa_sent_at");
         }
     } catch (Throwable $e) {}
+
+    // Safe auto-migration for Per-Service Recurring / Retainer Billing Schedule columns
+    try {
+        $eCols2 = $pdo->query("SHOW COLUMNS FROM ops_engagements")->fetchAll(PDO::FETCH_COLUMN);
+        if (!in_array('billing_frequency', $eCols2, true)) {
+            $pdo->exec("ALTER TABLE ops_engagements ADD COLUMN billing_frequency VARCHAR(30) NOT NULL DEFAULT 'One-Time' AFTER is_recurring");
+            $pdo->exec("UPDATE ops_engagements SET billing_frequency = 'Monthly' WHERE is_recurring = 1 OR service_line = 'Monthly' OR engagement_type = 'Monthly Retainer'");
+        }
+        if (!in_array('billing_day_of_month', $eCols2, true)) {
+            $pdo->exec("ALTER TABLE ops_engagements ADD COLUMN billing_day_of_month TINYINT NOT NULL DEFAULT 20 AFTER billing_frequency");
+        }
+        if (!in_array('due_day_of_month', $eCols2, true)) {
+            $pdo->exec("ALTER TABLE ops_engagements ADD COLUMN due_day_of_month TINYINT NOT NULL DEFAULT 5 AFTER billing_day_of_month");
+        }
+        if (!in_array('next_billing_date', $eCols2, true)) {
+            $pdo->exec("ALTER TABLE ops_engagements ADD COLUMN next_billing_date DATE NULL AFTER due_day_of_month");
+            $defaultNext = date('Y-m') . '-20';
+            if (strtotime($defaultNext) < strtotime(date('Y-m-d'))) {
+                $defaultNext = date('Y-m', strtotime('+1 month')) . '-20';
+            }
+            $pdo->prepare("UPDATE ops_engagements SET next_billing_date = ? WHERE billing_frequency <> 'One-Time' AND next_billing_date IS NULL")->execute([$defaultNext]);
+        }
+        if (!in_array('recurring_status', $eCols2, true)) {
+            $pdo->exec("ALTER TABLE ops_engagements ADD COLUMN recurring_status VARCHAR(20) NOT NULL DEFAULT 'Active' AFTER next_billing_date");
+        }
+    } catch (Throwable $e) {}
+
+    // Safe auto-migration for Billing Ledger recurring cycle key & approved adjustments
+    try {
+        $bCols2 = $pdo->query("SHOW COLUMNS FROM ops_billing_ledger")->fetchAll(PDO::FETCH_COLUMN);
+        if (!in_array('billing_period_key', $bCols2, true)) {
+            $pdo->exec("ALTER TABLE ops_billing_ledger ADD COLUMN billing_period_key VARCHAR(60) NULL AFTER description");
+            $pdo->exec("ALTER TABLE ops_billing_ledger ADD INDEX idx_ops_bill_period_key (billing_period_key)");
+        }
+        if (!in_array('billing_frequency', $bCols2, true)) {
+            $pdo->exec("ALTER TABLE ops_billing_ledger ADD COLUMN billing_frequency VARCHAR(30) NOT NULL DEFAULT 'One-Time' AFTER billing_period_key");
+        }
+        if (!in_array('adjustment_amount', $bCols2, true)) {
+            $pdo->exec("ALTER TABLE ops_billing_ledger ADD COLUMN adjustment_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER total_fee");
+        }
+    } catch (Throwable $e) {}
+
+    // Billing Adjustments (Credit Memo / Debit Memo requested by Billing, approved by Owners/Admin)
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS billing_adjustments (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            billing_id INT NOT NULL,
+            engagement_id INT NOT NULL,
+            client_id INT NOT NULL,
+            adjustment_type VARCHAR(30) NOT NULL DEFAULT 'Credit Memo',
+            amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+            reason TEXT NOT NULL,
+            status VARCHAR(30) NOT NULL DEFAULT 'Pending',
+            requested_by INT NOT NULL,
+            requested_by_name VARCHAR(150) NOT NULL,
+            decided_by INT NULL,
+            decided_by_name VARCHAR(150) NULL,
+            decision_remarks TEXT NULL,
+            decided_at DATETIME NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_ba_billing (billing_id),
+            INDEX idx_ba_status (status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ");
+
+    // Collection Follow-ups & Promise to Pay (PTP) Log
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS collection_followups (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            billing_id INT NOT NULL,
+            engagement_id INT NOT NULL,
+            client_id INT NOT NULL,
+            followup_type VARCHAR(40) NOT NULL DEFAULT 'Promise to Pay',
+            contact_person VARCHAR(150) NULL,
+            ptp_date DATE NULL,
+            ptp_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+            status VARCHAR(30) NOT NULL DEFAULT 'Open',
+            notes TEXT NULL,
+            next_followup_date DATE NULL,
+            created_by INT NOT NULL,
+            created_by_name VARCHAR(150) NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_cf_billing (billing_id),
+            INDEX idx_cf_client (client_id),
+            INDEX idx_cf_status (status),
+            INDEX idx_cf_ptp (ptp_date)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ");
+
+    // Client System Subscriptions (Client Portfolio 360° Tab)
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS client_subscriptions (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            client_id INT NOT NULL,
+            product_name VARCHAR(80) NOT NULL,
+            plan_name VARCHAR(100) NULL,
+            billing_frequency VARCHAR(30) NOT NULL DEFAULT 'Monthly',
+            recurring_fee DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+            status VARCHAR(30) NOT NULL DEFAULT 'Active',
+            start_date DATE NULL,
+            next_renewal_date DATE NULL,
+            notes TEXT NULL,
+            created_by INT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_cs_client (client_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ");
 
     // Safe auto-migration for Individual Client Dashboard Profile fields
     try {
@@ -1023,8 +1144,8 @@ function ops_sync_external_portals(PDO $pdo, array $actor): array {
 
     $insEng = $pdo->prepare("
         INSERT IGNORE INTO ops_engagements
-        (ref_no, client_id, title, service_line, engagement_type, stage_no, priority_tag, contract_fee, dp_required_pct, billing_status, due_date, period_label, scope_notes, created_by)
-        VALUES (?, ?, ?, ?, ?, ?, 'NORMAL', ?, ?, ?, ?, ?, ?, ?)
+        (ref_no, client_id, title, service_line, engagement_type, is_recurring, billing_frequency, billing_day_of_month, due_day_of_month, next_billing_date, recurring_status, stage_no, priority_tag, contract_fee, dp_required_pct, billing_status, due_date, period_label, scope_notes, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?, 'NORMAL', ?, ?, ?, ?, ?, ?, ?)
     ");
 
     foreach (array_merge($engagedBatch, $pipelineBatch) as $pr) {
@@ -1084,13 +1205,32 @@ function ops_sync_external_portals(PDO $pdo, array $actor): array {
         elseif ($pStatus === 'for follow-up' || $pStatus === 'sent') $stageNo = 4;
         elseif ($pStatus === 'approved') $stageNo = 3;
 
-        $billStatus = $stageNo >= 6 ? 'SOA Sent' : 'Unbilled';
+        $billFreq = trim((string)($pr['billing_frequency'] ?? ''));
+        if (!in_array($billFreq, OPS_BILLING_FREQUENCIES, true)) {
+            $billFreq = $isSpecial ? 'One-Time' : 'Monthly';
+        }
+        $isRec = ($billFreq !== 'One-Time') ? 1 : 0;
+        $billDay = max(1, min(28, (int)($pr['billing_day_of_month'] ?? 20)));
+        $dueDay  = max(1, min(28, (int)($pr['due_day_of_month'] ?? 5)));
+        $nextBillDate = trim((string)($pr['next_billing_date'] ?? ''));
+        if ($isRec && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $nextBillDate)) {
+            $nextBillDate = date('Y-m-') . str_pad((string)$billDay, 2, '0', STR_PAD_LEFT);
+        } elseif (!$isRec) {
+            $nextBillDate = null;
+        }
+
+        $billStatus = $stageNo >= 6 ? 'Unbilled' : 'Unbilled';
         $insEng->execute([
             $refNo,
             $cid,
             $title,
             $serviceLine,
             $engType,
+            $isRec,
+            $billFreq,
+            $billDay,
+            $dueDay,
+            $nextBillDate,
             $stageNo,
             $fee,
             $isSpecial ? 50.00 : 0.00,
@@ -1437,9 +1577,275 @@ function ops_require_billing_access(PDO $pdo, array $me, bool $asJson = false): 
            . '<div style="max-width:460px;width:100%;background:#fff;border:1px solid #e2e8f0;border-top:4px solid #dc2626;border-radius:14px;padding:28px;box-shadow:0 12px 30px rgba(15,23,42,.08);text-align:center;">'
            . '<div style="font-size:34px;margin-bottom:8px;">🔒</div>'
            . '<h2 style="margin:0 0 8px;color:#0f172a;font-size:19px;">Billing Access Restricted</h2>'
-           . '<p style="margin:0 0 18px;color:#475569;font-size:13.5px;line-height:1.5;">Your account does not have permission to access <b>KMC Billing, SOA &amp; Collections</b>. Contact an Administrator in HRIS Access Control if you need access.</p>'
+           . '<p style="margin:0 0 18px;color:#475569;font-size:13.5px;line-height:1.5;">Your account does not have permission to access <b>KMC Billing &amp; SOA</b>. Contact an Administrator in HRIS Access Control if you need access.</p>'
            . '<a href="../Human%20Resources%20Information%20System/portal_select.php" style="display:inline-block;background:#1d4ed8;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:700;font-size:13px;">← Return to Portal Hub</a>'
            . '</div></body></html>';
         exit;
     }
+}
+
+/**
+ * Enforce HRIS Access Control for KMC Collection portal & API endpoints.
+ * Allows Admins/Owners, users granted 'collection' in HRIS Access Control, or users assigned the Collection department.
+ */
+function ops_require_collection_access(PDO $pdo, array $me, bool $asJson = false): void {
+    if (ops_is_owner($me) || !empty($me['is_exec']) || !empty($me['can_manage_users'])) {
+        return;
+    }
+    $allowed = ops_user_has_dept($me, 'Collection');
+    if (!$allowed) {
+        $acFile = dirname(__DIR__) . '/shared/access_control_helper.php';
+        if (is_file($acFile)) {
+            require_once $acFile;
+        }
+        if (function_exists('kmc_ac_load_store') && function_exists('kmc_ac_effective_apps')) {
+            $acStore = kmc_ac_load_store($pdo);
+            $uRow = [
+                'id'         => (int)($me['id'] ?? 0),
+                'role'       => (string)($me['hris_role'] ?? $me['role'] ?? 'employee'),
+                'full_name'  => (string)($me['full_name'] ?? ''),
+                'email'      => (string)($me['email'] ?? ''),
+                'department' => (string)($me['department'] ?? ''),
+                'position'   => (string)($me['position'] ?? ''),
+            ];
+            $eff = kmc_ac_effective_apps($uRow, $acStore);
+            $allowed = !empty($eff['collection']);
+        }
+    }
+    if (!$allowed) {
+        http_response_code(403);
+        if ($asJson) {
+            header('Content-Type: application/json; charset=UTF-8');
+            echo json_encode(['ok' => false, 'error' => 'Access denied: Collection portal access is required.']);
+            exit;
+        }
+        header('Content-Type: text/html; charset=UTF-8');
+        echo '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Access Restricted — KMC Collection</title></head>'
+           . '<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;padding:20px;">'
+           . '<div style="max-width:460px;width:100%;background:#fff;border:1px solid #e2e8f0;border-top:4px solid #dc2626;border-radius:14px;padding:28px;box-shadow:0 12px 30px rgba(15,23,42,.08);text-align:center;">'
+           . '<div style="font-size:34px;margin-bottom:8px;">🔒</div>'
+           . '<h2 style="margin:0 0 8px;color:#0f172a;font-size:19px;">Collection Access Restricted</h2>'
+           . '<p style="margin:0 0 18px;color:#475569;font-size:13.5px;line-height:1.5;">Your account does not have permission to access <b>KMC Collection &amp; Accounts Receivable</b>. Contact an Administrator in HRIS Access Control if you need access.</p>'
+           . '<a href="../Human%20Resources%20Information%20System/portal_select.php" style="display:inline-block;background:#0d9488;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:700;font-size:13px;">← Return to Portal Hub</a>'
+           . '</div></body></html>';
+        exit;
+    }
+}
+
+/**
+ * Helper: Return number of months per recurring billing frequency.
+ */
+function ops_frequency_months(string $freq): int {
+    return match ($freq) {
+        'Monthly'     => 1,
+        'Quarterly'   => 3,
+        'Semi-Annual' => 6,
+        'Annual'      => 12,
+        default       => 0,
+    };
+}
+
+/**
+ * Helper: Advance a billing date by N months clamped to billing_day_of_month (1..28).
+ */
+function ops_advance_billing_date(string $baseDate, int $months, int $billDay): string {
+    $billDay = max(1, min(28, $billDay));
+    $dt = new DateTime(substr($baseDate, 0, 7) . '-01');
+    if ($months > 0) {
+        $dt->modify("+{$months} months");
+    }
+    return $dt->format('Y-m-') . str_pad((string)$billDay, 2, '0', STR_PAD_LEFT);
+}
+
+/**
+ * Helper: Compute payment due date from a billing date + due_day_of_month (default 5th of following month).
+ */
+function ops_compute_due_date(string $billDate, int $dueDay): string {
+    $dueDay = max(1, min(28, $dueDay));
+    $dt = new DateTime(substr($billDate, 0, 7) . '-01');
+    $dt->modify('+1 month');
+    return $dt->format('Y-m-') . str_pad((string)$dueDay, 2, '0', STR_PAD_LEFT);
+}
+
+/**
+ * Recurring / Retainer Billing Auto-Queue Engine:
+ * Checks all active recurring engagements (Monthly, Quarterly, Semi-Annual, Annual) whose next_billing_date <= today
+ * and automatically inserts an 'Unbilled' SOA row into ops_billing_ledger (idempotent via billing_period_key).
+ */
+function ops_sync_recurring_billings(PDO $pdo, array $actor = []): array {
+    $today = date('Y-m-d');
+    $actorId = (int)($actor['id'] ?? 1);
+    $st = $pdo->query("
+        SELECT e.*, c.name AS client_name
+        FROM ops_engagements e
+        JOIN ops_clients c ON c.id = e.client_id
+        WHERE e.billing_frequency IN ('Monthly','Quarterly','Semi-Annual','Annual')
+          AND COALESCE(e.recurring_status, 'Active') = 'Active'
+          AND e.status NOT IN ('Archived','Cancelled')
+          AND e.stage_no >= 6
+          AND e.contract_fee > 0
+    ");
+    $engs = $st->fetchAll(PDO::FETCH_ASSOC);
+
+    $existingKeys = [];
+    foreach ($pdo->query("SELECT billing_period_key FROM ops_billing_ledger WHERE billing_period_key IS NOT NULL AND billing_period_key <> ''")->fetchAll(PDO::FETCH_COLUMN) as $k) {
+        $existingKeys[(string)$k] = true;
+    }
+
+    $insB = $pdo->prepare("
+        INSERT INTO ops_billing_ledger
+        (soa_no, engagement_id, client_id, service_line, description, billing_period_key, billing_frequency, payment_terms, total_fee, dp_required, amount_paid, payment_status, due_date, routed_to_ops, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, 0.00, 'Unbilled', ?, 1, ?)
+    ");
+    $updNext = $pdo->prepare("UPDATE ops_engagements SET next_billing_date = ? WHERE id = ?");
+
+    $created = 0;
+    foreach ($engs as $eg) {
+        $eid = (int)$eg['id'];
+        $freq = (string)$eg['billing_frequency'];
+        $stepMonths = ops_frequency_months($freq);
+        if ($stepMonths <= 0) continue;
+
+        $billDay = max(1, min(28, (int)($eg['billing_day_of_month'] ?? 20)));
+        $dueDay  = max(1, min(28, (int)($eg['due_day_of_month'] ?? 5)));
+        $nextDate = trim((string)($eg['next_billing_date'] ?? ''));
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $nextDate)) {
+            $nextDate = date('Y-m-') . str_pad((string)$billDay, 2, '0', STR_PAD_LEFT);
+            $updNext->execute([$nextDate, $eid]);
+        }
+
+        // Generate up to 3 overdue/current cycles per call to avoid runaway loops on old dates
+        $guard = 0;
+        while ($nextDate <= $today && $guard < 3) {
+            $guard++;
+            $ym = substr($nextDate, 0, 7);
+            $periodKey = "ENG-{$eid}|{$ym}";
+            if (!isset($existingKeys[$periodKey])) {
+                $periodLabel = date('M Y', strtotime($nextDate));
+                $soaNo = 'SOA-' . date('Ym', strtotime($nextDate)) . '-' . str_pad((string)$eid, 4, '0', STR_PAD_LEFT) . '-' . substr((string)time(), -2);
+                $desc = trim((string)$eg['title']) . " ({$freq} — {$periodLabel})";
+                if (strlen($desc) > 235) $desc = substr($desc, 0, 232) . '...';
+                $terms = "{$freq} Retainer — Billed every {$billDay}th, Due {$dueDay}th of next month";
+                $dueDate = ops_compute_due_date($nextDate, $dueDay);
+                try {
+                    $insB->execute([
+                        $soaNo,
+                        $eid,
+                        (int)$eg['client_id'],
+                        (string)($eg['service_line'] ?: 'Monthly'),
+                        $desc,
+                        $periodKey,
+                        $freq,
+                        $terms,
+                        (float)$eg['contract_fee'],
+                        $dueDate,
+                        $actorId,
+                    ]);
+                    $existingKeys[$periodKey] = true;
+                    $created++;
+                } catch (Throwable $e) {
+                    // Ignore duplicate SOA edge case
+                }
+            }
+            $nextDate = ops_advance_billing_date($nextDate, $stepMonths, $billDay);
+            $updNext->execute([$nextDate, $eid]);
+        }
+    }
+
+    return ['created' => $created];
+}
+
+/**
+ * Future Billings & Collectibles Forecast Engine:
+ * Projects upcoming scheduled retainer cycles over the next N months for both Billing and Collection dashboards.
+ */
+function ops_project_future_billings(PDO $pdo, int $monthsAhead = 6): array {
+    $monthsAhead = max(1, min(12, $monthsAhead));
+    $horizonDate = date('Y-m-t', strtotime("+{$monthsAhead} months"));
+    $st = $pdo->query("
+        SELECT e.id, e.ref_no, e.client_id, e.title, e.service_line, e.contract_fee,
+               e.billing_frequency, e.billing_day_of_month, e.due_day_of_month,
+               e.next_billing_date, e.recurring_status,
+               c.name AS client_name, c.client_code
+        FROM ops_engagements e
+        JOIN ops_clients c ON c.id = e.client_id
+        WHERE e.billing_frequency IN ('Monthly','Quarterly','Semi-Annual','Annual')
+          AND COALESCE(e.recurring_status, 'Active') = 'Active'
+          AND e.status NOT IN ('Archived','Cancelled')
+          AND e.stage_no >= 6
+          AND e.contract_fee > 0
+        ORDER BY c.name ASC, e.id ASC
+    ");
+    $engs = $st->fetchAll(PDO::FETCH_ASSOC);
+
+    $existingKeys = [];
+    foreach ($pdo->query("SELECT billing_period_key FROM ops_billing_ledger WHERE billing_period_key IS NOT NULL AND billing_period_key <> ''")->fetchAll(PDO::FETCH_COLUMN) as $k) {
+        $existingKeys[(string)$k] = true;
+    }
+
+    $items = [];
+    $byMonth = [];
+    foreach ($engs as $eg) {
+        $eid = (int)$eg['id'];
+        $freq = (string)$eg['billing_frequency'];
+        $stepMonths = ops_frequency_months($freq);
+        if ($stepMonths <= 0) continue;
+
+        $billDay = max(1, min(28, (int)($eg['billing_day_of_month'] ?? 20)));
+        $dueDay  = max(1, min(28, (int)($eg['due_day_of_month'] ?? 5)));
+        $cursor = trim((string)($eg['next_billing_date'] ?? ''));
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $cursor)) {
+            $cursor = date('Y-m-') . str_pad((string)$billDay, 2, '0', STR_PAD_LEFT);
+            if ($cursor < date('Y-m-d')) {
+                $cursor = ops_advance_billing_date($cursor, $stepMonths, $billDay);
+            }
+        }
+
+        $guard = 0;
+        while ($cursor <= $horizonDate && $guard < 12) {
+            $guard++;
+            $ym = substr($cursor, 0, 7);
+            $periodKey = "ENG-{$eid}|{$ym}";
+            if (!isset($existingKeys[$periodKey])) {
+                $dueDate = ops_compute_due_date($cursor, $dueDay);
+                $amt = (float)$eg['contract_fee'];
+                $dueMonth = substr($dueDate, 0, 7);
+                $items[] = [
+                    'engagement_id'     => $eid,
+                    'ref_no'            => (string)$eg['ref_no'],
+                    'client_id'         => (int)$eg['client_id'],
+                    'client_code'       => (string)$eg['client_code'],
+                    'client_name'       => (string)$eg['client_name'],
+                    'title'             => (string)$eg['title'],
+                    'service_line'      => (string)$eg['service_line'],
+                    'billing_frequency' => $freq,
+                    'billing_day'       => $billDay,
+                    'due_day'           => $dueDay,
+                    'billing_date'      => $cursor,
+                    'due_date'          => $dueDate,
+                    'period_label'      => date('M Y', strtotime($cursor)),
+                    'amount'            => $amt,
+                ];
+                if (!isset($byMonth[$dueMonth])) {
+                    $byMonth[$dueMonth] = [
+                        'month'       => $dueMonth,
+                        'label'       => date('F Y', strtotime($dueMonth . '-01')),
+                        'count'       => 0,
+                        'amount'      => 0.0,
+                    ];
+                }
+                $byMonth[$dueMonth]['count']++;
+                $byMonth[$dueMonth]['amount'] += $amt;
+            }
+            $cursor = ops_advance_billing_date($cursor, $stepMonths, $billDay);
+        }
+    }
+
+    usort($items, fn($a, $b) => strcmp($a['billing_date'], $b['billing_date']));
+    ksort($byMonth);
+    return [
+        'items'    => $items,
+        'by_month' => array_values($byMonth),
+        'total'    => array_sum(array_column($items, 'amount')),
+    ];
 }

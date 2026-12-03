@@ -57,11 +57,22 @@ if (!function_exists('kmc_ac_apps_catalog')) {
                 'key'   => 'billing',
                 'title' => 'Billing',
                 'short' => 'Billing',
-                'line1' => 'Billing, SOA & Collection',
-                'line2' => 'SOAs, 50%/100% Payments, ORs & AR',
+                'line1' => 'Billing & Statement of Account',
+                'line2' => 'SOAs, Recurring Schedules & Billing Reports',
                 'btn'   => 'Access Billing',
                 'url'   => '../KMC_Billing/index.php',
                 'theme' => 'card-white',
+                'logo'  => 'billing_system_logo',
+            ],
+            'collection' => [
+                'key'   => 'collection',
+                'title' => 'Collection',
+                'short' => 'Collection',
+                'line1' => 'Collection & Accounts Receivable',
+                'line2' => 'Payments, Proofs, ORs, PTP & AR Aging',
+                'btn'   => 'Access Collection',
+                'url'   => '../KMC_Collection/index.php',
+                'theme' => 'card-mint',
                 'logo'  => 'billing_system_logo',
             ],
             'inventory' => [
@@ -105,6 +116,7 @@ if (!function_exists('kmc_ac_default_store')) {
                         'payroll'        => true,
                         'crm'            => true,
                         'billing'        => true,
+                        'collection'     => true,
                         'inventory'      => false,
                         'demo_inventory' => false,
                     ],
@@ -192,10 +204,13 @@ if (!function_exists('kmc_ac_load_store')) {
                     $companies = is_array($decoded['companies'] ?? null) && count($decoded['companies']) > 0
                         ? $decoded['companies']
                         : $defaults['companies'];
-                    // Ensure newly registered 'billing' and 'operations' apps default to enabled for kmc_main on existing DB stores
+                    // Ensure newly registered 'billing', 'collection', and 'operations' apps default to enabled for kmc_main on existing DB stores
                     if (isset($companies['kmc_main']['apps']) && is_array($companies['kmc_main']['apps'])) {
                         if (!array_key_exists('billing', $companies['kmc_main']['apps'])) {
                             $companies['kmc_main']['apps']['billing'] = true;
+                        }
+                        if (!array_key_exists('collection', $companies['kmc_main']['apps'])) {
+                            $companies['kmc_main']['apps']['collection'] = true;
                         }
                         if (!array_key_exists('operations', $companies['kmc_main']['apps'])) {
                             $companies['kmc_main']['apps']['operations'] = true;
@@ -263,19 +278,23 @@ if (!function_exists('kmc_ac_role_default_apps')) {
 
         if ($isAdmin) {
             return [
+                'operations'     => true,
                 'hris'           => true,
                 'payroll'        => true,
                 'crm'            => true,
                 'billing'        => true,
+                'collection'     => true,
                 'inventory'      => true,
                 'demo_inventory' => true,
             ];
         }
         return [
+            'operations'     => true,
             'hris'           => true,
             'payroll'        => $isHr,
             'crm'            => $isMkt,
             'billing'        => false,
+            'collection'     => false,
             'inventory'      => false,
             'demo_inventory' => false,
         ];

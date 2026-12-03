@@ -6540,7 +6540,11 @@ function openSendProposalEmailModal(btn) {
   document.getElementById('spe_scope_preview').textContent = scope || 'Approved Engagement Proposal';
   document.getElementById('spe_to_email').value = email;
   document.getElementById('spe_subject').value = 'Official Engagement Proposal (' + ref + ') - ' + client;
-  document.getElementById('spe_note').value = '';
+  document.getElementById('spe_note').value =
+    'Thank you for your interest in partnering with K.M. Castillo Tax and Accounting Services.\n\n' +
+    'Please review our approved Engagement Proposal (' + ref + ') for ' + (scope || 'your requested services') + ' using the link below. ' +
+    'Should everything be in order, kindly reply with your confirmation or signed conforme so we can proceed with billing and onboarding.\n\n' +
+    'Please let us know if you have any questions or would like to schedule a quick call to discuss the scope and timeline.';
   document.getElementById('spe_pdf_link').href = 'proposal_pdf.php?ref=' + encodeURIComponent(ref);
   modal.style.display = 'flex';
 }
@@ -6584,8 +6588,8 @@ function closeSendProposalEmailModal() {
       </div>
 
       <div class="f-group" style="margin-bottom:14px;">
-        <label style="display:block;font-size:11.5px;font-weight:700;margin-bottom:4px;">Personal Message / Cover Note (Optional)</label>
-        <textarea name="custom_note" id="spe_note" rows="3" placeholder="Add any custom message or instructions for the client..." style="width:100%;padding:8px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:13px;box-sizing:border-box;"></textarea>
+        <label style="display:block;font-size:11.5px;font-weight:700;margin-bottom:4px;">Cover Message (Pre-filled — Editable)</label>
+        <textarea name="custom_note" id="spe_note" rows="5" placeholder="Add any custom message or instructions for the client..." style="width:100%;padding:8px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:13px;box-sizing:border-box;line-height:1.45;"></textarea>
       </div>
 
       <div style="font-size:11px;color:#64748b;margin-bottom:14px;">

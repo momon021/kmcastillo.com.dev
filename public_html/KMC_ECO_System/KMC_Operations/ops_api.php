@@ -553,6 +553,11 @@ try {
             ops_log($pdo, $me, 'Update Client', "Updated client portfolio profile for {$name} ({$code}).", $id);
             ops_json_ok(['id' => $id, 'message' => "Client '{$name}' updated and synced across KMC Operations & Marketing."]);
         } else {
+            $dupChk = $pdo->prepare('SELECT id, name FROM ops_clients WHERE client_code = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1');
+            $dupChk->execute([$code, $name]);
+            if ($dupRow = $dupChk->fetch(PDO::FETCH_ASSOC)) {
+                ops_json_err("A client with the same Client Code or Registered Business Name already exists ({$dupRow['name']}).");
+            }
             $ins = $pdo->prepare("
                 INSERT INTO ops_clients
                 (client_code, name, trade_name, tin, rdo_code, business_type, vat_status, sec_dti_no, contact_person, contact_email, contact_phone, address, google_drive_url, client_gc_link, billing_terms, retainer_amount, assigned_tl_user_id, status, date_acquired, notes, created_by)

@@ -1102,6 +1102,7 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
                 <option value="Onboarding">Onboarding</option>
                 <option value="Needs Review">Needs Review</option>
               </select>
+              <button type="button" class="ops-btn ops-btn-primary" onclick="openClientModal()">+ Add Client</button>
               <button type="button" class="ops-btn ops-btn-sec" onclick="openOpsModal('importClientsModal')">📥 Import CSV</button>
             </div>
           </div>
@@ -1109,6 +1110,18 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
             <table class="ops-table" id="opsClientsTable">
               <thead><tr><th>Action</th><th>Client / Entity</th><th>Availed Services &amp; Live Status</th><th>TIN / RDO &amp; Contact</th><th>Retainer / Terms</th><th>Account Status</th></tr></thead>
               <tbody>
+                <?php if (empty($clients)): ?>
+                  <tr>
+                    <td colspan="6" style="text-align:center;padding:36px 20px;color:#64748b;">
+                      <div style="font-size:15px;font-weight:800;color:#0f172a;margin-bottom:6px;">No clients in portfolio yet</div>
+                      <div style="font-size:12.5px;margin-bottom:14px;">Add your first client manually or import an existing client list via CSV.</div>
+                      <div style="display:inline-flex;gap:8px;flex-wrap:wrap;justify-content:center;">
+                        <button type="button" class="ops-btn ops-btn-primary" onclick="openClientModal()">+ Add Client</button>
+                        <button type="button" class="ops-btn ops-btn-sec" onclick="openOpsModal('importClientsModal')">📥 Import CSV</button>
+                      </div>
+                    </td>
+                  </tr>
+                <?php endif; ?>
                 <?php foreach ($clients as $cl):
                   $cSvcs = $clientServicesMap[(int)$cl['id']] ?? [];
                   $svcKeys = array_values(array_unique(array_map(fn($x) => (string)$x['service_line'], $cSvcs)));

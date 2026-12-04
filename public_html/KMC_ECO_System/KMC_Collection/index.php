@@ -341,6 +341,10 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
     <div class="sb-foot">
       <div class="u-name"><?= ops_e($me['full_name']) ?></div>
       <div class="u-role"><?= ops_e($isAdm ? 'Owner / Administrator' : 'Collection Department') ?></div>
+      <a href="logout.php" title="Sign out" style="display:flex;align-items:center;justify-content:center;gap:8px;margin-top:10px;padding:9px 12px;border-radius:8px;background:rgba(239,68,68,.14);border:1px solid rgba(239,68,68,.3);color:#fca5a5;font-size:12.5px;font-weight:700;text-decoration:none;transition:background .15s ease;" onmouseover="this.style.background='rgba(239,68,68,.24)';this.style.color='#fff'" onmouseout="this.style.background='rgba(239,68,68,.14)';this.style.color='#fca5a5'">
+        <svg style="width:16px;height:16px;fill:currentColor;" viewBox="0 0 24 24"><path d="M10.09 15.59L11.5 17l5-5-5-5-1.41 1.41L12.67 11H3v2h9.67l-2.58 2.59zM19 3H5c-1.11 0-2 .9-2 2v4h2V5h14v14H5v-4H3v4c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg>
+        <span>Sign Out</span>
+      </a>
     </div>
   </aside>
 

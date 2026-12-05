@@ -751,7 +751,7 @@
           <h4 style="margin:0;font-size:13.5px;font-weight:800;color:#0f172a;">Company Profile</h4>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             ${c.google_drive_url ? `<a class="ops-btn ops-btn-sec ops-btn-sm" href="${esc(c.google_drive_url)}" target="_blank">📁 Drive Folder</a>` : ''}
-            <button type="button" class="ops-btn ${isInactiveClient ? 'ops-btn-green' : 'ops-btn-red'} ops-btn-sm" onclick="toggleClientQuickStatus(${c.id}, '${isInactiveClient ? 'Active' : 'Inactive'}', ${JSON.stringify(c.name)}, ${activeRetCnt})">${isInactiveClient ? '▶ Reactivate Client' : '⏸ Mark Inactive'}</button>
+            <button type="button" class="ops-btn ${isInactiveClient ? 'ops-btn-green' : 'ops-btn-red'} ops-btn-sm" id="c360ToggleStatusBtn">${isInactiveClient ? '▶ Reactivate Client' : '⏸ Mark Inactive'}</button>
             <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="closeOpsModal('client360Modal');openDocModalForClient(${c.id});">📤 Upload Document</button>
             <button type="button" class="ops-btn ops-btn-primary ops-btn-sm" id="c360EditBtn">✏️ Edit Profile</button>
           </div>
@@ -939,6 +939,9 @@
         </div>
       `;
 
+      document.getElementById('c360ToggleStatusBtn')?.addEventListener('click', () => {
+        window.toggleClientQuickStatus(c.id, isInactiveClient ? 'Active' : 'Inactive', c.name, activeRetCnt);
+      });
       document.getElementById('c360EditBtn')?.addEventListener('click', () => {
         window.closeOpsModal('client360Modal');
         window.openClientModal(c);

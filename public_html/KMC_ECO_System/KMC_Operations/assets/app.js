@@ -1568,8 +1568,26 @@
           </div>`
         : '';
 
+      const tTasks = Array.isArray(data.tasks) ? data.tasks : [];
+      const doneTasks = tTasks.filter(tk => String(tk.status || '').toLowerCase() === 'completed').length;
+      const taskRowsHtml = tTasks.length
+        ? tTasks.map(tk => {
+            const isDone = String(tk.status || '').toLowerCase() === 'completed';
+            return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:9px;border:1px solid ${isDone ? '#bbf7d0' : '#e2e8f0'};background:${isDone ? '#f0fdf4' : '#fff'};">
+              <label style="display:flex;align-items:center;gap:9px;cursor:pointer;flex:1;margin:0;">
+                <input type="checkbox" ${isDone ? 'checked' : ''} onchange="toggleTicketTask(${tk.id}, ${t.id})" style="width:16px;height:16px;accent-color:#15803d;cursor:pointer;">
+                <div>
+                  <div style="font-size:12.5px;font-weight:700;color:${isDone ? '#166534' : '#0f172a'};text-decoration:${isDone ? 'line-through' : 'none'};">${esc(tk.title)}</div>
+                  <div style="font-size:11px;color:#64748b;">Dept: ${esc(tk.department || t.service_line)} · Assignee: <b>${esc(tk.assignee_name || t.assignee_name || 'Unassigned')}</b>${tk.due_date ? ' · Due: ' + esc(tk.due_date) : ''}</div>
+                </div>
+              </label>
+              <span class="pill ${isDone ? 'pill-green' : 'pill-normal'}">${esc(tk.status || 'Pending')}</span>
+            </div>`;
+          }).join('')
+        : '<div style="text-align:center;color:#64748b;padding:20px;font-size:12.5px;">No operational checklist tasks generated for this ticket yet.</div>';
+
       bodyEl.innerHTML = `
-        <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin-bottom:12px;padding:10px 12px;background:#0F172A;border-radius:10px;">
+        <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin-bottom:10px;padding:10px 12px;background:#0F172A;border-radius:10px;">
           <span style="font-size:11px;font-weight:800;color:#94A3B8;text-transform:uppercase;letter-spacing:0.5px;margin-right:4px;">Ticket Actions:</span>
           <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" id="tktActClaim">🙋 Assign to Me</button>
           <button type="button" class="ops-btn ops-btn-red ops-btn-sm" id="tktActEscalate">⚡ Escalate</button>
@@ -1582,20 +1600,36 @@
         ${nextStepBannerHtml}
         ${stepHandoffHtml}
 
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px;margin-bottom:12px;">
-          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;"><small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Ops Ticket ID</small><div style="font-weight:800;color:#1D4ED8;font-size:14px;margin-top:2px;">${esc(t.ops_ticket_no || 'Pre-Ops')}</div></div>
-          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;"><small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Queue &amp; Assignee</small><div style="font-weight:800;color:#0F172A;font-size:12.5px;margin-top:2px;">${esc(t.service_line)}</div><div style="font-size:11px;color:#64748B;">${esc(t.assignee_name)}</div></div>
-          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;"><small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Due Date &amp; SLA</small><div style="font-weight:800;color:#0F172A;font-size:12.5px;margin-top:2px;">${esc(t.due_date || '—')}</div><div style="font-size:11px;font-weight:700;color:${slaColor};">${slaText}</div></div>
-          ${!isBillingCleared ? `<div style="background:#FFFBEB;border:1px solid #FDE68A;border-radius:10px;padding:10px 12px;"><small style="color:#92400E;font-weight:700;text-transform:uppercase;font-size:10px;">Billing Status</small><div style="font-weight:800;color:#B45309;font-size:12.5px;margin-top:2px;">${esc(t.billing_status || t.payment_status || 'Pending Billing')}</div></div>` : `<div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;"><small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Priority &amp; QA</small><div style="font-weight:800;color:#0F172A;font-size:12.5px;margin-top:2px;">${esc(t.priority_tag || 'NORMAL')}</div><div style="font-size:11px;color:#64748B;">QA: ${esc(t.qa_name)}</div></div>`}
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:9px;margin-bottom:10px;">
+          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:9px 12px;">
+            <small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Ops Ticket &amp; Queue</small>
+            <div style="font-weight:800;color:#1D4ED8;font-size:13.5px;margin-top:2px;">${esc(t.ops_ticket_no || 'Pre-Ops')}</div>
+            <div style="font-size:11px;color:#475569;font-weight:700;">${esc(t.service_line)} · ${esc(t.priority_tag || 'NORMAL')}</div>
+          </div>
+          <div style="background:${t.assigned_user_id ? '#F0FDF4' : '#FEF2F2'};border:1px solid ${t.assigned_user_id ? '#BBF7D0' : '#FCA5A5'};border-radius:10px;padding:9px 12px;">
+            <small style="color:${t.assigned_user_id ? '#166534' : '#991B1B'};font-weight:800;text-transform:uppercase;font-size:10px;">👤 Assigned Specialist</small>
+            <div style="font-weight:800;color:${t.assigned_user_id ? '#0F172A' : '#B91C1C'};font-size:13px;margin-top:2px;">${t.assigned_user_id ? esc(t.assignee_name) : '⚠ Unassigned'}</div>
+            <div style="font-size:10.5px;color:#64748B;">${t.assigned_user_id ? 'Active Step Owner' : 'Click Assign to Me or Reassign'}</div>
+          </div>
+          <div style="background:${t.qa_reviewer_user_id ? '#EFF6FF' : '#FFFBEB'};border:1px solid ${t.qa_reviewer_user_id ? '#BFDBFE' : '#FDE68A'};border-radius:10px;padding:9px 12px;">
+            <small style="color:${t.qa_reviewer_user_id ? '#1E40AF' : '#92400E'};font-weight:800;text-transform:uppercase;font-size:10px;">🛡️ QA Reviewer / TL</small>
+            <div style="font-weight:800;color:${t.qa_reviewer_user_id ? '#0F172A' : '#B45309'};font-size:13px;margin-top:2px;">${t.qa_reviewer_user_id ? esc(t.qa_name) : '⚠ Not Set'}</div>
+            <div style="font-size:10.5px;color:#64748B;">Quality Sign-Off Reviewer</div>
+          </div>
+          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:9px 12px;">
+            <small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Due Date &amp; SLA</small>
+            <div style="font-weight:800;color:#0F172A;font-size:13px;margin-top:2px;">${esc(t.due_date || '—')}</div>
+            <div style="font-size:11px;font-weight:700;color:${slaColor};">${slaText}</div>
+          </div>
         </div>
 
-        <!-- Company & Client Details Card -->
-        <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:12px 14px;margin-bottom:12px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
-            <span style="font-size:12px;font-weight:800;color:#0F172A;">🏢 Company Details &mdash; ${esc(t.client_name)}</span>
-            <span class="pill pill-normal">${esc(t.business_type || 'Client')} · ${esc(t.client_code)}</span>
+        <!-- Compact Collapsible Company Details Strip (Optimized for Operations Tasks) -->
+        <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:8px 12px;margin-bottom:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;cursor:pointer;" onclick="const d=document.getElementById('tktCoDetailsGrid');if(d)d.style.display=d.style.display==='none'?'grid':'none';">
+            <span style="font-size:12px;font-weight:800;color:#0F172A;">🏢 ${esc(t.client_name)} <span style="font-weight:600;color:#64748B;">(${esc(t.client_code)} · ${esc(t.business_type || 'Client')} · TIN: ${esc(t.tin || '—')})</span></span>
+            <span style="font-size:11px;font-weight:700;color:#1d4ed8;">Details ▾</span>
           </div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:6px 14px;font-size:12px;color:#334155;">
+          <div id="tktCoDetailsGrid" style="display:none;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:6px 14px;font-size:12px;color:#334155;margin-top:8px;padding-top:8px;border-top:1px dashed #cbd5e1;">
             <div><span style="color:#64748B;">TIN:</span> <b>${esc(t.tin || '—')}</b></div>
             <div><span style="color:#64748B;">RDO Code:</span> <b>${esc(t.rdo_code || '—')}</b></div>
             <div><span style="color:#64748B;">SEC / DTI:</span> <b>${esc(t.sec_dti_no || '—')}</b></div>
@@ -1606,10 +1640,10 @@
           </div>
         </div>
 
-        ${t.scope_summary ? `<div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:9px;padding:10px 12px;font-size:12px;color:#1E3A8A;margin-bottom:12px;"><b>Request Scope:</b> ${esc(t.scope_summary)}</div>` : ''}
+        ${t.scope_summary ? `<div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:9px;padding:8px 12px;font-size:12px;color:#1E3A8A;margin-bottom:10px;"><b>Request Scope:</b> ${esc(t.scope_summary)}</div>` : ''}
 
         <!-- Collapsible Reassign & Status Update Panel (Hidden by default) -->
-        <div id="ticketReassignWrap" style="display:none;margin-bottom:14px;">
+        <div id="ticketReassignWrap" style="display:none;margin-bottom:12px;">
           <form id="ticketReassignForm" style="background:#F8FAFC;border:1.5px solid #BFDBFE;border-radius:10px;padding:14px 16px;">
             <div style="font-size:13px;font-weight:800;color:#0F172A;margin-bottom:10px;">🔀 Reassign Department, Staff &amp; Ticket Status</div>
             <input type="hidden" name="engagement_id" value="${t.id}">
@@ -1628,11 +1662,15 @@
           </form>
         </div>
 
-        <div style="display:flex;gap:6px;border-bottom:1px solid #E2E8F0;padding-bottom:8px;margin-bottom:12px;">
-          <button type="button" class="ops-btn ops-btn-primary ops-btn-sm tkt-sub-btn" onclick="switchTicketTab('tktTabTimeline', this)">Timeline &amp; History (${(data.timeline || []).length})</button>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid #E2E8F0;padding-bottom:8px;margin-bottom:10px;">
+          <button type="button" class="ops-btn ops-btn-primary ops-btn-sm tkt-sub-btn" onclick="switchTicketTab('tktTabTasks', this)">✅ Operations Tasks (${doneTasks}/${tTasks.length})</button>
+          <button type="button" class="ops-btn ops-btn-sec ops-btn-sm tkt-sub-btn" onclick="switchTicketTab('tktTabTimeline', this)">Timeline &amp; History (${(data.timeline || []).length})</button>
           <button type="button" class="ops-btn ops-btn-sec ops-btn-sm tkt-sub-btn" onclick="switchTicketTab('tktTabDocs', this)">Client Docs (${(data.documents || []).length})</button>
         </div>
-        <div id="tktTabTimeline" class="tkt-sub-pane" style="display:flex;flex-direction:column;gap:8px;">
+        <div id="tktTabTasks" class="tkt-sub-pane" style="display:flex;flex-direction:column;gap:7px;">
+          ${taskRowsHtml}
+        </div>
+        <div id="tktTabTimeline" class="tkt-sub-pane" style="display:none;flex-direction:column;gap:8px;">
           <form id="ticketQuickNoteForm" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
             <input type="hidden" name="engagement_id" value="${t.id}">
             <select id="tktNoteType" style="padding:7px 8px;border:1px solid #CBD5E1;border-radius:8px;font-size:12px;font-weight:700;background:#F8FAFC;">

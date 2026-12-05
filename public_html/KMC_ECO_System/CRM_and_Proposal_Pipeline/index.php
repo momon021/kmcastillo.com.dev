@@ -514,26 +514,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             kmc_mkt_save($store);
 
             $adminEmails = kmc_mkt_resolve_admin_emails($branding);
-            kmc_mkt_send_proposal_notif_email(
-                $adminEmails,
-                $branding,
-                "[For Re-Approval] Proposal {$editRef} — {$editedClientName}",
-                "Proposal Updated — Re-Approval Required",
-                "For Approval",
-                "#d97706",
-                [
-                    'Reference No.' => $editRef,
-                    'Client'        => $editedClientName,
-                    'Updated By'    => $actorName,
-                    'Contract Type' => $contractType,
-                    'Scope of Work' => implode(' + ', $summaries),
-                    'Proposed PF'   => 'PHP ' . number_format($finalPf, 2) . ($isNegotiated ? ' (Negotiated)' : ' (Standard)'),
-                ],
-                $mktDashboardBaseUrl . '?tab=view-approval-center',
-                'Review in Approval Center'
-            );
+            $editNotifDetails = [
+                'Reference No.' => $editRef,
+                'Client'        => $editedClientName,
+                'Updated By'    => $actorName,
+                'Contract Type' => $contractType,
+                'Scope of Work' => implode(' + ', $summaries),
+                'Proposed PF'   => 'PHP ' . number_format($finalPf, 2) . ($advancesTotal > 0 ? ' + Client Advances PHP ' . number_format($advancesTotal, 2) : ''),
+            ];
+            $editFlashMsg = "Proposal [{$editRef}] updated (PF: ₱" . number_format($finalPf, 2) . ($advancesTotal > 0 ? " + Advances: ₱" . number_format($advancesTotal, 2) : '') . ") and resubmitted for Admin Approval!";
+            $editRedirect = 'index.php?tab=view-approval-center&quick_pdf=' . urlencode($editRef) . '&flash=' . urlencode($editFlashMsg);
 
-            $flash = "Proposal [{$editRef}] updated. Per Owner Policy, changes to PF or Scope of Work automatically reset status to [For Approval] and notified Admin.";
+            register_shutdown_function(function () use ($adminEmails, $branding, $editRef, $editedClientName, $editNotifDetails, $mktDashboardBaseUrl) {
+                @ignore_user_abort(true);
+                if (function_exists('fastcgi_finish_request')) {
+                    @fastcgi_finish_request();
+                }
+                try {
+                    kmc_mkt_send_proposal_notif_email(
+                        $adminEmails, $branding,
+                        "[For Re-Approval] Proposal {$editRef} — {$editedClientName}",
+                        "Proposal Updated — Re-Approval Required", "For Approval", "#d97706",
+                        $editNotifDetails, $mktDashboardBaseUrl . '?tab=view-approval-center', 'Review in Approval Center'
+                    );
+                } catch (Throwable $e) {}
+            });
+            header('Location: ' . $editRedirect);
+            exit;
         } else {
             $nextNum = 2026110 + count($store['proposals']) + 1;
             $refNo = $prefix . '-' . $nextNum;

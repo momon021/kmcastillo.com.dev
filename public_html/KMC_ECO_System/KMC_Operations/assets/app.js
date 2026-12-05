@@ -1537,6 +1537,37 @@
             ✓ Ticket Completed &amp; Permanently Archived — No further action needed.
           </div>`;
 
+      const isUnassignedNow = (!t.assigned_user_id || !t.qa_reviewer_user_id);
+      const unassignedAlertHtml = (curSn >= 8 && curSn < 12 && isUnassignedNow)
+        ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;margin-bottom:12px;border-radius:10px;background:#FEF2F2;border:1.5px solid #FCA5A5;color:#991B1B;font-size:12.5px;">
+            <div><b>⚠ ${!t.assigned_user_id ? 'NO ASSIGNED SPECIALIST' : 'NO QA REVIEWER / TEAM LEADER'}</b> — Please assign ${!t.assigned_user_id && !t.qa_reviewer_user_id ? 'an Assigned Specialist and QA Reviewer' : (!t.assigned_user_id ? 'an Assigned Specialist' : 'a QA Reviewer / Team Leader')} before you can complete this step.</div>
+            <button type="button" class="ops-btn ops-btn-red ops-btn-sm" onclick="document.getElementById('tktActToggleReassign')?.click()">Assign Now →</button>
+          </div>`
+        : '';
+
+      const stepHandoffHtml = (nextStageMeta && nextStageMeta.next > 0)
+        ? `<div id="ticketStepHandoffWrap" style="display:none;margin-bottom:12px;padding:13px 15px;border-radius:10px;background:#F0F9FF;border:1.5px solid #38BDF8;">
+            <div style="font-size:13px;font-weight:800;color:#0C4A6E;margin-bottom:8px;">🔀 Step Handoff — Who should handle "${esc(nextStageMeta.stepTitle)}"?</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
+              <div class="ops-field" style="margin:0;">
+                <label style="font-size:11.5px;">Assign Next Step To (or Leave Unassigned)</label>
+                <select id="handoffNextAssignee">
+                  <option value="">-- Leave Unassigned (Queue Pool — Needs Assignee) --</option>
+                  ${staffOpts(0).replace('<option value="">-- Unassigned --</option>', '')}
+                </select>
+              </div>
+              <div class="ops-field" style="margin:0;">
+                <label style="font-size:11.5px;">QA Reviewer / Team Leader</label>
+                <select id="handoffNextQa">${staffOpts(t.qa_reviewer_user_id)}</select>
+              </div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;">
+              <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="document.getElementById('ticketStepHandoffWrap').style.display='none'">Cancel</button>
+              <button type="button" id="tktConfirmHandoffBtn" class="ops-btn ops-btn-primary ops-btn-sm">✓ Confirm &amp; Move to Next Step →</button>
+            </div>
+          </div>`
+        : '';
+
       bodyEl.innerHTML = `
         <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin-bottom:12px;padding:10px 12px;background:#0F172A;border-radius:10px;">
           <span style="font-size:11px;font-weight:800;color:#94A3B8;text-transform:uppercase;letter-spacing:0.5px;margin-right:4px;">Ticket Actions:</span>
@@ -1547,7 +1578,9 @@
         </div>
 
         ${stepperHtml}
+        ${unassignedAlertHtml}
         ${nextStepBannerHtml}
+        ${stepHandoffHtml}
 
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px;margin-bottom:12px;">
           <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;"><small style="color:#64748B;font-weight:700;text-transform:uppercase;font-size:10px;">Ops Ticket ID</small><div style="font-weight:800;color:#1D4ED8;font-size:14px;margin-top:2px;">${esc(t.ops_ticket_no || 'Pre-Ops')}</div></div>
@@ -1632,7 +1665,31 @@
           switchOpsTab('view-billing');
           return;
         }
+        if (curSn >= 8 && (!t.assigned_user_id || !t.qa_reviewer_user_id)) {
+          toast('Please assign BOTH an Assigned Specialist and QA Reviewer / Team Leader first before completing this step.', true);
+          const wrap = document.getElementById('ticketReassignWrap');
+          if (wrap && wrap.style.display === 'none') document.getElementById('tktActToggleReassign')?.click();
+          return;
+        }
+        const hWrap = document.getElementById('ticketStepHandoffWrap');
+        if (hWrap) {
+          hWrap.style.display = 'block';
+          hWrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          return;
+        }
         window.quickTicketAction(t.id, { stage_no: nextStageMeta.next, reason: nextStageMeta.reason }, nextStageMeta.reason, ev.currentTarget);
+      });
+      document.getElementById('tktConfirmHandoffBtn')?.addEventListener('click', (ev) => {
+        if (!nextStageMeta) return;
+        const nextUid = document.getElementById('handoffNextAssignee')?.value || '';
+        const nextQa  = document.getElementById('handoffNextQa')?.value || '';
+        window.quickTicketAction(t.id, {
+          stage_no: nextStageMeta.next,
+          assigned_user_id: nextUid,
+          qa_reviewer_user_id: nextQa,
+          allow_unassigned_handoff: 1,
+          reason: nextStageMeta.reason + (nextUid ? '' : ' (Moved to Queue as Unassigned)')
+        }, nextStageMeta.reason, ev.currentTarget);
       });
       document.getElementById('tktActToggleReassign')?.addEventListener('click', (ev) => {
         const wrap = document.getElementById('ticketReassignWrap');

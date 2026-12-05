@@ -230,20 +230,21 @@ try {
             }
         }
 
-        // KEY CONTROL: Service Delivery Stage Transitions require BOTH Assigned Specialist AND QA Reviewer / Team Leader
-        // and require handing off / assigning to another person before moving to the next Service Delivery step.
+        // KEY CONTROL: Completing / advancing a Service Delivery step requires the CURRENT step to have BOTH
+        // an Assigned Specialist and a QA Reviewer / Team Leader. Moving into the next step MAY either hand off
+        // to another person OR leave the next step Unassigned (emphasized in queue until someone is assigned).
         $oldStageNo = (int)$eng['stage_no'];
+        $allowUnassignedNext = !empty($_POST['allow_unassigned_handoff']);
         if ($finalStage >= 8 && $finalStage !== $oldStageNo) {
-            if (empty($newAssignee) || empty($newQa)) {
-                ops_json_err('Assignment Required: Before moving to the next Service Delivery step (Onboarding / Execution / QA / Delivery), BOTH an Assigned Specialist and a QA Reviewer / Team Leader must be assigned.', 422);
-            }
-            if ($oldStageNo >= 8 && $finalStage > $oldStageNo && $finalStage <= 11) {
-                $oldAssignee = (int)($eng['assigned_user_id'] ?? 0);
-                if ($finalStage === 10 && (int)$newQa === (int)$newAssignee) {
-                    ops_json_err('Quality Review Handoff Required: Please assign a different QA Reviewer / Team Leader (not the same person as the Specialist) before moving to Quality Review.', 422);
-                } elseif ($finalStage !== 10 && $oldAssignee > 0 && (int)$newAssignee === $oldAssignee) {
-                    ops_json_err('Step Handoff Required: Please assign this ticket to the next responsible person before moving it to the next Service Delivery step.', 422);
+            $hadCurrentAssignee = !empty($eng['assigned_user_id']);
+            $hadCurrentQa       = !empty($eng['qa_reviewer_user_id']);
+            if ($oldStageNo >= 8 && (!$hadCurrentAssignee || !$hadCurrentQa)) {
+                if (empty($newAssignee) || empty($newQa)) {
+                    ops_json_err('Assignment Required: This step is currently unassigned. Please assign BOTH an Assigned Specialist and a QA Reviewer / Team Leader before completing and moving to the next step.', 422);
                 }
+            }
+            if (!$allowUnassignedNext && (empty($newAssignee) || empty($newQa))) {
+                ops_json_err('Assignment Required: Please assign BOTH an Assigned Specialist and a QA Reviewer / Team Leader (or use the Step Handoff prompt to move as Unassigned).', 422);
             }
         }
 

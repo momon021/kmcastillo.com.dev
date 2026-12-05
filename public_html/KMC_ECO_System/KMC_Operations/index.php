@@ -501,10 +501,12 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
                     <?php
                       $isNewTkt = !empty($eg['created_at']) && (time() - strtotime((string)$eg['created_at'])) <= 172800;
                       $isMine   = ($myUserId > 0 && (int)($eg['assigned_user_id'] ?? 0) === $myUserId);
+                      $isUnass  = empty($eg['assigned_user_id']) && $sn >= 8 && $sn < 12;
                       $isXfer   = !empty($eg['updated_at']) && !empty($eg['created_at']) && $eg['updated_at'] !== $eg['created_at'] && (time() - strtotime((string)$eg['updated_at'])) <= 172800;
                     ?>
-                    <?php if ($isNewTkt || $isMine || $isXfer): ?>
+                    <?php if ($isUnass || $isNewTkt || $isMine || $isXfer): ?>
                       <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:3px;">
+                        <?php if ($isUnass): ?><span style="font-size:9.5px;font-weight:800;background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;padding:1px 7px;border-radius:999px;">⚠ UNASSIGNED — NEEDS ASSIGNEE</span><?php endif; ?>
                         <?php if ($isNewTkt): ?><span style="font-size:9.5px;font-weight:800;background:#dbeafe;color:#1d4ed8;padding:1px 6px;border-radius:999px;">🆕 NEW</span><?php endif; ?>
                         <?php if ($isMine): ?><span style="font-size:9.5px;font-weight:800;background:#dcfce7;color:#15803d;padding:1px 6px;border-radius:999px;">👤 ASSIGNED TO YOU</span><?php endif; ?>
                         <?php if ($isXfer && !$isNewTkt): ?><span style="font-size:9.5px;font-weight:800;background:#fef3c7;color:#b45309;padding:1px 6px;border-radius:999px;">🔀 TRANSFERRED / UPDATED</span><?php endif; ?>

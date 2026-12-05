@@ -409,6 +409,12 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
     </header>
 
     <div class="content">
+      <?php
+        if (is_file(__DIR__ . '/../shared/pending_client_approvals_banner.php')) {
+            require_once __DIR__ . '/../shared/pending_client_approvals_banner.php';
+            kmc_render_pending_client_approvals_banner($pdo, !empty($isAdm), 'KMC Collection');
+        }
+      ?>
       <div class="info-banner">
         <b>Internal Control Policy:</b> All SOAs issued by the Billing Portal automatically appear here (read-only on invoice amounts). Only authorized <b>Collection personnel</b> can verify bank payments, upload payment proofs, issue Official Receipts, log Promises to Pay, and generate the Monthly Collectible Report.
       </div>

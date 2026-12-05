@@ -349,6 +349,12 @@ try {
     </header>
 
     <div class="content">
+      <?php
+        if (is_file(__DIR__ . '/../shared/pending_client_approvals_banner.php')) {
+            require_once __DIR__ . '/../shared/pending_client_approvals_banner.php';
+            kmc_render_pending_client_approvals_banner($pdo, !empty($isAdm), 'KMC Billing');
+        }
+      ?>
       <div class="info-banner">
         <b>Internal Control Policy:</b> The Billing Portal handles <b>SOA / Invoice generation, recurring retainer schedules, email delivery, and billing adjustments</b> only. Once an SOA is issued or sent, it automatically flows to the <b>Collection Portal</b> where authorized Collection personnel verify bank payments and issue Official Receipts.
       </div>

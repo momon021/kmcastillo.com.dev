@@ -54,6 +54,7 @@ $PublicIncludePaths = @(
     "KMC Website\includes\header.php",
     "KMC Website\includes\footer.php",
     "KMC_ECO_System\shared\access_control_helper.php",
+    "KMC_ECO_System\shared\pending_client_approvals_banner.php",
     "KMC_ECO_System\Billing_SOA_and_Collection\smtp_mailer.php",
     "KMC_ECO_System\CRM_and_Proposal_Pipeline\index.php",
     "KMC_ECO_System\CRM_and_Proposal_Pipeline\marketing_engine.php",

@@ -772,6 +772,7 @@ try {
                 }
 
                 $initStage = ($routeMode === 'ops') ? 8 : 6;
+                $needsAdminApproval = (!$me['is_exec'] && !$me['can_approve']);
                 $billDay   = max(1, min(28, (int)($_POST['init_billing_day'] ?? 20)));
                 $dueDay    = max(1, min(28, (int)($_POST['init_due_day'] ?? 5)));
                 $payTerms  = trim((string)($_POST['init_payment_terms'] ?? '')) ?: '50% DP / 50% Upon Delivery';
@@ -783,13 +784,15 @@ try {
 
                 $insEng = $pdo->prepare("
                     INSERT INTO ops_engagements
-                    (ref_no, client_id, title, service_line, engagement_type, is_recurring, billing_frequency, billing_day_of_month, due_day_of_month, next_billing_date, recurring_status, stage_no, priority_tag, contract_fee, dp_required_pct, assigned_user_id, qa_reviewer_user_id, due_date, period_label, scope_notes, created_by)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (ref_no, client_id, title, service_line, engagement_type, is_recurring, billing_frequency, billing_day_of_month, due_day_of_month, next_billing_date, recurring_status, stage_no, priority_tag, contract_fee, dp_required_pct, assigned_user_id, qa_reviewer_user_id, due_date, period_label, scope_notes, status, created_by)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ");
                 $stNewE = $pdo->prepare('SELECT * FROM ops_engagements WHERE id = ? LIMIT 1');
                 $updTerms = $pdo->prepare('UPDATE ops_billing_ledger SET payment_terms = ? WHERE engagement_id = ?');
 
                 $totalCreatedFee = 0.0;
+                $createdEngIds = [];
+                $serviceNames = [];
                 foreach ($servicesInput as $svc) {
                     $sTitle = trim((string)($svc['title'] ?? ''));
                     if ($sTitle === '') continue;
@@ -808,33 +811,95 @@ try {
                         $nextBillDate = (strtotime($cand) < strtotime(date('Y-m-d'))) ? date('Y-m', strtotime('+1 month')) . '-' . $dayPad : $cand;
                     }
 
+                    $storedStage  = $needsAdminApproval ? 3 : $initStage;
+                    $storedStatus = $needsAdminApproval ? 'Pending Approval' : 'Active';
+
                     $insEng->execute([
                         $refNo, $newId, $sTitle, $sLine, $sType, $isRec, $sFreq, $billDay, $dueDay,
-                        $nextBillDate, $initStage, $opsPrio, $sFee, $dpPct, $opsStaff, $opsQa, $opsDue, $periodLbl, $notes, (int)$me['id']
+                        $nextBillDate, $storedStage, $opsPrio, $sFee, $dpPct, $opsStaff, $opsQa, $opsDue, $periodLbl, $notes, $storedStatus, (int)$me['id']
                     ]);
                     $newEngId = (int)$pdo->lastInsertId();
                     $createdRefs[] = $refNo;
+                    $createdEngIds[] = $newEngId;
+                    $serviceNames[] = "{$sTitle} ({$sLine} · ₱" . number_format($sFee, 2) . ")";
                     $totalCreatedFee += $sFee;
 
-                    $stNewE->execute([$newEngId]);
-                    $newEngRow = $stNewE->fetch(PDO::FETCH_ASSOC);
-                    if ($newEngRow) {
-                        ops_ensure_billing_record($pdo, $newEngRow, (int)$me['id']);
-                        $updTerms->execute([$payTerms, $newEngId]);
+                    if (!$needsAdminApproval) {
+                        $stNewE->execute([$newEngId]);
+                        $newEngRow = $stNewE->fetch(PDO::FETCH_ASSOC);
+                        if ($newEngRow) {
+                            ops_ensure_billing_record($pdo, $newEngRow, (int)$me['id']);
+                            $updTerms->execute([$payTerms, $newEngId]);
+                        }
+                        if ($initStage >= 8) {
+                            ops_assign_ticket_no($pdo, $newEngId, $sLine);
+                            ops_create_service_tasks($pdo, $newEngId, $newId, $sLine, $opsStaff, $opsQa, $opsDue, (int)$me['id']);
+                        }
                     }
-                    if ($initStage >= 8) {
-                        ops_assign_ticket_no($pdo, $newEngId, $sLine);
-                        ops_create_service_tasks($pdo, $newEngId, $newId, $sLine, $opsStaff, $opsQa, $opsDue, (int)$me['id']);
-                    }
-                    ops_log($pdo, $me, 'Create Engagement', "Auto-created engagement {$refNo}: '{$sTitle}' ({$sLine}, {$sFreq}, PHP " . number_format($sFee, 2) . ") from Client Portfolio.", $newId, $newEngId);
+                    ops_log($pdo, $me, 'Create Engagement', ($needsAdminApproval ? '[Pending Admin Approval] ' : '') . "Auto-created engagement {$refNo}: '{$sTitle}' ({$sLine}, {$sFreq}, PHP " . number_format($sFee, 2) . ") from Client Portfolio.", $newId, $newEngId);
                 }
 
                 if (!empty($createdRefs)) {
                     if ($retainer <= 0 && $totalCreatedFee > 0) {
                         $pdo->prepare('UPDATE ops_clients SET retainer_amount = ? WHERE id = ?')->execute([$totalCreatedFee, $newId]);
                     }
-                    $linkedSummary[] = 'KMC Billing Queue (' . count($createdRefs) . ' service' . (count($createdRefs) === 1 ? '' : 's') . ')';
-                    if ($initStage >= 8) $linkedSummary[] = 'Operations Service Delivery';
+                    if ($needsAdminApproval) {
+                        $pdo->prepare("UPDATE ops_clients SET status = 'Pending Approval' WHERE id = ?")->execute([$newId]);
+                        // Update Marketing inquiry_status to Pending Admin Approval
+                        try {
+                            $mktFile = dirname(__DIR__) . '/shared/marketing_module_store.json';
+                            $stM = $pdo->prepare("SELECT payload FROM kmc_state_store WHERE store_key = 'marketing_module_v2' LIMIT 1");
+                            $stM->execute();
+                            $rawDb = $stM->fetchColumn();
+                            $ms = is_string($rawDb) && $rawDb !== '' ? json_decode($rawDb, true) : (is_file($mktFile) ? json_decode((string)@file_get_contents($mktFile), true) : null);
+                            if (is_array($ms) && !empty($ms['clients'])) {
+                                foreach ($ms['clients'] as &$mc) {
+                                    if (strcasecmp(trim((string)($mc['id'] ?? '')), $code) === 0 || strcasecmp(trim((string)($mc['company_name'] ?? '')), $name) === 0) {
+                                        $mc['inquiry_status'] = 'Pending Admin Approval';
+                                        break;
+                                    }
+                                }
+                                unset($mc);
+                                $jOut = json_encode($ms, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                                if (is_string($jOut)) {
+                                    @file_put_contents($mktFile, $jOut, LOCK_EX);
+                                    $pdo->prepare("INSERT INTO kmc_state_store (store_key, payload) VALUES ('marketing_module_v2', ?) ON DUPLICATE KEY UPDATE payload = VALUES(payload)")->execute([$jOut]);
+                                }
+                            }
+                        } catch (Throwable $e) {}
+
+                        $metaJson = json_encode([
+                            'client_id'      => $newId,
+                            'client_code'    => $code,
+                            'client_name'    => $name,
+                            'target_stage'   => $initStage,
+                            'route_mode'     => $routeMode,
+                            'payment_terms'  => $payTerms,
+                            'engagement_ids' => $createdEngIds,
+                        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                        $targetLabel = $initStage >= 8 ? 'Operations Onboarding + Billing & Collection' : 'Billing & SOA Queue + Collection';
+                        $detailsText = "Client: {$name} ({$code})\nTarget Activation: {$targetLabel}\nPayment Terms: {$payTerms}\nServices: " . implode('; ', $serviceNames) . "\n<!--META:{$metaJson}-->";
+                        $pdo->prepare("
+                            INSERT INTO ops_approvals (engagement_id, client_id, approval_type, department, title, details, amount, status, requested_by, requested_by_name)
+                            VALUES (?, ?, 'Client Activation — Marketing, Billing & Collection', 'Executive', ?, ?, ?, 'Pending', ?, ?)
+                        ")->execute([
+                            $createdEngIds[0] ?? null,
+                            $newId,
+                            "Approve New Client Activation: {$name} (" . count($createdRefs) . " service" . (count($createdRefs) === 1 ? '' : 's') . ")",
+                            $detailsText,
+                            $totalCreatedFee,
+                            (int)$me['id'],
+                            (string)$me['full_name'],
+                        ]);
+                        $approverIds = ops_get_approver_ids($pdo);
+                        if (!empty($approverIds)) {
+                            ops_notify($pdo, $approverIds, "Admin Approval Needed: {$name}", "{$me['full_name']} added '{$name}' with " . count($createdRefs) . " service(s) totaling ₱" . number_format($totalCreatedFee, 2) . " for {$targetLabel}.", 'view-approvals');
+                        }
+                        $linkedSummary = ['Client Portfolio (Pending Admin Approval)', 'Marketing (Pending Approval)', 'Admin Approvals Queue (Marketing, Billing & Collection)'];
+                    } else {
+                        $linkedSummary[] = 'KMC Billing Queue (' . count($createdRefs) . ' service' . (count($createdRefs) === 1 ? '' : 's') . ')';
+                        if ($initStage >= 8) $linkedSummary[] = 'Operations Service Delivery';
+                    }
                 }
             }
 
@@ -1589,7 +1654,104 @@ try {
             ->execute([$decision, (int)$me['id'], (string)$me['full_name'], $remarks, $aid]);
 
         // Automatic workflow side-effects on approval!
-        if ($decision === 'Approved' && !empty($app['engagement_id'])) {
+        if ($app['approval_type'] === 'Client Activation — Marketing, Billing & Collection') {
+            $meta = [];
+            if (preg_match('/<!--META:(\{.*?\})-->/s', (string)($app['details'] ?? ''), $mm)) {
+                $decMeta = json_decode($mm[1], true);
+                if (is_array($decMeta)) $meta = $decMeta;
+            }
+            $cid = (int)($meta['client_id'] ?? $app['client_id'] ?? 0);
+            $engIds = array_values(array_filter(array_map('intval', (array)($meta['engagement_ids'] ?? []))));
+            if (empty($engIds) && !empty($app['engagement_id'])) $engIds = [(int)$app['engagement_id']];
+            $targetStage = ((int)($meta['target_stage'] ?? 6) >= 8) ? 8 : 6;
+            $payTerms = trim((string)($meta['payment_terms'] ?? '')) ?: '50% DP / 50% Upon Delivery';
+            $cCode = (string)($meta['client_code'] ?? '');
+            $cName = (string)($meta['client_name'] ?? '');
+
+            if ($decision === 'Approved') {
+                if ($cid > 0) {
+                    $pdo->prepare("UPDATE ops_clients SET status = 'Active' WHERE id = ?")->execute([$cid]);
+                }
+                try {
+                    if ($cCode !== '' || $cName !== '') {
+                        $pdo->prepare("UPDATE enterprise_clients SET status = 'Healthy' WHERE client_code = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?))")->execute([$cCode, $cName]);
+                    }
+                } catch (Throwable $e) {}
+                // Flip Marketing inquiry_status -> Qualified
+                try {
+                    $mktFile = dirname(__DIR__) . '/shared/marketing_module_store.json';
+                    $stM = $pdo->prepare("SELECT payload FROM kmc_state_store WHERE store_key = 'marketing_module_v2' LIMIT 1");
+                    $stM->execute();
+                    $rawDb = $stM->fetchColumn();
+                    $ms = is_string($rawDb) && $rawDb !== '' ? json_decode($rawDb, true) : (is_file($mktFile) ? json_decode((string)@file_get_contents($mktFile), true) : null);
+                    if (is_array($ms) && !empty($ms['clients'])) {
+                        foreach ($ms['clients'] as &$mc) {
+                            if (($cCode !== '' && strcasecmp(trim((string)($mc['id'] ?? '')), $cCode) === 0) || ($cName !== '' && strcasecmp(trim((string)($mc['company_name'] ?? '')), $cName) === 0)) {
+                                $mc['inquiry_status'] = 'Qualified';
+                                break;
+                            }
+                        }
+                        unset($mc);
+                        $jOut = json_encode($ms, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                        if (is_string($jOut)) {
+                            @file_put_contents($mktFile, $jOut, LOCK_EX);
+                            $pdo->prepare("INSERT INTO kmc_state_store (store_key, payload) VALUES ('marketing_module_v2', ?) ON DUPLICATE KEY UPDATE payload = VALUES(payload)")->execute([$jOut]);
+                        }
+                    }
+                } catch (Throwable $e) {}
+
+                // Activate every engagement -> route to Billing Queue (+ Ops tasks if Stage 8)
+                $stE = $pdo->prepare('SELECT * FROM ops_engagements WHERE id = ? LIMIT 1');
+                $updTerms = $pdo->prepare('UPDATE ops_billing_ledger SET payment_terms = ? WHERE engagement_id = ?');
+                foreach ($engIds as $eid) {
+                    $pdo->prepare("UPDATE ops_engagements SET status = 'Active', stage_no = ? WHERE id = ?")->execute([$targetStage, $eid]);
+                    $stE->execute([$eid]);
+                    $engRow = $stE->fetch(PDO::FETCH_ASSOC);
+                    if ($engRow) {
+                        ops_ensure_billing_record($pdo, $engRow, (int)$me['id']);
+                        $updTerms->execute([$payTerms, $eid]);
+                        if ($targetStage >= 8) {
+                            ops_assign_ticket_no($pdo, $eid, (string)$engRow['service_line']);
+                            ops_create_service_tasks(
+                                $pdo, $eid, (int)$engRow['client_id'], (string)$engRow['service_line'],
+                                !empty($engRow['assigned_user_id']) ? (int)$engRow['assigned_user_id'] : null,
+                                !empty($engRow['qa_reviewer_user_id']) ? (int)$engRow['qa_reviewer_user_id'] : null,
+                                $engRow['due_date'] ?: null,
+                                (int)$me['id']
+                            );
+                        }
+                    }
+                }
+            } elseif ($decision === 'Rejected') {
+                if ($cid > 0) {
+                    $pdo->prepare("UPDATE ops_clients SET status = 'Rejected' WHERE id = ?")->execute([$cid]);
+                }
+                foreach ($engIds as $eid) {
+                    $pdo->prepare("UPDATE ops_engagements SET status = 'Rejected' WHERE id = ?")->execute([$eid]);
+                }
+                try {
+                    $mktFile = dirname(__DIR__) . '/shared/marketing_module_store.json';
+                    $stM = $pdo->prepare("SELECT payload FROM kmc_state_store WHERE store_key = 'marketing_module_v2' LIMIT 1");
+                    $stM->execute();
+                    $rawDb = $stM->fetchColumn();
+                    $ms = is_string($rawDb) && $rawDb !== '' ? json_decode($rawDb, true) : (is_file($mktFile) ? json_decode((string)@file_get_contents($mktFile), true) : null);
+                    if (is_array($ms) && !empty($ms['clients'])) {
+                        foreach ($ms['clients'] as &$mc) {
+                            if (($cCode !== '' && strcasecmp(trim((string)($mc['id'] ?? '')), $cCode) === 0) || ($cName !== '' && strcasecmp(trim((string)($mc['company_name'] ?? '')), $cName) === 0)) {
+                                $mc['inquiry_status'] = 'Rejected';
+                                break;
+                            }
+                        }
+                        unset($mc);
+                        $jOut = json_encode($ms, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                        if (is_string($jOut)) {
+                            @file_put_contents($mktFile, $jOut, LOCK_EX);
+                            $pdo->prepare("INSERT INTO kmc_state_store (store_key, payload) VALUES ('marketing_module_v2', ?) ON DUPLICATE KEY UPDATE payload = VALUES(payload)")->execute([$jOut]);
+                        }
+                    }
+                } catch (Throwable $e) {}
+            }
+        } elseif ($decision === 'Approved' && !empty($app['engagement_id'])) {
             $eid = (int)$app['engagement_id'];
             if ($isOwnerApprovalType) {
                 $pdo->prepare("UPDATE ops_engagements SET dp_waived = 1, dp_waived_by = ?, billing_status = 'Owner Approved — Proceed' WHERE id = ?")

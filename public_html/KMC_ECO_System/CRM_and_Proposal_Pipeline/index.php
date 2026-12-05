@@ -2627,6 +2627,13 @@ function kmc_mkt_status_badge(string $status): string {
       </div>
     <?php endif; ?>
 
+    <?php
+      if ($isAdmin && is_file(__DIR__ . '/../shared/pending_client_approvals_banner.php')) {
+          require_once __DIR__ . '/../shared/pending_client_approvals_banner.php';
+          kmc_render_pending_client_approvals_banner(function_exists('kmc_pdo') ? kmc_pdo() : null, true, 'Marketing Portal');
+      }
+    ?>
+
     <!-- =====================================================================
          TAB 1: DASHBOARD (REWORKED MODERN MARKETING PIPELINE & INTELLIGENT ALERTS)
          ===================================================================== -->

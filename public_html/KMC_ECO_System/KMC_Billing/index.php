@@ -765,7 +765,7 @@ try {
 
 <!-- MODAL: ISSUE / EDIT SOA -->
 <div class="modal-bg" id="issueSoaModal">
-  <div class="modal">
+  <div class="modal" style="max-width:640px;width:95vw;overflow-x:hidden;">
 <?php
   $stdPayTerms = [
     '50% DP / 50% Upon Delivery',
@@ -1226,20 +1226,24 @@ function addIssAdvanceRow() {
   if (!list) return;
   const div = document.createElement('div');
   div.className = 'iss-adv-row';
-  div.style.cssText = 'display:grid;grid-template-columns:1.1fr 1.3fr 0.8fr 0.75fr auto;gap:6px;align-items:center;background:#fff;border:1px solid #99f6e4;border-radius:7px;padding:6px 8px;';
+  div.style.cssText = 'display:flex;flex-direction:column;gap:6px;background:#fff;border:1px solid #99f6e4;border-radius:8px;padding:8px 10px;box-sizing:border-box;max-width:100%;';
   div.innerHTML = `
-    <select class="ia-cat" onchange="updateIssLiveSummary()" style="padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;">
-      <option value="Government / BIR / SEC Fee">Gov / BIR / SEC</option>
-      <option value="LGU / Mayor's Permit Fee">LGU / Permit</option>
-      <option value="Notarial / Legal Fee">Notarial / Legal</option>
-      <option value="Transportation / Messenger">Transportation</option>
-      <option value="Courier / Printing / Supplies">Courier / Print</option>
-      <option value="Other Reimbursable Advance">Other Advance</option>
-    </select>
-    <input type="text" class="ia-desc" placeholder="Particulars..." oninput="updateIssLiveSummary()" style="padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;">
-    <input type="text" class="ia-ref" placeholder="Ref / OR" oninput="updateIssLiveSummary()" style="padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;">
-    <input type="number" step="0.01" min="0" class="ia-amt" placeholder="0.00" oninput="updateIssLiveSummary()" style="padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;font-weight:700;text-align:right;">
-    <button type="button" onclick="this.closest('.iss-adv-row').remove();updateIssLiveSummary();" style="border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;border-radius:6px;padding:5px 8px;font-weight:800;cursor:pointer;">✕</button>
+    <div style="display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto;gap:6px;align-items:center;">
+      <select class="ia-cat" onchange="updateIssLiveSummary()" style="width:100%;min-width:0;box-sizing:border-box;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
+        <option value="Government / BIR / SEC Fee">Gov / BIR / SEC Fee</option>
+        <option value="LGU / Mayor's Permit Fee">LGU / Permit Fee</option>
+        <option value="Notarial / Legal Fee">Notarial / Legal Fee</option>
+        <option value="Transportation / Messenger">Transportation / Messenger</option>
+        <option value="Courier / Printing / Supplies">Courier / Print / Supplies</option>
+        <option value="Other Reimbursable Advance">Other Reimbursable Advance</option>
+      </select>
+      <input type="number" step="0.01" min="0" class="ia-amt" placeholder="Amount (PHP)" oninput="updateIssLiveSummary()" style="width:100%;min-width:0;box-sizing:border-box;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;font-weight:700;text-align:right;">
+      <button type="button" title="Remove advance" onclick="this.closest('.iss-adv-row').remove();updateIssLiveSummary();" style="border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;border-radius:6px;padding:5px 9px;font-weight:800;cursor:pointer;flex-shrink:0;">✕</button>
+    </div>
+    <div style="display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:6px;align-items:center;">
+      <input type="text" class="ia-desc" placeholder="Particulars / Description..." oninput="updateIssLiveSummary()" style="width:100%;min-width:0;box-sizing:border-box;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
+      <input type="text" class="ia-ref" placeholder="Ref / OR No. (optional)" oninput="updateIssLiveSummary()" style="width:100%;min-width:0;box-sizing:border-box;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
+    </div>
   `;
   list.appendChild(div);
   updateIssLiveSummary();

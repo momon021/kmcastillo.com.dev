@@ -227,6 +227,9 @@ if (!function_exists('kmc_ac_load_store')) {
                         if (!array_key_exists('operations', $companies['kmc_main']['apps'])) {
                             $companies['kmc_main']['apps']['operations'] = true;
                         }
+                        if (!array_key_exists('payables', $companies['kmc_main']['apps'])) {
+                            $companies['kmc_main']['apps']['payables'] = true;
+                        }
                     }
                     $userAccess = is_array($decoded['user_access'] ?? null) ? $decoded['user_access'] : [];
                     return [

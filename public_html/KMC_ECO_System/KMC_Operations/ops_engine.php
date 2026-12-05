@@ -195,15 +195,14 @@ function ops_require_user(): array {
     $row['can_waive_dp'] = (bool)$perm['can_waive_dp'];
     $row['is_exec'] = in_array($row['ops_role'], ['Owner / Manager', 'Operations Admin'], true) || strtolower((string)$row['role']) === 'admin';
 
-    // Strictly align Marketing, Billing & Collection visibility with HRIS Access Control for non-Admins.
-    // Regardless of HRIS department, any KMC Operations user always has full access to all Service Delivery Teams + Document Archiving + Client Portfolio.
+    // Strictly align Marketing, Billing, Collection & Service Delivery Department visibility with HRIS Access Control & ops_user_permissions.
     $row['can_billing'] = (bool)$row['is_exec'];
     $row['can_collection'] = (bool)$row['is_exec'];
     if (!$row['is_exec'] && (int)$row['id'] > 0) {
-        $row['ops_depts'] = array_values(array_unique(array_merge(
-            is_array($row['ops_depts']) ? $row['ops_depts'] : [],
-            ['Audit', 'Tax Department', 'SEC', 'BIR LOA', 'Monthly', 'Archiving']
-        )));
+        $row['ops_depts'] = array_values(array_unique(is_array($row['ops_depts']) ? $row['ops_depts'] : []));
+        if (!in_array('Archiving', $row['ops_depts'], true)) {
+            $row['ops_depts'][] = 'Archiving';
+        }
         $acFile = dirname(__DIR__) . '/shared/access_control_helper.php';
         if (is_file($acFile)) require_once $acFile;
         if (function_exists('kmc_ac_load_store') && function_exists('kmc_ac_effective_apps')) {

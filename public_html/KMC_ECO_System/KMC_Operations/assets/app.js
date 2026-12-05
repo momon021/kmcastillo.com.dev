@@ -1196,8 +1196,13 @@
       const rowSt = (tr.getAttribute('data-status') || '').trim();
       const okSvc = !svc || svcs.includes(svc);
       const okSt  = !st || rowSt === st;
-      tr.style.display = (okSvc && okSt && rowMatchesTokens(tr, tokens)) ? '' : 'none';
+      const ok = (okSvc && okSt && rowMatchesTokens(tr, tokens));
+      tr.dataset.opsHidden = ok ? '0' : '1';
+      tr.style.display = ok ? '' : 'none';
     });
+    if (typeof window.paginateOpsTable === 'function') {
+      window.paginateOpsTable('opsClientsTable', true, 50);
+    }
   };
 
   window.renewMonthlyCycle = async (engagementId = null) => {

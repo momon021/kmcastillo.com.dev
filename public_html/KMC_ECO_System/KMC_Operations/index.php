@@ -162,6 +162,12 @@ $tasks = $pdo->query("
     ORDER BY FIELD(t.status, 'In Progress', 'Pending', 'Completed'), FIELD(t.priority_tag, 'URGENT', 'TO PASS', 'NORMAL', 'PARK'), t.due_date ASC
 ")->fetchAll(PDO::FETCH_ASSOC);
 
+// Strictly scope engagements & tasks to user's permitted Service Delivery departments for non-Admins
+if (empty($me['is_exec'])) {
+    $engagements = array_values(array_filter($engagements, fn($eg) => ops_user_has_dept($me, (string)($eg['service_line'] ?? ''))));
+    $tasks = array_values(array_filter($tasks, fn($tk) => ops_user_has_dept($me, (string)($tk['department'] ?? '')) || (int)($tk['assigned_user_id'] ?? 0) === (int)$me['id']));
+}
+
 // Load Billing Ledger
 $billingRows = $pdo->query("
     SELECT b.*, c.name AS client_name, e.ref_no, e.engagement_type, e.stage_no, e.dp_waived
@@ -334,7 +340,7 @@ function ops_svc_pill(string $svc): string {
 }
 
 // Helper to render a department workspace (Audit / Tax Department / Monthly)
-function render_dept_workspace(string $deptName, string $viewId, string $subtitle, array $engagements, array $tasks, int $myUserId = 0): void {
+function render_dept_workspace(string $deptName, string $viewId, string $subtitle, array $engagements, array $tasks, int $myUserId = 0, array $hrisUsers = []): void {
     // Include ALL Engaged clients (stage >= 6) so the delivery team can already prepare even before payment clears!
     $dEngs = array_values(array_filter($engagements, fn($e) => $e['service_line'] === $deptName && (int)$e['stage_no'] >= 6));
     $dTasks = array_values(array_filter($tasks, fn($t) => $t['department'] === $deptName));
@@ -1624,9 +1630,9 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
       <!-- ============================================================ -->
       <!-- 7, 8, 9. SERVICE DELIVERY DEPARTMENTS (AUDIT / TAX / MONTHLY)-->
       <!-- ============================================================ -->
-      <?php if (ops_user_has_dept($me, 'Audit'))          render_dept_workspace('Audit', 'view-audit', 'AFS Audit, Working Papers, Team Leader Quality Review & SEC/BIR Submission', $engagements, $tasks, (int)$me['id']); ?>
-      <?php if (ops_user_has_dept($me, 'Tax Department')) render_dept_workspace('Tax Department', 'view-tax', 'BIR LOA Handling, SEC Filings, Business Registrations & Tax Compliance', $engagements, $tasks, (int)$me['id']); ?>
-      <?php if (ops_user_has_dept($me, 'Monthly'))        render_dept_workspace('Monthly', 'view-monthly', 'Monthly Bookkeeping Retainers, QBO Reports & Recurring BIR Filings (2550Q, 1601C, 0619E)', $engagements, $tasks, (int)$me['id']); ?>
+      <?php if (ops_user_has_dept($me, 'Audit'))          render_dept_workspace('Audit', 'view-audit', 'AFS Audit, Working Papers, Team Leader Quality Review & SEC/BIR Submission', $engagements, $tasks, (int)$me['id'], $hrisUsers); ?>
+      <?php if (ops_user_has_dept($me, 'Tax Department')) render_dept_workspace('Tax Department', 'view-tax', 'BIR LOA Handling, SEC Filings, Business Registrations & Tax Compliance', $engagements, $tasks, (int)$me['id'], $hrisUsers); ?>
+      <?php if (ops_user_has_dept($me, 'Monthly'))        render_dept_workspace('Monthly', 'view-monthly', 'Monthly Bookkeeping Retainers, QBO Reports & Recurring BIR Filings (2550Q, 1601C, 0619E)', $engagements, $tasks, (int)$me['id'], $hrisUsers); ?>
 
       <!-- ============================================================ -->
       <!-- 10. REPORTS & AUDIT TRAIL                                    -->

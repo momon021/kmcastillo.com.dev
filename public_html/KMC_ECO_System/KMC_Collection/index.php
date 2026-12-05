@@ -601,11 +601,14 @@ $over30Cnt = (int)($aging['d31_60']['cnt'] + $aging['d61_90']['cnt'] + $aging['o
                   $nonPayStatuses = ['Reminder Sent', 'Overdue / Follow-up', 'Client Disputed', 'Service On Hold', 'Defaulted / Cancelled', 'Write-Off / Uncollectible'];
                   foreach ($issuedBillings as $b):
                   $st = (string)$b['payment_status'];
+                  if ($st === 'Fully Paid' && $b['_bal'] > 0.005) {
+                      $st = ((float)($b['advances_amount'] ?? 0) > 0.005) ? 'Advances Open' : 'Partial';
+                  }
                   $isNonPay = in_array($st, $nonPayStatuses, true);
                   $isClosedNonPay = in_array($st, ['Defaulted / Cancelled', 'Write-Off / Uncollectible'], true);
                   $pc = $st === 'Fully Paid' ? 'p-paid'
                       : ($st === '50% DP Paid' ? 'p-dp'
-                      : (in_array($st, ['Pending Owner Approval', 'Reminder Sent'], true) ? 'p-warn'
+                      : (in_array($st, ['Pending Owner Approval', 'Reminder Sent', 'Advances Open', 'Partial'], true) ? 'p-warn'
                       : (in_array($st, ['Overdue / Follow-up', 'Service On Hold', 'Defaulted / Cancelled', 'Write-Off / Uncollectible'], true) ? 'p-red' : 'p-open')));
                   $pillStyle = '';
                   if ($st === 'Client Disputed') $pillStyle = 'background:#f3e8ff;color:#6b21a8;';

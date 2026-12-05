@@ -63,6 +63,22 @@ $followups = $pdo->query("
 // Future Retainer Collectibles Projection (next 6 months)
 $futureProj = ops_project_future_billings($pdo, 6);
 
+// Client Advances added by Billing for Collection validation
+$advancesList = [];
+$pendingAdvCount = 0;
+try {
+    $advancesList = $pdo->query("
+        SELECT a.*, b.soa_no, b.description AS soa_desc, c.name AS client_name, c.client_code
+        FROM billing_advances a
+        JOIN ops_billing_ledger b ON b.id = a.billing_id
+        JOIN ops_clients c ON c.id = a.client_id
+        ORDER BY CASE WHEN a.status = 'Pending Validation' THEN 0 ELSE 1 END ASC, a.created_at DESC
+    ")->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($advancesList as $av) {
+        if ((string)$av['status'] === 'Pending Validation') $pendingAdvCount++;
+    }
+} catch (Throwable $e) {}
+
 // Compute Collection KPIs, AR Aging (5 buckets), Monthly Collectibles & Admin Overview KPIs
 $expectedAll    = 0.0;
 $unbilledAll    = 0.0;
@@ -84,7 +100,7 @@ $todayStr = date('Y-m-d');
 $todayTs  = strtotime($todayStr);
 
 foreach ($allBillings as $r) {
-    $net = max(0, (float)$r['total_fee'] + (float)($r['adjustment_amount'] ?? 0));
+    $net = max(0, (float)$r['total_fee'] + (float)($r['adjustment_amount'] ?? 0) + (float)($r['advances_amount'] ?? 0));
     $st  = (string)$r['payment_status'];
     $expectedAll += $net;
     if (in_array($st, ['Unbilled', 'Queued for Billing', ''], true)) {
@@ -93,7 +109,7 @@ foreach ($allBillings as $r) {
 }
 
 foreach ($issuedBillings as &$b) {
-    $net = max(0, (float)$b['total_fee'] + (float)($b['adjustment_amount'] ?? 0));
+    $net = max(0, (float)$b['total_fee'] + (float)($b['adjustment_amount'] ?? 0) + (float)($b['advances_amount'] ?? 0));
     $pd  = (float)$b['amount_paid'];
     $bal = max(0, $net - $pd);
     $b['_net'] = $net;
@@ -297,6 +313,10 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
     <button type="button" class="nav-btn" data-view="view-receipts" data-title="Official Receipts &amp; Payment Proofs" data-sub="Verified Bank Receipts, Uploaded Proofs &amp; Printable ORs">
       <span>🧾 Official Receipts</span>
       <span class="nav-badge"><?= count($payments) ?></span>
+    </button>
+    <button type="button" class="nav-btn" data-view="view-advances" data-title="Client Advances Validation" data-sub="Validate Out-of-Pocket Reimbursements Added by Billing on Top of Service Fees">
+      <span>💳 Advances Validation</span>
+      <?php if ($pendingAdvCount > 0): ?><span class="nav-badge warn"><?= $pendingAdvCount ?></span><?php endif; ?>
     </button>
     <button type="button" class="nav-btn" data-view="view-followups" data-title="Promise to Pay &amp; Follow-ups" data-sub="Client Payment Commitments, Call Logs &amp; Overdue PTP Alerts">
       <span>📞 Promise to Pay</span>
@@ -815,6 +835,98 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
         </div>
       </section>
       <?php endif; ?>
+      <!-- VIEW: CLIENT ADVANCES VALIDATION -->
+      <section class="view-pane" id="view-advances">
+        <div class="card">
+          <div class="card-hd">
+            <div>
+              <h3>💳 Client Advances &amp; Out-of-Pocket Reimbursements Validation</h3>
+              <div style="font-size:12px;color:var(--muted);margin-top:2px;">Billing adds advances on top of service fees; Collection validates receipts &amp; amounts before/during collection.</div>
+            </div>
+            <span class="pill <?= $pendingAdvCount > 0 ? 'p-warn' : 'p-paid' ?>"><?= $pendingAdvCount ?> Pending Validation</span>
+          </div>
+          <div class="tbl-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>SOA No</th>
+                  <th>Client</th>
+                  <th>Category &amp; Particulars</th>
+                  <th>Receipt / Ref</th>
+                  <th class="num">Advance Amount</th>
+                  <th>Added By</th>
+                  <th>Status</th>
+                  <th>Validation</th>
+                </tr>
+              </thead>
+              <tbody>
+                <?php if (empty($advancesList)): ?>
+                  <tr><td colspan="8" style="text-align:center;color:var(--muted);padding:24px;">No client advances recorded yet.</td></tr>
+                <?php else: foreach ($advancesList as $av):
+                  $avSt = (string)$av['status'];
+                  $avCls = $avSt === 'Validated' ? 'p-paid' : ($avSt === 'Disputed' ? 'p-red' : 'p-warn');
+                ?>
+                  <tr>
+                    <td><b><?= ops_e($av['soa_no']) ?></b></td>
+                    <td><b><?= ops_e($av['client_name']) ?></b><div style="font-size:11px;color:var(--muted);"><?= ops_e($av['client_code']) ?></div></td>
+                    <td>
+                      <div style="font-weight:700;"><?= ops_e($av['description']) ?></div>
+                      <div style="font-size:11px;color:var(--muted);"><?= ops_e($av['category']) ?></div>
+                    </td>
+                    <td><?= ops_e($av['receipt_ref'] ?: '—') ?></td>
+                    <td class="num">₱<?= number_format((float)$av['amount'], 2) ?></td>
+                    <td><?= ops_e($av['added_by_name']) ?><div style="font-size:10.5px;color:var(--muted);"><?= ops_e($av['created_at']) ?></div></td>
+                    <td>
+                      <span class="pill <?= $avCls ?>"><?= ops_e($avSt) ?></span>
+                      <?php if (!empty($av['validated_by_name'])): ?>
+                        <div style="font-size:10.5px;color:var(--muted);">By <?= ops_e($av['validated_by_name']) ?></div>
+                      <?php endif; ?>
+                      <?php if (!empty($av['validation_notes'])): ?>
+                        <div style="font-size:10.5px;color:#475569;"><?= ops_e($av['validation_notes']) ?></div>
+                      <?php endif; ?>
+                    </td>
+                    <td>
+                      <?php if ($avSt === 'Pending Validation'): ?>
+                        <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                          <button type="button" class="btn btn-teal btn-sm" onclick="validateAdvance(<?= (int)$av['id'] ?>, 'Validated')">✓ Validate</button>
+                          <button type="button" class="btn btn-red btn-sm" onclick="validateAdvance(<?= (int)$av['id'] ?>, 'Disputed')">⚠ Dispute</button>
+                        </div>
+                      <?php else: ?>
+                        <span style="font-size:11px;color:var(--muted);">Reviewed</span>
+                      <?php endif; ?>
+                    </td>
+                  </tr>
+                <?php endforeach; endif; ?>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+      <script>
+      async function validateAdvance(advId, decision) {
+        const notes = decision === 'Disputed'
+          ? (prompt('Enter reason for disputing this advance (returns to Billing):') || '')
+          : (prompt('Optional validation note / receipt check remarks:') || '');
+        if (decision === 'Disputed' && !notes.trim()) {
+          alert('Please provide a reason when disputing an advance.');
+          return;
+        }
+        try {
+          const fd = new FormData();
+          fd.append('csrf', CSRF);
+          fd.append('advance_id', String(advId));
+          fd.append('decision', decision);
+          fd.append('validation_notes', notes);
+          const res = await fetch('collection_api.php?action=validate_advance', { method: 'POST', body: fd, credentials: 'same-origin' });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || 'Validation failed');
+          showToast(data.message || ('Advance ' + decision));
+          setTimeout(() => location.reload(), 650);
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      }
+      </script>
     </div>
   </main>
 </div>

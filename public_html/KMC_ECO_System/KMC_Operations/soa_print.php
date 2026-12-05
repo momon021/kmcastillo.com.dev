@@ -29,10 +29,14 @@ if (!$soa) {
     exit('Statement of Account not found.');
 }
 
-$total   = (float)$soa['total_fee'];
-$dpReq   = (float)$soa['dp_required'];
-$paid    = (float)$soa['amount_paid'];
-$balance = max(0, $total - $paid);
+$baseFee  = (float)$soa['total_fee'];
+$adjAmt   = (float)($soa['adjustment_amount'] ?? 0);
+$advAmt   = (float)($soa['advances_amount'] ?? 0);
+$advNote  = trim((string)($soa['advances_note'] ?? ''));
+$total    = max(0, $baseFee + $adjAmt + $advAmt);
+$dpReq    = (float)$soa['dp_required'];
+$paid     = (float)$soa['amount_paid'];
+$balance  = max(0, $total - $paid);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -127,13 +131,39 @@ $balance = max(0, $total - $paid);
             <?php endif; ?>
           </td>
           <td style="white-space:nowrap;"><?=ops_e($soa['period_label'] ?: date('F Y'))?></td>
-          <td class="num"><b>₱<?=number_format($total, 2)?></b></td>
+          <td class="num"><b>₱<?=number_format($baseFee, 2)?></b></td>
         </tr>
+        <?php if ($advAmt > 0.005): ?>
+        <tr>
+          <td>
+            <b>Client Advances / Out-of-Pocket Reimbursements</b>
+            <?php if ($advNote !== ''): ?>
+              <div style="font-size:12px;color:#475569;margin-top:4px;"><?=ops_e($advNote)?></div>
+            <?php endif; ?>
+          </td>
+          <td style="white-space:nowrap;">Reimbursable</td>
+          <td class="num"><b>₱<?=number_format($advAmt, 2)?></b></td>
+        </tr>
+        <?php endif; ?>
+        <?php if (abs($adjAmt) > 0.005): ?>
+        <tr>
+          <td><b>Approved Billing Adjustment (<?= $adjAmt < 0 ? 'Credit Memo' : 'Debit Memo' ?>)</b></td>
+          <td style="white-space:nowrap;">Adjustment</td>
+          <td class="num"><b><?= ($adjAmt < 0 ? '-₱' : '₱') . number_format(abs($adjAmt), 2) ?></b></td>
+        </tr>
+        <?php endif; ?>
       </tbody>
     </table>
 
     <table class="totals">
-      <tr><td>Total Professional Fee</td><td class="num"><b>₱<?=number_format($total, 2)?></b></td></tr>
+      <tr><td>Total Professional Fee</td><td class="num">₱<?=number_format($baseFee, 2)?></td></tr>
+      <?php if ($advAmt > 0.005): ?>
+        <tr><td>Plus: Client Advances / Reimbursements</td><td class="num">₱<?=number_format($advAmt, 2)?></td></tr>
+      <?php endif; ?>
+      <?php if (abs($adjAmt) > 0.005): ?>
+        <tr><td>Approved Adjustments</td><td class="num"><?= ($adjAmt < 0 ? '(₱' . number_format(abs($adjAmt), 2) . ')' : '₱' . number_format($adjAmt, 2)) ?></td></tr>
+      <?php endif; ?>
+      <tr><td><b>Total Amount Billed</b></td><td class="num"><b>₱<?=number_format($total, 2)?></b></td></tr>
       <tr><td>50% Down Payment Option</td><td class="num">₱<?=number_format($dpReq > 0 ? $dpReq : round($total * 0.5, 2), 2)?></td></tr>
       <tr><td>Less: Confirmed Payments</td><td class="num" style="color:#15803d;">(₱<?=number_format($paid, 2)?>)</td></tr>
       <tr class="grand"><td>Balance Due</td><td class="num">₱<?=number_format($balance, 2)?></td></tr>

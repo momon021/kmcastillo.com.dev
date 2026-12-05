@@ -89,7 +89,7 @@ if ($action === 'export_aging_csv') {
     ")->fetchAll(PDO::FETCH_ASSOC);
     $todayTs = strtotime(date('Y-m-d'));
     foreach ($rows as $r) {
-        $net = max(0, (float)$r['total_fee'] + (float)($r['adjustment_amount'] ?? 0));
+        $net = max(0, (float)$r['total_fee'] + (float)($r['adjustment_amount'] ?? 0) + (float)($r['advances_amount'] ?? 0));
         $bal = max(0, $net - (float)$r['amount_paid']);
         if ($bal <= 0.005) continue;
         $dueTs = !empty($r['due_date']) ? strtotime((string)$r['due_date']) : $todayTs;
@@ -109,14 +109,14 @@ if ($action === 'export_monthly_collectibles_csv') {
     fputcsv($out, ['Type', 'Month', 'Issued Billed (PHP)', 'Collected (PHP)', 'Remaining Collectible (PHP)', 'Collection Rate (%)']);
 
     $rows = $pdo->query("
-        SELECT b.due_date, b.created_at, b.total_fee, b.adjustment_amount, b.amount_paid
+        SELECT b.due_date, b.created_at, b.total_fee, b.adjustment_amount, b.advances_amount, b.amount_paid
         FROM ops_billing_ledger b
         WHERE b.payment_status NOT IN ('Unbilled','Queued for Billing','')
     ")->fetchAll(PDO::FETCH_ASSOC);
     $byMonth = [];
     foreach ($rows as $r) {
         $ym = !empty($r['due_date']) ? substr((string)$r['due_date'], 0, 7) : substr((string)$r['created_at'], 0, 7);
-        $net = max(0, (float)$r['total_fee'] + (float)($r['adjustment_amount'] ?? 0));
+        $net = max(0, (float)$r['total_fee'] + (float)($r['adjustment_amount'] ?? 0) + (float)($r['advances_amount'] ?? 0));
         $pd  = (float)$r['amount_paid'];
         $bal = max(0, $net - $pd);
         if (!isset($byMonth[$ym])) $byMonth[$ym] = ['billed' => 0.0, 'paid' => 0.0, 'bal' => 0.0];
@@ -177,7 +177,7 @@ try {
             col_err('This engagement has not been issued by the Billing Department yet. Billing must issue the SOA first.', 422);
         }
 
-        $netTotal  = max(0, (float)$b['total_fee'] + (float)($b['adjustment_amount'] ?? 0));
+        $netTotal  = max(0, (float)$b['total_fee'] + (float)($b['adjustment_amount'] ?? 0) + (float)($b['advances_amount'] ?? 0));
         $alreadyPd = (float)$b['amount_paid'];
         $remaining = round(max(0, $netTotal - $alreadyPd), 2);
         if ($netTotal > 0 && $remaining <= 0.01) {
@@ -322,7 +322,7 @@ try {
         $b = $st->fetch(PDO::FETCH_ASSOC);
         if (!$b) col_err('Invoice record not found.', 404);
 
-        $netTotal = max(0, (float)$b['total_fee'] + (float)($b['adjustment_amount'] ?? 0));
+        $netTotal = max(0, (float)$b['total_fee'] + (float)($b['adjustment_amount'] ?? 0) + (float)($b['advances_amount'] ?? 0));
         $dpReq = (float)$b['dp_required'] > 0 ? (float)$b['dp_required'] : round($netTotal * 0.5, 2);
         if ((float)$b['amount_paid'] < $dpReq && empty($b['dp_waived']) && empty($b['owner_approved_by'])) {
             col_err('Cannot dispatch to Service Delivery before 50% Down Payment / Full Payment is verified or Owner / Admin approves a Special Case.', 422);
@@ -394,6 +394,34 @@ try {
 
         ops_log($pdo, $me, "Special Case {$decision}", "Special Case on {$b['soa_no']} {$decision}. {$remarks}", (int)$b['client_id'], (int)$b['engagement_id']);
         col_ok(['message' => "Special Case {$decision}."]);
+    }
+
+    // 7. Validate or Dispute Client Advances added by Billing
+    if ($action === 'validate_advance') {
+        $advId    = (int)($_POST['advance_id'] ?? 0);
+        $decision = in_array($_POST['decision'] ?? '', ['Validated', 'Disputed'], true) ? (string)$_POST['decision'] : '';
+        $notes    = trim((string)($_POST['validation_notes'] ?? ''));
+        if ($advId <= 0 || $decision === '') {
+            col_err('Valid Advance ID and decision (Validated or Disputed) are required.');
+        }
+
+        $st = $pdo->prepare('SELECT a.*, b.soa_no FROM billing_advances a JOIN ops_billing_ledger b ON b.id = a.billing_id WHERE a.id = ? LIMIT 1');
+        $st->execute([$advId]);
+        $adv = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$adv) col_err('Advance record not found.', 404);
+
+        $pdo->prepare('UPDATE billing_advances SET status=?, validated_by=?, validated_by_name=?, validation_notes=?, validated_at=NOW() WHERE id=?')
+            ->execute([$decision, (int)$me['id'], (string)$me['full_name'], $notes, $advId]);
+
+        $billId = (int)$adv['billing_id'];
+        $sumAdv = (float)$pdo->query("SELECT COALESCE(SUM(amount), 0) FROM billing_advances WHERE billing_id = {$billId} AND status <> 'Disputed'")->fetchColumn();
+        $advRows = $pdo->query("SELECT description, amount FROM billing_advances WHERE billing_id = {$billId} AND status <> 'Disputed' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        $advNoteStr = implode(' | ', array_map(fn($x) => $x['description'] . ' (₱' . number_format((float)$x['amount'], 2) . ')', $advRows));
+        $pdo->prepare('UPDATE ops_billing_ledger SET advances_amount=?, advances_note=? WHERE id=?')
+            ->execute([$sumAdv, $advNoteStr, $billId]);
+
+        ops_log($pdo, $me, "Advance {$decision}", "{$decision} advance '{$adv['description']}' (PHP " . number_format((float)$adv['amount'], 2) . ") on {$adv['soa_no']}." . ($notes ? " Notes: {$notes}" : ''), (int)$adv['client_id'], (int)$adv['engagement_id']);
+        col_ok(['message' => "Advance on {$adv['soa_no']} marked as {$decision}."]);
     }
 
     col_err('Unknown Collection action: ' . $action, 404);

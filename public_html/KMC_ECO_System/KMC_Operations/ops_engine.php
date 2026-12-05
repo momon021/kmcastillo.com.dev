@@ -589,7 +589,38 @@ function ops_ensure_schema(PDO $pdo): void {
         if (!in_array('adjustment_amount', $bCols2, true)) {
             $pdo->exec("ALTER TABLE ops_billing_ledger ADD COLUMN adjustment_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER total_fee");
         }
+        if (!in_array('advances_amount', $bCols2, true)) {
+            $pdo->exec("ALTER TABLE ops_billing_ledger ADD COLUMN advances_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER adjustment_amount");
+        }
+        if (!in_array('advances_note', $bCols2, true)) {
+            $pdo->exec("ALTER TABLE ops_billing_ledger ADD COLUMN advances_note TEXT NULL AFTER advances_amount");
+        }
     } catch (Throwable $e) {}
+
+    // Client Advances / Out-of-Pocket Reimbursements (Added by Billing, Validated by Collection)
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS billing_advances (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            billing_id INT NOT NULL,
+            engagement_id INT NOT NULL,
+            client_id INT NOT NULL,
+            category VARCHAR(60) NOT NULL DEFAULT 'Government / BIR / SEC Fee',
+            description VARCHAR(255) NOT NULL,
+            amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+            receipt_ref VARCHAR(120) NULL,
+            status VARCHAR(30) NOT NULL DEFAULT 'Pending Validation',
+            added_by INT NOT NULL,
+            added_by_name VARCHAR(150) NOT NULL,
+            validated_by INT NULL,
+            validated_by_name VARCHAR(150) NULL,
+            validation_notes TEXT NULL,
+            validated_at DATETIME NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_badv_billing (billing_id),
+            INDEX idx_badv_client (client_id),
+            INDEX idx_badv_status (status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ");
 
     // Billing Adjustments (Credit Memo / Debit Memo requested by Billing, approved by Owners/Admin)
     $pdo->exec("

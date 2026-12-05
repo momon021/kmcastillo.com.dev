@@ -159,7 +159,8 @@ try {
         if (!$b) bill_err('SOA record not found.', 404);
 
         $adj   = (float)($b['adjustment_amount'] ?? 0);
-        $total = max(0, (float)$b['total_fee'] + $adj);
+        $adv   = (float)($b['advances_amount'] ?? 0);
+        $total = max(0, (float)$b['total_fee'] + $adj + $adv);
         if ($total <= 0) {
             bill_err('Cannot email a ₱0.00 Statement of Account. Please set the Professional Fee and issue the SOA first.', 422);
         }
@@ -258,7 +259,25 @@ try {
         $pdo->prepare('UPDATE ops_engagements SET contract_fee=?, billing_status=? WHERE id=?')
             ->execute([$newFee, $newStatus, (int)$b['engagement_id']]);
 
-        ops_log($pdo, $me, 'SOA Issued', "Issued/Updated {$b['soa_no']} (Fee: PHP " . number_format($newFee, 2) . ", Terms: {$terms}, Due: {$due}).", (int)$b['client_id'], (int)$b['engagement_id']);
+        // Optional Client Advances / Reimbursements added on top of Service Fee during SOA issuance
+        $advAmt = max(0, round((float)($_POST['advances_amount'] ?? 0), 2));
+        if ($advAmt > 0) {
+            $advCat  = trim((string)($_POST['advances_category'] ?? 'Government / BIR / SEC Fee')) ?: 'Government / BIR / SEC Fee';
+            $advDesc = trim((string)($_POST['advances_note'] ?? '')) ?: 'Client Out-of-Pocket Advances / Reimbursements';
+            $advRef  = trim((string)($_POST['advances_receipt_ref'] ?? ''));
+            $pdo->prepare("
+                INSERT INTO billing_advances (billing_id, engagement_id, client_id, category, description, amount, receipt_ref, status, added_by, added_by_name)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'Pending Validation', ?, ?)
+            ")->execute([$billId, (int)$b['engagement_id'], (int)$b['client_id'], $advCat, $advDesc, $advAmt, $advRef, (int)$me['id'], (string)$me['full_name']]);
+
+            $sumAdv = (float)$pdo->query("SELECT COALESCE(SUM(amount), 0) FROM billing_advances WHERE billing_id = {$billId} AND status <> 'Disputed'")->fetchColumn();
+            $advRows = $pdo->query("SELECT category, description, amount FROM billing_advances WHERE billing_id = {$billId} AND status <> 'Disputed' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            $advNoteStr = implode(' | ', array_map(fn($x) => $x['description'] . ' (₱' . number_format((float)$x['amount'], 2) . ')', $advRows));
+            $pdo->prepare('UPDATE ops_billing_ledger SET advances_amount=?, advances_note=? WHERE id=?')
+                ->execute([$sumAdv, $advNoteStr, $billId]);
+        }
+
+        ops_log($pdo, $me, 'SOA Issued', "Issued/Updated {$b['soa_no']} (Fee: PHP " . number_format($newFee, 2) . ($advAmt > 0 ? ", Advances: PHP " . number_format($advAmt, 2) : '') . ", Terms: {$terms}, Due: {$due}).", (int)$b['client_id'], (int)$b['engagement_id']);
 
         if ($alsoEmail) {
             $emailMsg = $dispatchSoaEmail($billId, $toEmail, $ccEmails, $emailSubj, $terms, $due, $emailNote);
@@ -452,6 +471,37 @@ try {
 
         ops_log($pdo, $me, "Billing Adjustment {$decision}", "{$adj['adjustment_type']} (PHP " . number_format((float)$adj['amount'], 2) . ") {$decision}. {$remarks}", (int)$adj['client_id'], (int)$adj['engagement_id']);
         bill_ok(['message' => "Billing Adjustment marked as {$decision}."]);
+    }
+
+    // 7. Add Client Advances / Out-of-Pocket Reimbursements ON TOP OF any Billing / SOA
+    if ($action === 'add_advance') {
+        $billId  = (int)($_POST['billing_id'] ?? 0);
+        $cat     = trim((string)($_POST['category'] ?? 'Government / BIR / SEC Fee')) ?: 'Government / BIR / SEC Fee';
+        $desc    = trim((string)($_POST['description'] ?? ''));
+        $amt     = round((float)($_POST['amount'] ?? 0), 2);
+        $recRef  = trim((string)($_POST['receipt_ref'] ?? ''));
+        if ($billId <= 0 || $desc === '' || $amt <= 0) {
+            bill_err('Please select an SOA, enter an Advance Description, and specify an amount greater than ₱0.00.');
+        }
+
+        $st = $pdo->prepare('SELECT * FROM ops_billing_ledger WHERE id = ? LIMIT 1');
+        $st->execute([$billId]);
+        $b = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$b) bill_err('SOA record not found.', 404);
+
+        $pdo->prepare("
+            INSERT INTO billing_advances (billing_id, engagement_id, client_id, category, description, amount, receipt_ref, status, added_by, added_by_name)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'Pending Validation', ?, ?)
+        ")->execute([$billId, (int)$b['engagement_id'], (int)$b['client_id'], $cat, $desc, $amt, $recRef, (int)$me['id'], (string)$me['full_name']]);
+
+        $sumAdv = (float)$pdo->query("SELECT COALESCE(SUM(amount), 0) FROM billing_advances WHERE billing_id = {$billId} AND status <> 'Disputed'")->fetchColumn();
+        $advRows = $pdo->query("SELECT description, amount FROM billing_advances WHERE billing_id = {$billId} AND status <> 'Disputed' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        $advNoteStr = implode(' | ', array_map(fn($x) => $x['description'] . ' (₱' . number_format((float)$x['amount'], 2) . ')', $advRows));
+        $pdo->prepare('UPDATE ops_billing_ledger SET advances_amount=?, advances_note=? WHERE id=?')
+            ->execute([$sumAdv, $advNoteStr, $billId]);
+
+        ops_log($pdo, $me, 'Add Client Advance', "Added advance on {$b['soa_no']}: {$cat} — {$desc} (PHP " . number_format($amt, 2) . "). Pending Collection validation.", (int)$b['client_id'], (int)$b['engagement_id']);
+        bill_ok(['message' => "Added ₱" . number_format($amt, 2) . " advance to {$b['soa_no']}. Synced to Collection Portal for validation."]);
     }
 
     bill_err('Unknown Billing action: ' . $action, 404);

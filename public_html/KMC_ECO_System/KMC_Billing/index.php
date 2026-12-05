@@ -501,7 +501,8 @@ try {
               <tbody>
                 <?php foreach ($billings as $b):
                   $adj = (float)($b['adjustment_amount'] ?? 0);
-                  $net = max(0, (float)$b['total_fee'] + $adj);
+                  $adv = (float)($b['advances_amount'] ?? 0);
+                  $net = max(0, (float)$b['total_fee'] + $adj + $adv);
                   $st  = (string)$b['payment_status'];
                   $isUnb = in_array($st, ['Unbilled', 'Queued for Billing', ''], true);
                   $isPd  = in_array($st, ['Fully Paid', '50% DP Paid', 'Partial'], true);
@@ -526,6 +527,9 @@ try {
                     </td>
                     <td class="num">
                       ₱<?= number_format($net, 2) ?>
+                      <?php if ($adv > 0.005): ?>
+                        <div style="font-size:10.5px;color:#0f766e;" title="<?= ops_e((string)($b['advances_note'] ?? '')) ?>">+ Adv: ₱<?= number_format($adv, 2) ?></div>
+                      <?php endif; ?>
                       <?php if (abs($adj) > 0.005): ?>
                         <div style="font-size:10.5px;color:<?= $adj < 0 ? '#dc2626' : '#0284c7' ?>;">Adj: <?= ($adj > 0 ? '+' : '') . number_format($adj, 2) ?></div>
                       <?php endif; ?>
@@ -541,10 +545,12 @@ try {
                       <div style="display:flex;gap:5px;flex-wrap:wrap;">
                         <?php if ($isUnb): ?>
                           <button type="button" class="btn btn-primary btn-sm" onclick='openIssueSoaModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>🧾 Issue SOA</button>
+                          <button type="button" class="btn btn-ghost btn-sm" onclick='openAdvanceModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>+ Advances</button>
                         <?php else: ?>
                           <?php if ((float)$b['amount_paid'] <= 0): ?>
                             <button type="button" class="btn btn-ghost btn-sm" onclick='openIssueSoaModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>Edit SOA</button>
                           <?php endif; ?>
+                          <button type="button" class="btn btn-ghost btn-sm" onclick='openAdvanceModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>+ Advances</button>
                           <button type="button" class="btn btn-sky btn-sm" onclick='openEmailSoaModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'><?= !empty($b['soa_sent_at']) ? '✉ Resend' : '✉ Email' ?></button>
                           <a class="btn btn-ghost btn-sm" target="_blank" href="../KMC_Operations/soa_print.php?id=<?= (int)$b['id'] ?>">🖨 Print</a>
                           <button type="button" class="btn btn-ghost btn-sm" onclick='openAdjustModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>⚖ Adjust</button>
@@ -782,6 +788,29 @@ try {
           <input type="text" id="issTermsCustom" placeholder="Enter custom payment terms..." oninput="document.getElementById('issTerms').value=this.value" style="display:none;margin-top:6px;">
           <input type="hidden" name="payment_terms" id="issTerms" value="50% DP / 50% Upon Delivery">
         </div>
+        <div style="background:#f0fdfa;border:1px solid #99f6e4;border-radius:10px;padding:10px 12px;margin-top:10px;">
+          <div style="font-size:12px;font-weight:800;color:#0f766e;margin-bottom:6px;">💳 Optional: Add Client Advances / Out-of-Pocket Reimbursements (On Top of Service Fee)</div>
+          <div class="fg-row">
+            <div class="fg" style="margin-bottom:8px;">
+              <label>Advances Amount (PHP)</label>
+              <input type="number" step="0.01" min="0" name="advances_amount" id="issAdvAmt" placeholder="0.00">
+            </div>
+            <div class="fg" style="margin-bottom:8px;">
+              <label>Advance Category</label>
+              <select name="advances_category" id="issAdvCat">
+                <option value="Government / BIR / SEC Fee">Government / BIR / SEC Fee</option>
+                <option value="LGU / Mayor's Permit Fee">LGU / Mayor's Permit Fee</option>
+                <option value="Notarial / Legal Fee">Notarial / Legal Fee</option>
+                <option value="Courier / Printing / Supplies">Courier / Printing / Supplies</option>
+                <option value="Other Reimbursable Advance">Other Reimbursable Advance</option>
+              </select>
+            </div>
+          </div>
+          <div class="fg-row">
+            <div class="fg" style="margin-bottom:0;"><label>Advance Breakdown / Description</label><input type="text" name="advances_note" id="issAdvNote" placeholder="e.g. SEC filing fee + notarization"></div>
+            <div class="fg" style="margin-bottom:0;"><label>Receipt / Voucher Ref (Optional)</label><input type="text" name="advances_receipt_ref" id="issAdvRef" placeholder="e.g. OR-12345"></div>
+          </div>
+        </div>
         <div style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;padding:10px 12px;margin-top:10px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
             <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;color:#0369a1;cursor:pointer;margin:0;">
@@ -801,6 +830,41 @@ try {
       <div class="modal-ft">
         <button type="button" class="btn btn-ghost" onclick="closeModal('issueSoaModal')">Cancel</button>
         <button type="submit" class="btn btn-primary" id="issSubmitBtn">Save &amp; Issue SOA</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- MODAL: ADD CLIENT ADVANCE ON TOP OF BILLING -->
+<div class="modal-bg" id="advanceModal">
+  <div class="modal">
+    <div class="modal-hd"><h3>💳 Add Client Advance / Reimbursement</h3><button type="button" class="btn btn-ghost btn-sm" onclick="closeModal('advanceModal')">✕</button></div>
+    <form onsubmit="submitForm(event, 'add_advance', 'advanceModal')">
+      <div class="modal-bd">
+        <input type="hidden" name="billing_id" id="advBillId">
+        <div class="fg"><label>SOA / Client</label><input type="text" id="advLabel" readonly style="background:#f8fafc;"></div>
+        <div class="fg-row">
+          <div class="fg">
+            <label>Advance Category *</label>
+            <select name="category" required>
+              <option value="Government / BIR / SEC Fee">Government / BIR / SEC Fee</option>
+              <option value="LGU / Mayor's Permit Fee">LGU / Mayor's Permit Fee</option>
+              <option value="Notarial / Legal Fee">Notarial / Legal Fee</option>
+              <option value="Courier / Printing / Supplies">Courier / Printing / Supplies</option>
+              <option value="Other Reimbursable Advance">Other Reimbursable Advance</option>
+            </select>
+          </div>
+          <div class="fg"><label>Advance Amount (PHP) *</label><input type="number" step="0.01" min="0.01" name="amount" required placeholder="0.00"></div>
+        </div>
+        <div class="fg"><label>Description / Particulars *</label><input type="text" name="description" required placeholder="e.g. BIR Filing Penalty / SEC Registration Fee / Notarization"></div>
+        <div class="fg"><label>Receipt / Voucher Reference (Optional)</label><input type="text" name="receipt_ref" placeholder="e.g. OR #99214 / PCV-018"></div>
+        <div style="font-size:11.5px;color:#0f766e;background:#f0fdfa;border:1px solid #99f6e4;padding:8px 10px;border-radius:8px;">
+          Added ON TOP of the service fee and automatically queued in <b>KMC Collection</b> for validation &amp; collection.
+        </div>
+      </div>
+      <div class="modal-ft">
+        <button type="button" class="btn btn-ghost" onclick="closeModal('advanceModal')">Cancel</button>
+        <button type="submit" class="btn btn-primary">+ Add Advance to SOA</button>
       </div>
     </form>
   </div>
@@ -1168,6 +1232,11 @@ function openAdjustModal(b) {
   document.getElementById('adjBillId').value = b.id;
   document.getElementById('adjLabel').value = b.soa_no + ' — ' + b.client_name;
   openModal('adjustModal');
+}
+function openAdvanceModal(b) {
+  document.getElementById('advBillId').value = b.id;
+  document.getElementById('advLabel').value = b.soa_no + ' — ' + b.client_name + ' (Current Advances: ₱' + Number(b.advances_amount || 0).toLocaleString('en-PH', {minimumFractionDigits:2, maximumFractionDigits:2}) + ')';
+  openModal('advanceModal');
 }
 
 async function submitForm(e, action, modalId) {

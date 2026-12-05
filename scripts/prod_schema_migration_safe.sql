@@ -347,6 +347,34 @@ PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
 SET @sql = (SELECT IF(EXISTS(SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='ops_billing_ledger' AND COLUMN_NAME='adjustment_amount'), 'SELECT 1', 'ALTER TABLE ops_billing_ledger ADD COLUMN adjustment_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER total_fee'));
 PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
 
+SET @sql = (SELECT IF(EXISTS(SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='ops_billing_ledger' AND COLUMN_NAME='advances_amount'), 'SELECT 1', 'ALTER TABLE ops_billing_ledger ADD COLUMN advances_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER adjustment_amount'));
+PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @sql = (SELECT IF(EXISTS(SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='ops_billing_ledger' AND COLUMN_NAME='advances_note'), 'SELECT 1', 'ALTER TABLE ops_billing_ledger ADD COLUMN advances_note TEXT NULL AFTER advances_amount'));
+PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+
+CREATE TABLE IF NOT EXISTS billing_advances (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    billing_id INT NOT NULL,
+    engagement_id INT NOT NULL,
+    client_id INT NOT NULL,
+    category VARCHAR(60) NOT NULL DEFAULT 'Government / BIR / SEC Fee',
+    description VARCHAR(255) NOT NULL,
+    amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    receipt_ref VARCHAR(120) NULL,
+    status VARCHAR(30) NOT NULL DEFAULT 'Pending Validation',
+    added_by INT NOT NULL,
+    added_by_name VARCHAR(150) NOT NULL,
+    validated_by INT NULL,
+    validated_by_name VARCHAR(150) NULL,
+    validation_notes TEXT NULL,
+    validated_at DATETIME NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_badv_billing (billing_id),
+    INDEX idx_badv_client (client_id),
+    INDEX idx_badv_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- -----------------------------------------------------------------------------
 -- 3. VERIFICATION SUMMARY
 -- -----------------------------------------------------------------------------

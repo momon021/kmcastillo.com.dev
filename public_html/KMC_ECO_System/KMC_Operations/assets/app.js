@@ -754,15 +754,33 @@
       // Tab 4: Collection History (live from ops_billing_ledger)
       const colRows = (d.billing || []).map(b => {
         const paid = Number(b.amount_paid || 0);
-        const bal = Math.max(0, Number(b.total_fee || 0) - paid);
+        const netB = Math.max(0, Number(b.total_fee || 0) + Number(b.adjustment_amount || 0) + Number(b.advances_amount || 0));
+        const advB = Number(b.advances_amount || 0);
+        const bal = Math.max(0, netB - paid);
         return `<tr>
           <td><b>${esc(b.or_reference || '—')}</b></td>
-          <td>${esc(b.soa_no)}</td>
+          <td>${esc(b.soa_no)}${advB > 0 ? `<div style="font-size:10.5px;color:#0f766e;font-weight:700;">+ Advances: ${fmtMoney(advB)}</div>` : ''}</td>
           <td style="white-space:nowrap;">${b.paid_at ? esc(String(b.paid_at).slice(0, 10)) : '<span style="color:#d97706;font-weight:700;">Pending</span>'}</td>
           <td style="font-weight:700;color:#15803d;">${fmtMoney(paid)}</td>
           <td style="font-weight:700;color:${bal > 0 ? '#dc2626' : '#64748b'};">${fmtMoney(bal)}</td>
         </tr>`;
       }).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:20px;">No collection records yet.</td></tr>';
+
+      const advRows360 = (d.advances || []).map(a => `<tr>
+        <td><b>${esc(a.soa_no || '—')}</b></td>
+        <td><b>${esc(a.category)}</b><div style="font-size:11px;color:#64748b;">${esc(a.description)}</div></td>
+        <td>${esc(a.receipt_ref || '—')}</td>
+        <td style="font-weight:700;color:#0f766e;">${fmtMoney(a.amount)}</td>
+        <td><span class="pill ${a.status==='Validated'?'pill-green':'pill-topass'}">${esc(a.status)}</span></td>
+      </tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:14px;">No client advances recorded yet.</td></tr>';
+
+      const disbRows360 = (d.disbursements || []).map(p => `<tr>
+        <td><b>${esc(p.voucher_no)}</b></td>
+        <td><b>${esc(p.classification)}</b><div style="font-size:11px;color:#64748b;">${esc(p.particulars)}</div></td>
+        <td>${esc(p.payee)}</td>
+        <td style="font-weight:700;color:#4338ca;">${fmtMoney(p.amount)}</td>
+        <td><span class="pill pill-normal">${esc(p.status)}</span>${p.reimbursement_status && p.reimbursement_status !== 'N/A' ? `<div style="font-size:10px;color:#0f766e;">${esc(p.reimbursement_status)}</div>` : ''}</td>
+      </tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:14px;">No linked AP disbursements or government remittances yet.</td></tr>';
 
       // Tab 5: Operations & Assignments (Stage-based progress — no legacy task checklist)
       const opsRows = (d.engagements || []).map(e => {
@@ -817,6 +835,7 @@
           <button type="button" class="ops-btn ops-btn-sec ops-btn-sm c360-tab" onclick="switchClient360Tab('c360Engagements', this)">Engagements (${(d.engagements||[]).length})</button>
           ${perms.can_view_billing ? `<button type="button" class="ops-btn ops-btn-sec ops-btn-sm c360-tab" onclick="switchClient360Tab('c360Billing', this)">Billing History (${(d.billing||[]).length})</button>` : ''}
           ${perms.can_view_billing ? `<button type="button" class="ops-btn ops-btn-sec ops-btn-sm c360-tab" onclick="switchClient360Tab('c360Collection', this)">Collection History</button>` : ''}
+          <button type="button" class="ops-btn ops-btn-sec ops-btn-sm c360-tab" onclick="switchClient360Tab('c360Advances', this)">Advances &amp; Payables (${(d.advances||[]).length + (d.disbursements||[]).length})</button>
           <button type="button" class="ops-btn ops-btn-sec ops-btn-sm c360-tab" onclick="switchClient360Tab('c360Ops', this)">Operations &amp; Assignments</button>
           <button type="button" class="ops-btn ops-btn-sec ops-btn-sm c360-tab" onclick="switchClient360Tab('c360Docs', this)">Client Documents (${(d.documents||[]).length})</button>
         </div>
@@ -845,6 +864,13 @@
           <div style="margin-top:10px;padding:10px 12px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;font-size:12px;color:#334155;">
             <b style="color:#15803D;">Total Collected: ${fmtMoney(totals.collected)}</b> &bull; <b style="color:${totals.outstanding > 0 ? '#DC2626' : '#64748B'};">Outstanding: ${fmtMoney(totals.outstanding)}</b>
           </div>
+        </div>
+
+        <div id="c360Advances" class="c360-pane" style="display:none;">
+          <h4 style="margin:0 0 8px;font-size:13.5px;font-weight:800;color:#0f766e;">💳 Client Advances &amp; Reimbursements (Proposals / Billing / Collection)</h4>
+          <div class="ops-table-wrap" style="margin-bottom:14px;"><table class="ops-table"><thead><tr><th>SOA No</th><th>Category &amp; Particulars</th><th>Receipt / Ref</th><th>Amount</th><th>Status</th></tr></thead><tbody>${advRows360}</tbody></table></div>
+          <h4 style="margin:0 0 8px;font-size:13.5px;font-weight:800;color:#4338ca;">💸 Linked AP Disbursements &amp; Government Contributions (Payables Module)</h4>
+          <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Voucher No</th><th>Classification &amp; Particulars</th><th>Payee</th><th>Amount</th><th>Status</th></tr></thead><tbody>${disbRows360}</tbody></table></div>
         </div>
 
         <div id="c360Ops" class="c360-pane" style="display:none;">

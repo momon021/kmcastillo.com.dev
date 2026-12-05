@@ -375,6 +375,69 @@ CREATE TABLE IF NOT EXISTS billing_advances (
     INDEX idx_badv_status (status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS ap_disbursements (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    voucher_no VARCHAR(40) NOT NULL UNIQUE,
+    category VARCHAR(50) NOT NULL DEFAULT 'KMC Operating Expenses',
+    classification VARCHAR(80) NOT NULL DEFAULT 'General Operating Expense',
+    client_id INT NULL,
+    engagement_id INT NULL,
+    billing_id INT NULL,
+    contribution_period VARCHAR(40) NULL,
+    payee VARCHAR(180) NOT NULL,
+    particulars TEXT NOT NULL,
+    amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    due_date DATE NULL,
+    payment_method VARCHAR(50) NOT NULL DEFAULT 'Bank Transfer',
+    payment_reference VARCHAR(120) NULL,
+    is_reimbursable TINYINT(1) NOT NULL DEFAULT 0,
+    is_loan_principal TINYINT(1) NOT NULL DEFAULT 0,
+    client_funds_confirmed TINYINT(1) NOT NULL DEFAULT 0,
+    owner_advance_override TINYINT(1) NOT NULL DEFAULT 0,
+    supporting_doc_path VARCHAR(300) NULL,
+    proof_payment_path VARCHAR(300) NULL,
+    status VARCHAR(40) NOT NULL DEFAULT 'For Approval',
+    reimbursement_status VARCHAR(40) NOT NULL DEFAULT 'N/A',
+    reimbursed_billing_advance_id INT NULL,
+    requested_by INT NOT NULL,
+    requested_by_name VARCHAR(150) NOT NULL,
+    requested_dept VARCHAR(100) NULL,
+    approved_by INT NULL,
+    approved_by_name VARCHAR(150) NULL,
+    approval_remarks TEXT NULL,
+    approved_at DATETIME NULL,
+    paid_by INT NULL,
+    paid_by_name VARCHAR(150) NULL,
+    paid_at DATETIME NULL,
+    liquidated_at DATETIME NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_ap_cat (category),
+    INDEX idx_ap_status (status),
+    INDEX idx_ap_client (client_id),
+    INDEX idx_ap_due (due_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS ap_recurring_obligations (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    title VARCHAR(180) NOT NULL,
+    classification VARCHAR(80) NOT NULL DEFAULT 'Utilities',
+    payee VARCHAR(180) NOT NULL,
+    amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    frequency VARCHAR(30) NOT NULL DEFAULT 'Monthly',
+    due_day_of_month TINYINT NOT NULL DEFAULT 15,
+    next_due_date DATE NULL,
+    payment_method VARCHAR(50) NOT NULL DEFAULT 'Bank Transfer',
+    is_loan_principal TINYINT(1) NOT NULL DEFAULT 0,
+    is_payroll_linked TINYINT(1) NOT NULL DEFAULT 0,
+    status VARCHAR(20) NOT NULL DEFAULT 'Active',
+    notes TEXT NULL,
+    created_by INT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_ap_rec_next (next_due_date, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- -----------------------------------------------------------------------------
 -- 3. VERIFICATION SUMMARY
 -- -----------------------------------------------------------------------------

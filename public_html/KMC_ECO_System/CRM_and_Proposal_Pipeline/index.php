@@ -127,7 +127,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
 
-                $contractType = trim($_POST['contract_type'] ?? 'Monthly Retainers');
+                $rawCtArr = $_POST['contract_types'] ?? [];
+                if (is_array($rawCtArr) && !empty($rawCtArr)) {
+                    $cleanCt = array_values(array_filter(array_map('trim', $rawCtArr), fn($v) => $v !== ''));
+                    $contractType = !empty($cleanCt) ? implode(', ', $cleanCt) : trim($_POST['contract_type'] ?? 'Monthly Retainers');
+                } else {
+                    $contractType = trim($_POST['contract_type'] ?? 'Monthly Retainers');
+                }
                 $contractNatureMap = [
                     'Audit Contract'             => 'Audit',
                     'Monthly Retainers'          => 'Monthly',
@@ -384,6 +390,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ? (date('Y-m-') . str_pad((string)$billingDay, 2, '0', STR_PAD_LEFT))
             : '';
 
+        // Parse Multiple Client Advances (Always 100% Full Payment — Separate from PF)
+        $proposalAdvances = [];
+        $advancesTotal = 0.0;
+        $rawAdvJson = trim((string)($_POST['proposal_advances_json'] ?? ''));
+        if ($rawAdvJson !== '') {
+            $decAdv = json_decode($rawAdvJson, true);
+            if (is_array($decAdv)) {
+                if (!isset($store['advance_categories']) || !is_array($store['advance_categories'])) {
+                    $store['advance_categories'] = [
+                        'SEC Filing Fee', 'BIR Tax / Documentary Stamp Tax', "LGU / Mayor's Permit Fee",
+                        'Notarial / Legal Fee', 'SSS / PhilHealth / Pag-IBIG Contribution',
+                        'Transportation / Messenger', 'Courier / Printing'
+                    ];
+                }
+                foreach ($decAdv as $av) {
+                    $aCat  = trim((string)($av['category'] ?? ''));
+                    $aDesc = trim((string)($av['description'] ?? ''));
+                    $aAmt  = round((float)($av['amount'] ?? 0), 2);
+                    if ($aAmt <= 0 || ($aCat === '' && $aDesc === '')) continue;
+                    if ($aCat === '') $aCat = 'Client Advance';
+                    if ($aDesc === '') $aDesc = $aCat;
+                    $proposalAdvances[] = [
+                        'category'    => $aCat,
+                        'description' => $aDesc,
+                        'amount'      => $aAmt,
+                        'terms'       => '100% Full Payment',
+                    ];
+                    $advancesTotal += $aAmt;
+                    if (!in_array($aCat, $store['advance_categories'], true)) {
+                        $store['advance_categories'][] = $aCat;
+                    }
+                }
+            }
+        }
+
         $editRef = trim($_POST['edit_ref_no'] ?? '');
         $actorName  = trim((string)($me['name'] ?? ($_SESSION['user']['name'] ?? 'Employee')));
         $actorEmail = strtolower(trim((string)($me['email'] ?? ($_SESSION['user']['email'] ?? ''))));
@@ -401,6 +442,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $existing['scope_details'] = implode(' | ', $details);
                     $existing['standard_pf'] = $stdTotal;
                     $existing['final_pf'] = $finalPf;
+                    $existing['advances'] = $proposalAdvances;
+                    $existing['advances_total'] = $advancesTotal;
                     $existing['billing_frequency'] = $billingFreq;
                     $existing['billing_day_of_month'] = $billingDay;
                     $existing['due_day_of_month'] = $dueDay;
@@ -478,6 +521,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'scope_details'    => implode(' | ', $details),
                 'standard_pf'          => $stdTotal,
                 'final_pf'             => $finalPf,
+                'advances'             => $proposalAdvances,
+                'advances_total'       => $advancesTotal,
                 'is_negotiated'        => $isNegotiated,
                 'billing_frequency'    => $billingFreq,
                 'billing_day_of_month' => $billingDay,
@@ -907,6 +952,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 'name' => (string)($me['name'] ?? 'Marketing'),
                             ]);
                         }
+                        // Sync Proposal Client Advances (100% Full Payment) directly into Billing & Collection + Client Portfolio
+                        $propAdvs = is_array($prop['advances'] ?? null) ? $prop['advances'] : [];
+                        if (!empty($propAdvs)) {
+                            $stBFind = $opsPdo->prepare("SELECT b.id, b.engagement_id, b.client_id FROM ops_billing_ledger b JOIN ops_engagements e ON e.id = b.engagement_id WHERE e.ref_no = ? ORDER BY b.id DESC LIMIT 1");
+                            $stBFind->execute([(string)$prop['ref_no']]);
+                            $bHit = $stBFind->fetch(PDO::FETCH_ASSOC);
+                            if ($bHit) {
+                                $bIdHit = (int)$bHit['id'];
+                                $eIdHit = (int)$bHit['engagement_id'];
+                                $cIdHit = (int)$bHit['client_id'];
+                                $insAdv = $opsPdo->prepare("INSERT INTO billing_advances (billing_id, engagement_id, client_id, category, description, amount, receipt_ref, status, added_by, added_by_name) VALUES (?, ?, ?, ?, ?, ?, ?, 'Validated', ?, ?)");
+                                foreach ($propAdvs as $pa) {
+                                    $paAmt = round((float)($pa['amount'] ?? 0), 2);
+                                    if ($paAmt <= 0) continue;
+                                    $insAdv->execute([$bIdHit, $eIdHit, $cIdHit, (string)($pa['category'] ?? 'Client Advance'), (string)($pa['description'] ?? 'Proposal Advance'), $paAmt, (string)$prop['ref_no'], (int)($me['id'] ?? 0), (string)($me['name'] ?? 'Marketing')]);
+                                }
+                                $sumAdv = (float)$opsPdo->query("SELECT COALESCE(SUM(amount), 0) FROM billing_advances WHERE billing_id = {$bIdHit} AND status <> 'Disputed'")->fetchColumn();
+                                $advRows = $opsPdo->query("SELECT description, amount FROM billing_advances WHERE billing_id = {$bIdHit} AND status <> 'Disputed' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+                                $advNoteStr = implode(' | ', array_map(fn($x) => $x['description'] . ' (₱' . number_format((float)$x['amount'], 2) . ')', $advRows));
+                                $opsPdo->prepare('UPDATE ops_billing_ledger SET advances_amount=?, advances_note=? WHERE id=?')->execute([$sumAdv, $advNoteStr, $bIdHit]);
+                            }
+                        }
                     }
                 }
             } catch (Throwable $e) {}
@@ -1042,6 +1109,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 'id'   => (int)($me['id'] ?? 0),
                                 'name' => (string)($me['name'] ?? 'Marketing'),
                             ]);
+                        }
+                        // Sync Proposal Client Advances (100% Full Payment) directly into Billing & Collection + Client Portfolio
+                        $propAdvs = is_array($prop['advances'] ?? null) ? $prop['advances'] : [];
+                        if (!empty($propAdvs)) {
+                            $stBFind = $opsPdo->prepare("SELECT b.id, b.engagement_id, b.client_id FROM ops_billing_ledger b JOIN ops_engagements e ON e.id = b.engagement_id WHERE e.ref_no = ? ORDER BY b.id DESC LIMIT 1");
+                            $stBFind->execute([(string)$prop['ref_no']]);
+                            $bHit = $stBFind->fetch(PDO::FETCH_ASSOC);
+                            if ($bHit) {
+                                $bIdHit = (int)$bHit['id'];
+                                $eIdHit = (int)$bHit['engagement_id'];
+                                $cIdHit = (int)$bHit['client_id'];
+                                $insAdv = $opsPdo->prepare("INSERT INTO billing_advances (billing_id, engagement_id, client_id, category, description, amount, receipt_ref, status, added_by, added_by_name) VALUES (?, ?, ?, ?, ?, ?, ?, 'Validated', ?, ?)");
+                                foreach ($propAdvs as $pa) {
+                                    $paAmt = round((float)($pa['amount'] ?? 0), 2);
+                                    if ($paAmt <= 0) continue;
+                                    $insAdv->execute([$bIdHit, $eIdHit, $cIdHit, (string)($pa['category'] ?? 'Client Advance'), (string)($pa['description'] ?? 'Proposal Advance'), $paAmt, (string)$prop['ref_no'], (int)($me['id'] ?? 0), (string)($me['name'] ?? 'Marketing')]);
+                                }
+                                $sumAdv = (float)$opsPdo->query("SELECT COALESCE(SUM(amount), 0) FROM billing_advances WHERE billing_id = {$bIdHit} AND status <> 'Disputed'")->fetchColumn();
+                                $advRows = $opsPdo->query("SELECT description, amount FROM billing_advances WHERE billing_id = {$bIdHit} AND status <> 'Disputed' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+                                $advNoteStr = implode(' | ', array_map(fn($x) => $x['description'] . ' (₱' . number_format((float)$x['amount'], 2) . ')', $advRows));
+                                $opsPdo->prepare('UPDATE ops_billing_ledger SET advances_amount=?, advances_note=? WHERE id=?')->execute([$sumAdv, $advNoteStr, $bIdHit]);
+                            }
                         }
                     }
                 }
@@ -2433,9 +2522,6 @@ function kmc_mkt_status_badge(string $status): string {
       <button class="mkt-nav-btn <?= $activeTab === 'view-dashboard' ? 'active' : '' ?>" data-tab="view-dashboard">
         <span class="mkt-nav-left"><span class="mkt-nav-icon">📊</span><span>Dashboard</span></span>
       </button>
-      <button class="mkt-nav-btn <?= $activeTab === 'view-inquiries' ? 'active' : '' ?>" data-tab="view-inquiries">
-        <span class="mkt-nav-left"><span class="mkt-nav-icon">📋</span><span>Client Inquiries</span></span>
-      </button>
       <button class="mkt-nav-btn <?= $activeTab === 'view-create-proposal' ? 'active' : '' ?>" data-tab="view-create-proposal">
         <span class="mkt-nav-left"><span class="mkt-nav-icon">➕</span><span>Create Proposal</span></span>
       </button>
@@ -2445,12 +2531,6 @@ function kmc_mkt_status_badge(string $status): string {
       </button>
       <button class="mkt-nav-btn <?= ($activeTab === 'view-proposal-monitoring' || $activeTab === 'view-followup-tracker') ? 'active' : '' ?>" data-tab="view-proposal-monitoring">
         <span class="mkt-nav-left"><span class="mkt-nav-icon">📄</span><span>Proposal &amp; Follow-ups</span></span>
-      </button>
-      <button class="mkt-nav-btn <?= $activeTab === 'view-client-documents' ? 'active' : '' ?>" data-tab="view-client-documents">
-        <span class="mkt-nav-left"><span class="mkt-nav-icon">📁</span><span>Client Documents</span></span>
-      </button>
-      <button class="mkt-nav-btn <?= $activeTab === 'view-operations-turnover' ? 'active' : '' ?>" data-tab="view-operations-turnover">
-        <span class="mkt-nav-left"><span class="mkt-nav-icon">🔄</span><span>Operations Turnover</span></span>
       </button>
       <button class="mkt-nav-btn <?= $activeTab === 'view-marketing-reports' ? 'active' : '' ?>" data-tab="view-marketing-reports">
         <span class="mkt-nav-left"><span class="mkt-nav-icon">📈</span><span>Marketing Reports</span></span>
@@ -2491,6 +2571,11 @@ function kmc_mkt_status_badge(string $status): string {
       <?php if (!empty($mktEffApps['collection']) || $isAdmin): ?>
       <a class="mkt-nav-btn" href="../KMC_Collection/index.php" style="text-decoration:none;color:#cbd5e1;font-weight:600;">
         <span class="mkt-nav-left"><span class="mkt-nav-icon">💰</span><span>Collection Portal</span></span>
+      </a>
+      <?php endif; ?>
+      <?php if (!empty($mktEffApps['payables']) || $isAdmin): ?>
+      <a class="mkt-nav-btn" href="../KMC_Payables/index.php" style="text-decoration:none;color:#cbd5e1;font-weight:600;">
+        <span class="mkt-nav-left"><span class="mkt-nav-icon">💸</span><span>Payables &amp; Disbursement</span></span>
       </a>
       <?php endif; ?>
       <?php if (!empty($mktEffApps['hris']) || $isAdmin): ?>
@@ -3690,7 +3775,7 @@ function kmc_mkt_status_badge(string $status): string {
             <div class="f-group" style="position:relative;">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
                 <label style="margin:0;">Select Client *</label>
-                <a href="#" onclick="event.preventDefault();switchMktTab('view-inquiries');" style="font-size:11px;font-weight:700;color:#1d4ed8;text-decoration:none;">+ New Client</a>
+                <button type="button" onclick="openMktQuickClientModal()" style="background:#eff6ff;border:1px solid #93c5fd;color:#1d4ed8;font-size:11px;font-weight:800;padding:3px 9px;border-radius:6px;cursor:pointer;">+ Add New Client</button>
               </div>
               <div style="position:relative;">
                 <span style="position:absolute;left:10px;top:50%;transform:translateY(-50%);font-size:12px;color:#64748b;pointer-events:none;">🔍</span>
@@ -3997,13 +4082,36 @@ function kmc_mkt_status_badge(string $status): string {
             <?php endforeach; ?>
           </div>
 
+          <input type="hidden" name="proposal_advances_json" id="proposalAdvancesJson" value="[]">
+
+          <?php
+            $advCats = !empty($store['advance_categories']) && is_array($store['advance_categories'])
+              ? $store['advance_categories']
+              : ['SEC Filing Fee', 'BIR Tax / Documentary Stamp Tax', "LGU / Mayor's Permit Fee", 'Notarial / Legal Fee', 'SSS / PhilHealth / Pag-IBIG Contribution', 'Transportation / Messenger', 'Courier / Printing'];
+          ?>
+          <!-- MULTIPLE CLIENT ADVANCES (ALWAYS 100% FULL PAYMENT — SEPARATE ITEM) -->
+          <div style="margin-top:14px;margin-bottom:14px;padding:14px 16px;background:#f0fdfa;border:1.5px solid #99f6e4;border-radius:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+              <div>
+                <div style="font-size:13px;font-weight:800;color:#0f766e;">💳 Client Advances / Out-of-Pocket Reimbursements (Optional — Always 100% Full Payment)</div>
+                <div style="font-size:11.5px;color:#475569;">Listed as a separate item on the Proposal PDF &amp; synced to Billing, Collection &amp; Client Portfolio.</div>
+              </div>
+              <button type="button" class="btn btn-sm" onclick="addProposalAdvanceRow()" style="background:#0d9488;padding:6px 12px;">+ Add Advance</button>
+            </div>
+            <div id="propAdvancesList" style="display:flex;flex-direction:column;gap:8px;"></div>
+            <div id="propAdvancesSummary" style="display:none;margin-top:8px;padding:7px 11px;background:#0f766e;color:#fff;border-radius:7px;font-size:12px;font-weight:700;justify-content:space-between;align-items:center;">
+              <span id="propAdvCountTxt">0 Advances</span>
+              <span id="propAdvTotalTxt">Total Client Advances (100% Full Payment): ₱0.00</span>
+            </div>
+          </div>
+
           <div class="form-grid" style="background:#eff6ff;border:1.5px solid #93c5fd;border-radius:10px;padding:14px 16px;">
             <div class="f-group">
               <label>Automatic Standard PF (From Master Price List)</label>
               <input type="text" id="stdPfDisplay" value="₱0.00" readonly style="background:#fff;font-weight:900;font-size:16px;color:#1e3a8a;border-color:#2563eb;">
             </div>
             <div class="f-group">
-              <label>Special / Negotiated PF Override (Optional — Requires <?= htmlspecialchars($branding['approver_name']) ?> Approval)</label>
+              <label>Agreed Standard PF (Editable — Reflected Directly on Proposal PDF)</label>
               <input type="number" step="0.01" name="negotiated_pf" id="genNegotiatedPf" placeholder="Leave blank to use Automatic Master PF">
             </div>
             <div class="f-group">
@@ -4022,6 +4130,170 @@ function kmc_mkt_status_badge(string $status): string {
           </div>
         </form>
       </div>
+
+      <!-- INLINE ADD NEW CLIENT MODAL (WITH BIR RDO DROPDOWN & MULTI-CONTRACT TYPE) -->
+      <div id="mktQuickClientModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:1200;align-items:center;justify-content:center;padding:16px;">
+        <div style="background:#fff;border-radius:14px;width:100%;max-width:700px;max-height:92vh;overflow-y:auto;box-shadow:0 24px 60px rgba(15,23,42,.25);">
+          <div style="padding:15px 20px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;">
+            <h3 style="margin:0;font-size:16px;color:#0f172a;">➕ Add New Client (Direct to Create Proposal)</h3>
+            <button type="button" onclick="closeMktQuickClientModal()" style="border:0;background:#f1f5f9;padding:5px 10px;border-radius:7px;cursor:pointer;font-weight:800;">✕</button>
+          </div>
+          <form method="post" enctype="multipart/form-data" style="padding:18px 20px;">
+            <input type="hidden" name="mkt_action" value="add_client_inquiry">
+            <input type="hidden" name="return_tab" value="view-create-proposal">
+            <div class="form-grid" style="margin-bottom:10px;">
+              <div class="f-group"><label>Registered Business / Client Name *</label><input type="text" name="company_name" required placeholder="e.g. ABC Trading Corp."></div>
+              <div class="f-group"><label>TIN</label><input type="text" name="tin" placeholder="000-000-000-000"></div>
+              <div class="f-group">
+                <label>BIR RDO Code *</label>
+                <select name="rdo" required>
+                  <option value="">-- Select BIR RDO --</option>
+                  <option value="RDO 024 - Valenzuela City">RDO 024 - Valenzuela City</option>
+                  <option value="RDO 025A - Plaridel, Bulacan">RDO 025A - Plaridel, Bulacan</option>
+                  <option value="RDO 025B - Sta. Maria, Bulacan">RDO 025B - Sta. Maria, Bulacan</option>
+                  <option value="RDO 026 - Malabon / Navotas">RDO 026 - Malabon / Navotas</option>
+                  <option value="RDO 027 - Caloocan City">RDO 027 - Caloocan City</option>
+                  <option value="RDO 028 - Novaliches">RDO 028 - Novaliches</option>
+                  <option value="RDO 029 - Tondo / San Nicolas">RDO 029 - Tondo / San Nicolas</option>
+                  <option value="RDO 030 - Binondo">RDO 030 - Binondo</option>
+                  <option value="RDO 031 - Sta. Cruz">RDO 031 - Sta. Cruz</option>
+                  <option value="RDO 032 - Quiapo / Sampaloc / San Miguel">RDO 032 - Quiapo / Sampaloc / San Miguel</option>
+                  <option value="RDO 033 - Intramuros / Ermita / Malate">RDO 033 - Intramuros / Ermita / Malate</option>
+                  <option value="RDO 034 - Paco / Pandacan / Sta. Ana">RDO 034 - Paco / Pandacan / Sta. Ana</option>
+                  <option value="RDO 038 - North Quezon City">RDO 038 - North Quezon City</option>
+                  <option value="RDO 039 - South Quezon City">RDO 039 - South Quezon City</option>
+                  <option value="RDO 040 - Cubao">RDO 040 - Cubao</option>
+                  <option value="RDO 041 - Mandaluyong City">RDO 041 - Mandaluyong City</option>
+                  <option value="RDO 042 - San Juan City">RDO 042 - San Juan City</option>
+                  <option value="RDO 043 - Pasig City">RDO 043 - Pasig City</option>
+                  <option value="RDO 044 - Taguig / Pateros">RDO 044 - Taguig / Pateros</option>
+                  <option value="RDO 045 - Marikina City">RDO 045 - Marikina City</option>
+                  <option value="RDO 046 - Cainta / Taytay">RDO 046 - Cainta / Taytay</option>
+                  <option value="RDO 047 - East Makati">RDO 047 - East Makati</option>
+                  <option value="RDO 048 - West Makati">RDO 048 - West Makati</option>
+                  <option value="RDO 049 - North Makati">RDO 049 - North Makati</option>
+                  <option value="RDO 050 - South Makati">RDO 050 - South Makati</option>
+                  <option value="RDO 051 - Pasay City">RDO 051 - Pasay City</option>
+                  <option value="RDO 052 - Parañaque City">RDO 052 - Parañaque City</option>
+                  <option value="RDO 053A - Las Piñas City">RDO 053A - Las Piñas City</option>
+                  <option value="RDO 053B - Muntinlupa City">RDO 053B - Muntinlupa City</option>
+                  <option value="RDO 054A - Trece Martires, Cavite">RDO 054A - Trece Martires, Cavite</option>
+                  <option value="RDO 054B - Bacoor, Cavite">RDO 054B - Bacoor, Cavite</option>
+                  <option value="RDO 057 - Biñan, Laguna">RDO 057 - Biñan, Laguna</option>
+                  <option value="RDO 116 / 121 / 125 / 127 - Large Taxpayers Service">RDO 116 / 121 / 125 / 127 - Large Taxpayers Service</option>
+                  <option value="Other Provincial RDO">Other Provincial RDO</option>
+                </select>
+              </div>
+              <div class="f-group">
+                <label>Business Type</label>
+                <select name="business_type">
+                  <option value="Domestic Corporation">Domestic Corporation</option>
+                  <option value="One Person Corporation">One Person Corporation</option>
+                  <option value="Sole Proprietorship">Sole Proprietorship</option>
+                  <option value="Partnership">Partnership</option>
+                  <option value="Individual/Professional">Individual/Professional</option>
+                </select>
+              </div>
+              <div class="f-group">
+                <label>VAT Status</label>
+                <select name="vat_status">
+                  <option value="VAT">VAT</option>
+                  <option value="Non VAT">Non VAT</option>
+                  <option value="Not Yet Registered">Not Yet Registered</option>
+                </select>
+              </div>
+              <div class="f-group"><label>Contact Person *</label><input type="text" name="contact_person" required></div>
+              <div class="f-group"><label>Email *</label><input type="email" name="email" required></div>
+              <div class="f-group"><label>Phone / Viber</label><input type="text" name="phone"></div>
+            </div>
+            <div class="f-group" style="margin-bottom:10px;"><label>Business Address</label><input type="text" name="address" placeholder="Complete office address"></div>
+            <div class="f-group" style="margin-bottom:14px;">
+              <label>Service / Contract Type * (Select One or Multiple)</label>
+              <div style="display:flex;flex-wrap:wrap;gap:10px;padding:8px 10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;font-size:12.5px;">
+                <label style="display:flex;align-items:center;gap:5px;margin:0;cursor:pointer;"><input type="checkbox" name="contract_types[]" value="Monthly Retainers Contract" checked style="width:auto;"> Monthly Retainers</label>
+                <label style="display:flex;align-items:center;gap:5px;margin:0;cursor:pointer;"><input type="checkbox" name="contract_types[]" value="Audit Contract" style="width:auto;"> Audit Contract</label>
+                <label style="display:flex;align-items:center;gap:5px;margin:0;cursor:pointer;"><input type="checkbox" name="contract_types[]" value="Tax Department Proposal" style="width:auto;"> Tax Department / BIR LOA</label>
+                <label style="display:flex;align-items:center;gap:5px;margin:0;cursor:pointer;"><input type="checkbox" name="contract_types[]" value="SEC Proposal" style="width:auto;"> SEC Services</label>
+              </div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;border-top:1px solid #e2e8f0;padding-top:12px;">
+              <button type="button" class="btn btn-outline" onclick="closeMktQuickClientModal()">Cancel</button>
+              <button type="submit" class="btn">💾 Save Client &amp; Return to Proposal</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <script>
+      const MKT_ADV_CATS = <?= json_encode(array_values($advCats), JSON_UNESCAPED_UNICODE) ?>;
+      function openMktQuickClientModal(){ const m=document.getElementById('mktQuickClientModal'); if(m) m.style.display='flex'; }
+      function closeMktQuickClientModal(){ const m=document.getElementById('mktQuickClientModal'); if(m) m.style.display='none'; }
+
+      function onPropAdvCatChange(sel){
+        const row = sel.closest('.prop-adv-row');
+        const cust = row?.querySelector('.prop-adv-custom-cat');
+        if (sel.value === '__ADD_NEW__') {
+          if (cust) { cust.style.display = 'block'; cust.focus(); }
+        } else {
+          if (cust) { cust.style.display = 'none'; cust.value = ''; }
+        }
+        syncPropAdvancesJson();
+      }
+      function addProposalAdvanceRow(){
+        const list = document.getElementById('propAdvancesList');
+        if (!list) return;
+        const div = document.createElement('div');
+        div.className = 'prop-adv-row';
+        div.style.cssText = 'display:grid;grid-template-columns:1.3fr 1.6fr 0.9fr auto;gap:8px;align-items:start;background:#fff;border:1px solid #99f6e4;border-radius:8px;padding:8px 10px;';
+        const opts = MKT_ADV_CATS.map(c => `<option value="${c.replace(/"/g,'&quot;')}">${c}</option>`).join('');
+        div.innerHTML = `
+          <div>
+            <select class="prop-adv-cat" onchange="onPropAdvCatChange(this)" style="width:100%;padding:7px 8px;border:1px solid #cbd5e1;border-radius:7px;font-size:12px;">
+              ${opts}
+              <option value="__ADD_NEW__">+ Add New Category...</option>
+            </select>
+            <input type="text" class="prop-adv-custom-cat" placeholder="Type new category name..." oninput="syncPropAdvancesJson()" style="display:none;width:100%;margin-top:5px;padding:6px 8px;border:1px solid #0d9488;border-radius:7px;font-size:12px;">
+          </div>
+          <div>
+            <input type="text" class="prop-adv-desc" placeholder="Particulars (e.g. SEC Amendment Fee, BIR DST)" oninput="syncPropAdvancesJson()" style="width:100%;padding:7px 8px;border:1px solid #cbd5e1;border-radius:7px;font-size:12px;">
+          </div>
+          <div>
+            <input type="number" step="0.01" min="0" class="prop-adv-amt" placeholder="0.00" oninput="syncPropAdvancesJson()" style="width:100%;padding:7px 8px;border:1px solid #cbd5e1;border-radius:7px;font-size:12px;font-weight:700;text-align:right;">
+            <div style="font-size:10px;color:#0f766e;font-weight:700;text-align:right;margin-top:2px;">100% Full Payment</div>
+          </div>
+          <div>
+            <button type="button" onclick="this.closest('.prop-adv-row').remove();syncPropAdvancesJson();" style="padding:7px 9px;border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;border-radius:7px;font-weight:800;cursor:pointer;">✕</button>
+          </div>
+        `;
+        list.appendChild(div);
+        syncPropAdvancesJson();
+      }
+      function syncPropAdvancesJson(){
+        const rows = document.querySelectorAll('#propAdvancesList .prop-adv-row');
+        const arr = [];
+        let tot = 0;
+        rows.forEach(r => {
+          const catSel = r.querySelector('.prop-adv-cat')?.value || '';
+          const custCat = (r.querySelector('.prop-adv-custom-cat')?.value || '').trim();
+          const cat = catSel === '__ADD_NEW__' ? custCat : catSel;
+          const desc = (r.querySelector('.prop-adv-desc')?.value || '').trim();
+          const amt = parseFloat(r.querySelector('.prop-adv-amt')?.value || '0') || 0;
+          if (amt > 0) {
+            arr.push({ category: cat || 'Client Advance', description: desc || cat || 'Client Advance', amount: amt });
+            tot += amt;
+          }
+        });
+        const hid = document.getElementById('proposalAdvancesJson');
+        if (hid) hid.value = JSON.stringify(arr);
+        const sumBox = document.getElementById('propAdvancesSummary');
+        if (sumBox) {
+          sumBox.style.display = rows.length > 0 ? 'flex' : 'none';
+          document.getElementById('propAdvCountTxt').textContent = arr.length + ' Client Advance' + (arr.length === 1 ? '' : 's') + ' Added';
+          document.getElementById('propAdvTotalTxt').textContent = 'Total Client Advances (100% Full Payment): ₱' + tot.toLocaleString('en-PH', {minimumFractionDigits:2, maximumFractionDigits:2});
+        }
+      }
+      document.getElementById('proposalGenForm')?.addEventListener('submit', syncPropAdvancesJson);
+      </script>
     </section>
 
     <!-- =====================================================================
@@ -4190,7 +4462,6 @@ function kmc_mkt_status_badge(string $status): string {
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <button type="button" class="btn btn-outline btn-sm" onclick="openEmailSettingsModal()" style="padding:7px 12px;">⚙ Email Defaults</button>
-            <button type="button" class="btn btn-sm" id="btnTogglePmFollowup" onclick="togglePmFollowupDrawer()" style="background:#0284c7;">+ Log Follow-up</button>
           </div>
         </div>
 

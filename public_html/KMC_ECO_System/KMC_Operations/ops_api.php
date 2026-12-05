@@ -330,11 +330,30 @@ try {
         $billing = $stB->fetchAll(PDO::FETCH_ASSOC);
 
         $totalBilled = 0.0;
+        $totalAdvances = 0.0;
         $totalCollected = 0.0;
         foreach ($billing as $br) {
-            $totalBilled += (float)($br['total_fee'] ?? 0);
+            $advAmt = (float)($br['advances_amount'] ?? 0);
+            $adjAmt = (float)($br['adjustment_amount'] ?? 0);
+            $totalBilled += max(0, (float)($br['total_fee'] ?? 0) + $adjAmt + $advAmt);
+            $totalAdvances += $advAmt;
             $totalCollected += (float)($br['amount_paid'] ?? 0);
         }
+
+        // Load itemized Client Advances (from Billing/Collection/Proposals) & Payables Disbursements
+        $clientAdvances = [];
+        try {
+            $stAdv = $pdo->prepare("SELECT a.*, b.soa_no FROM billing_advances a LEFT JOIN ops_billing_ledger b ON b.id = a.billing_id WHERE a.client_id = ? ORDER BY a.created_at DESC");
+            $stAdv->execute([$cid]);
+            $clientAdvances = $stAdv->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {}
+
+        $clientDisbursements = [];
+        try {
+            $stAp = $pdo->prepare("SELECT id, voucher_no, category, classification, payee, particulars, amount, status, reimbursement_status, due_date, paid_at FROM ap_disbursements WHERE client_id = ? ORDER BY created_at DESC");
+            $stAp->execute([$cid]);
+            $clientDisbursements = $stAp->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {}
 
         $docs = ops_get_consolidated_documents($pdo, $cid, (string)$client['name']);
 
@@ -349,11 +368,14 @@ try {
         }
 
         ops_json_ok([
-            'client'      => $client,
-            'engagements' => $engagements,
-            'billing'     => $canViewBilling ? $billing : [],
-            'totals'      => [
+            'client'        => $client,
+            'engagements'   => $engagements,
+            'billing'       => $canViewBilling ? $billing : [],
+            'advances'      => $clientAdvances,
+            'disbursements' => $clientDisbursements,
+            'totals'        => [
                 'billed'      => round($totalBilled, 2),
+                'advances'    => round($totalAdvances, 2),
                 'collected'   => round($totalCollected, 2),
                 'outstanding' => round(max(0.0, $totalBilled - $totalCollected), 2),
             ],

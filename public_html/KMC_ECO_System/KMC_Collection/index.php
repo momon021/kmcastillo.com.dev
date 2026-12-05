@@ -303,31 +303,19 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
     </div>
 
     <div class="sb-sec">Collection Operations</div>
-    <button type="button" class="nav-btn active" data-view="view-overview" data-title="Collection Dashboard" data-sub="Total Billings, Collections, Outstanding AR, Aging &amp; Future Collectibles">
+    <button type="button" class="nav-btn active" data-view="view-overview" data-title="Collection Dashboard" data-sub="Total Billings, Collections, Service Fees vs Client Advances &amp; AR Aging">
       <span>💰 Collection Dashboard</span>
     </button>
-    <button type="button" class="nav-btn" data-view="view-register" data-title="Collection Register (Receivables)" data-sub="Issued SOAs from Billing · Record &amp; Verify Payments, Proofs &amp; Dispatch">
+    <button type="button" class="nav-btn" data-view="view-register" data-title="Collection Register (Receivables)" data-sub="Consolidated Service Fees + Client Advances · Receive &amp; Verify Payments">
       <span>📋 Collection Register</span>
       <span class="nav-badge"><?= count($issuedBillings) ?></span>
     </button>
-    <button type="button" class="nav-btn" data-view="view-receipts" data-title="Official Receipts &amp; Payment Proofs" data-sub="Verified Bank Receipts, Uploaded Proofs &amp; Printable ORs">
-      <span>🧾 Official Receipts</span>
+    <button type="button" class="nav-btn" data-view="view-receipts" data-title="Collection Receipts &amp; Proof of Payment" data-sub="Verified Bank Receipts, Uploaded Proofs &amp; Printable Collection Receipts">
+      <span>🧾 Collection Receipts &amp; Proof</span>
       <span class="nav-badge"><?= count($payments) ?></span>
     </button>
-    <button type="button" class="nav-btn" data-view="view-advances" data-title="Client Advances Validation" data-sub="Validate Out-of-Pocket Reimbursements Added by Billing on Top of Service Fees">
-      <span>💳 Advances Validation</span>
-      <?php if ($pendingAdvCount > 0): ?><span class="nav-badge warn"><?= $pendingAdvCount ?></span><?php endif; ?>
-    </button>
-    <button type="button" class="nav-btn" data-view="view-followups" data-title="Promise to Pay &amp; Follow-ups" data-sub="Client Payment Commitments, Call Logs &amp; Overdue PTP Alerts">
-      <span>📞 Promise to Pay</span>
-      <?php if ($openPtpCount > 0): ?><span class="nav-badge warn"><?= $openPtpCount ?></span><?php endif; ?>
-    </button>
-    <button type="button" class="nav-btn" data-view="view-monthly-report" data-title="Monthly Collectible Report" data-sub="Monthly Management Report: Collected vs. Remaining Collectible &amp; Future Retainers">
+    <button type="button" class="nav-btn" data-view="view-monthly-report" data-title="Monthly Collectible Report" data-sub="Monthly Management Report: Collected vs. Remaining Collectible">
       <span>📊 Monthly Collectibles</span>
-    </button>
-    <button type="button" class="nav-btn" data-view="view-special" data-title="Special Cases (Owner Clearance)" data-sub="Proceed-Without-50%-DP Requests Requiring Owner / Admin Approval">
-      <span>⚡ Special Cases</span>
-      <?php if ($pendingSpCount > 0): ?><span class="nav-badge warn"><?= $pendingSpCount ?></span><?php endif; ?>
     </button>
     <?php if ($isAdm): ?>
       <button type="button" class="nav-btn" data-view="view-admin" data-title="AR Admin Overview" data-sub="Consolidated Billing vs. Collection Performance &amp; Management Controls">
@@ -344,6 +332,9 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
     <a class="nav-btn" href="../Human%20Resources%20Information%20System/portal_select.php" style="color:#34d399;"><span>⇄ Switch Portal</span></a>
     <?php if ($canBilling || !empty($colEff['billing'])): ?>
       <a class="nav-btn" href="../KMC_Billing/index.php"><span>🧾 Billing Portal</span></a>
+    <?php endif; ?>
+    <?php if ($isAdm || !empty($colEff['payables'])): ?>
+      <a class="nav-btn" href="../KMC_Payables/index.php"><span>💸 Payables &amp; Disbursement</span></a>
     <?php endif; ?>
     <?php if ($isAdm || !empty($colEff['operations'])): ?>
       <a class="nav-btn" href="../KMC_Operations/index.php"><span>🏢 KMC Operations</span></a>
@@ -462,10 +453,20 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
             <div class="k-val"><?= number_format($collectionRate, 1) ?>%</div>
             <div class="k-sub">Applied collections / issued billings</div>
           </div>
+          <?php
+$advancesByBilling = [];
+$totalAdvancesBilled = 0.0;
+foreach ($advancesList as $av) {
+    $bidK = (int)$av['billing_id'];
+    $advancesByBilling[$bidK][] = $av;
+    if ((string)$av['status'] !== 'Disputed') $totalAdvancesBilled += (float)$av['amount'];
+}
+$totalServiceFeesBilled = max(0, $totalBilled - $totalAdvancesBilled);
+          ?>
           <div class="kpi amber">
-            <div class="k-lbl">Future Collectibles (6 Mos)</div>
-            <div class="k-val">₱<?= number_format((float)$futureProj['total'], 2) ?></div>
-            <div class="k-sub"><?= count($futureProj['items']) ?> upcoming retainer cycles</div>
+            <div class="k-lbl">Client Advances vs Service Fees</div>
+            <div class="k-val">₱<?= number_format($totalAdvancesBilled, 2) ?></div>
+            <div class="k-sub">Advances (100% Full) · Service Fees: ₱<?= number_format($totalServiceFeesBilled, 2) ?></div>
           </div>
         </div>
 
@@ -595,7 +596,28 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
                       <div><?= ops_e($b['description']) ?></div>
                       <div style="font-size:11px;color:var(--muted);"><?= ops_e($b['service_line']) ?> · <?= ops_e($b['eng_freq']) ?></div>
                     </td>
-                    <td class="num">₱<?= number_format($b['_net'], 2) ?></td>
+                    <td class="num">
+                      <div><b>₱<?= number_format($b['_net'], 2) ?></b></div>
+                      <div style="font-size:10.5px;color:var(--muted);font-weight:600;">Fee: ₱<?= number_format((float)$b['total_fee'], 2) ?></div>
+                      <?php
+                        $rowAdvs = $advancesByBilling[(int)$b['id']] ?? [];
+                        $rowAdvAmt = (float)($b['advances_amount'] ?? 0);
+                        if ($rowAdvAmt > 0.005 || !empty($rowAdvs)):
+                      ?>
+                        <div style="font-size:10.5px;color:#0f766e;font-weight:700;">+ Advances: ₱<?= number_format($rowAdvAmt, 2) ?></div>
+                        <?php foreach ($rowAdvs as $ra): ?>
+                          <div style="font-size:10px;color:#334155;margin-top:2px;text-align:right;">
+                            <?= ops_e($ra['category']) ?>: ₱<?= number_format((float)$ra['amount'], 2) ?>
+                            <?php if ((string)$ra['status'] === 'Pending Validation'): ?>
+                              <button type="button" onclick="validateAdvance(<?= (int)$ra['id'] ?>,'Validated')" style="border:0;background:#dcfce7;color:#166534;font-size:9.5px;font-weight:700;padding:1px 5px;border-radius:4px;cursor:pointer;margin-left:3px;">✓</button>
+                              <button type="button" onclick="validateAdvance(<?= (int)$ra['id'] ?>,'Disputed')" style="border:0;background:#fee2e2;color:#991b1b;font-size:9.5px;font-weight:700;padding:1px 5px;border-radius:4px;cursor:pointer;">✕</button>
+                            <?php else: ?>
+                              <span style="color:<?= $ra['status']==='Validated'?'#15803d':'#dc2626' ?>;">(<?= ops_e($ra['status']) ?>)</span>
+                            <?php endif; ?>
+                          </div>
+                        <?php endforeach; ?>
+                      <?php endif; ?>
+                    </td>
                     <td class="num" style="color:var(--teal);">₱<?= number_format((float)$b['amount_paid'], 2) ?></td>
                     <td class="num" style="color:<?= $b['_bal'] > 0.005 ? 'var(--red)' : 'var(--green)' ?>;">₱<?= number_format($b['_bal'], 2) ?></td>
                     <td>
@@ -608,12 +630,9 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
                     <td>
                       <div style="display:flex;gap:5px;flex-wrap:wrap;">
                         <?php if ($b['_bal'] > 0.005): ?>
-                          <button type="button" class="btn btn-teal btn-sm" onclick='openPayModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>💵 Record Payment</button>
-                          <button type="button" class="btn btn-ghost btn-sm" onclick='openPtpModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>📞 PTP / Log</button>
+                          <button type="button" class="btn btn-teal btn-sm" onclick='openPayModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>💵 Receive Payment</button>
                         <?php endif; ?>
-                        <?php if ((int)$b['stage_no'] < 8 && (float)$b['amount_paid'] <= 0 && $st !== 'Pending Owner Approval' && empty($b['dp_waived'])): ?>
-                          <button type="button" class="btn btn-amber btn-sm" onclick='openSpecialModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>⚡ Special Case</button>
-                        <?php elseif ((int)$b['stage_no'] < 8 && ((float)$b['amount_paid'] > 0 || !empty($b['dp_waived']))): ?>
+                        <?php if ((int)$b['stage_no'] < 8 && ((float)$b['amount_paid'] > 0 || !empty($b['dp_waived']))): ?>
                           <button type="button" class="btn btn-primary btn-sm" onclick="dispatchToOps(<?= (int)$b['id'] ?>)">🚀 Dispatch Ops</button>
                         <?php endif; ?>
                       </div>
@@ -626,11 +645,11 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
         </div>
       </section>
 
-      <!-- VIEW 3: OFFICIAL RECEIPTS & PAYMENT PROOFS -->
+      <!-- VIEW 3: COLLECTION RECEIPTS & PROOF OF PAYMENT -->
       <section class="view-pane" id="view-receipts">
         <div class="card">
           <div class="card-hd">
-            <div><h3>Official Receipts &amp; Verified Payment Proofs</h3><div class="sub">Complete ledger of bank-verified payments</div></div>
+            <div><h3>Collection Receipts &amp; Proof of Payment</h3><div class="sub">Complete ledger of bank-verified payments &amp; itemized receipts (Service Fee + Client Advances)</div></div>
             <a class="btn btn-ghost btn-sm" href="collection_api.php?action=export_collections_csv">⬇ Export Collections CSV</a>
           </div>
           <div class="tbl-wrap">
@@ -931,10 +950,10 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
   </main>
 </div>
 
-<!-- MODAL: RECORD & VERIFY PAYMENT -->
+<!-- MODAL: RECEIVE & VERIFY PAYMENT -->
 <div class="modal-bg" id="payModal">
   <div class="modal">
-    <div class="modal-hd"><h3>Record &amp; Verify Client Payment</h3><button type="button" class="btn btn-ghost btn-sm" onclick="closeModal('payModal')">✕</button></div>
+    <div class="modal-hd"><h3>Receive &amp; Verify Client Payment</h3><button type="button" class="btn btn-ghost btn-sm" onclick="closeModal('payModal')">✕</button></div>
     <form id="payForm" onsubmit="submitPayment(event)" enctype="multipart/form-data">
       <div class="modal-bd">
         <input type="hidden" name="billing_id" id="payBillId">

@@ -270,6 +270,9 @@ try {
     <?php if ($canCollection || !empty($billEff['collection'])): ?>
       <a class="nav-btn" href="../KMC_Collection/index.php"><span>💰 Collection Portal</span></a>
     <?php endif; ?>
+    <?php if ($isAdm || !empty($billEff['payables'])): ?>
+      <a class="nav-btn" href="../KMC_Payables/index.php"><span>💸 Payables &amp; Disbursement</span></a>
+    <?php endif; ?>
     <?php if ($isAdm || !empty($billEff['operations'])): ?>
       <a class="nav-btn" href="../KMC_Operations/index.php"><span>🏢 KMC Operations</span></a>
     <?php endif; ?>

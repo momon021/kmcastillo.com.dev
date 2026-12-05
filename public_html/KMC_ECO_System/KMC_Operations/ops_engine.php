@@ -622,6 +622,75 @@ function ops_ensure_schema(PDO $pdo): void {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     ");
 
+    // Accounts Payable & Disbursement Management (Operating, Client Gov Contributions, Client Advances/Reimbursable)
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS ap_disbursements (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            voucher_no VARCHAR(40) NOT NULL UNIQUE,
+            category VARCHAR(50) NOT NULL DEFAULT 'KMC Operating Expenses',
+            classification VARCHAR(80) NOT NULL DEFAULT 'General Operating Expense',
+            client_id INT NULL,
+            engagement_id INT NULL,
+            billing_id INT NULL,
+            contribution_period VARCHAR(40) NULL,
+            payee VARCHAR(180) NOT NULL,
+            particulars TEXT NOT NULL,
+            amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+            due_date DATE NULL,
+            payment_method VARCHAR(50) NOT NULL DEFAULT 'Bank Transfer',
+            payment_reference VARCHAR(120) NULL,
+            is_reimbursable TINYINT(1) NOT NULL DEFAULT 0,
+            is_loan_principal TINYINT(1) NOT NULL DEFAULT 0,
+            client_funds_confirmed TINYINT(1) NOT NULL DEFAULT 0,
+            owner_advance_override TINYINT(1) NOT NULL DEFAULT 0,
+            supporting_doc_path VARCHAR(300) NULL,
+            proof_payment_path VARCHAR(300) NULL,
+            status VARCHAR(40) NOT NULL DEFAULT 'For Approval',
+            reimbursement_status VARCHAR(40) NOT NULL DEFAULT 'N/A',
+            reimbursed_billing_advance_id INT NULL,
+            requested_by INT NOT NULL,
+            requested_by_name VARCHAR(150) NOT NULL,
+            requested_dept VARCHAR(100) NULL,
+            approved_by INT NULL,
+            approved_by_name VARCHAR(150) NULL,
+            approval_remarks TEXT NULL,
+            approved_at DATETIME NULL,
+            paid_by INT NULL,
+            paid_by_name VARCHAR(150) NULL,
+            paid_at DATETIME NULL,
+            liquidated_at DATETIME NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_ap_cat (category),
+            INDEX idx_ap_status (status),
+            INDEX idx_ap_client (client_id),
+            INDEX idx_ap_due (due_date)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ");
+
+    // Recurring Internal Cash Obligations (7/15/30-Day Cash Requirement Forecasting)
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS ap_recurring_obligations (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            title VARCHAR(180) NOT NULL,
+            classification VARCHAR(80) NOT NULL DEFAULT 'Utilities',
+            payee VARCHAR(180) NOT NULL,
+            amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+            frequency VARCHAR(30) NOT NULL DEFAULT 'Monthly',
+            due_day_of_month TINYINT NOT NULL DEFAULT 15,
+            next_due_date DATE NULL,
+            payment_method VARCHAR(50) NOT NULL DEFAULT 'Bank Transfer',
+            is_loan_principal TINYINT(1) NOT NULL DEFAULT 0,
+            is_payroll_linked TINYINT(1) NOT NULL DEFAULT 0,
+            status VARCHAR(20) NOT NULL DEFAULT 'Active',
+            notes TEXT NULL,
+            created_by INT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_ap_rec_next (next_due_date, status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ");
+
     // Billing Adjustments (Credit Memo / Debit Memo requested by Billing, approved by Owners/Admin)
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS billing_adjustments (
@@ -1668,6 +1737,52 @@ function ops_require_collection_access(PDO $pdo, array $me, bool $asJson = false
            . '<h2 style="margin:0 0 8px;color:#0f172a;font-size:19px;">Collection Access Restricted</h2>'
            . '<p style="margin:0 0 18px;color:#475569;font-size:13.5px;line-height:1.5;">Your account does not have permission to access <b>KMC Collection &amp; Accounts Receivable</b>. Contact an Administrator in HRIS Access Control if you need access.</p>'
            . '<a href="../Human%20Resources%20Information%20System/portal_select.php" style="display:inline-block;background:#0d9488;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:700;font-size:13px;">← Return to Portal Hub</a>'
+           . '</div></body></html>';
+        exit;
+    }
+}
+
+/**
+ * Strict Access Gate for Accounts Payable & Disbursement Management (`KMC_Payables/`).
+ * Owners/Admins always have full approval & management access; authorized AP staff are granted access via HRIS Access Control (`payables`).
+ */
+function ops_require_payables_access(PDO $pdo, array $me, bool $asJson = false): void {
+    if (ops_is_owner($me) || !empty($me['is_exec']) || !empty($me['can_manage_users'])) {
+        return;
+    }
+    $allowed = false;
+    $acFile = dirname(__DIR__) . '/shared/access_control_helper.php';
+    if (is_file($acFile)) {
+        require_once $acFile;
+    }
+    if (function_exists('kmc_ac_load_store') && function_exists('kmc_ac_effective_apps')) {
+        $acStore = kmc_ac_load_store($pdo);
+        $uRow = [
+            'id'         => (int)($me['id'] ?? 0),
+            'role'       => (string)($me['hris_role'] ?? $me['role'] ?? 'employee'),
+            'full_name'  => (string)($me['full_name'] ?? ''),
+            'email'      => (string)($me['email'] ?? ''),
+            'department' => (string)($me['department'] ?? ''),
+            'position'   => (string)($me['position'] ?? ''),
+        ];
+        $eff = kmc_ac_effective_apps($uRow, $acStore);
+        $allowed = !empty($eff['payables']);
+    }
+    if (!$allowed) {
+        http_response_code(403);
+        if ($asJson) {
+            header('Content-Type: application/json; charset=UTF-8');
+            echo json_encode(['ok' => false, 'error' => 'Access denied: Accounts Payable & Disbursement access is required.']);
+            exit;
+        }
+        header('Content-Type: text/html; charset=UTF-8');
+        echo '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Access Restricted — KMC Payables & Disbursement</title></head>'
+           . '<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;padding:20px;">'
+           . '<div style="max-width:460px;width:100%;background:#fff;border:1px solid #e2e8f0;border-top:4px solid #dc2626;border-radius:14px;padding:28px;box-shadow:0 12px 30px rgba(15,23,42,.08);text-align:center;">'
+           . '<div style="font-size:34px;margin-bottom:8px;">🔒</div>'
+           . '<h2 style="margin:0 0 8px;color:#0f172a;font-size:19px;">Payables &amp; Disbursement Access Restricted</h2>'
+           . '<p style="margin:0 0 18px;color:#475569;font-size:13.5px;line-height:1.5;">Your account does not have permission to access <b>KMC Accounts Payable &amp; Disbursement Management</b>. Contact an Administrator in HRIS Access Control if you need access.</p>'
+           . '<a href="../Human%20Resources%20Information%20System/portal_select.php" style="display:inline-block;background:#4f46e5;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:700;font-size:13px;">← Return to Portal Hub</a>'
            . '</div></body></html>';
         exit;
     }

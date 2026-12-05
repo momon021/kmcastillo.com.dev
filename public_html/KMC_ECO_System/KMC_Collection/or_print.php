@@ -15,7 +15,7 @@ if ($payId <= 0) {
 
 $st = $pdo->prepare("
     SELECT bp.*, c.name AS client_name, c.client_code, c.tin, c.address,
-           b.description, b.total_fee, b.adjustment_amount, b.amount_paid, b.service_line
+           b.description, b.total_fee, b.adjustment_amount, b.advances_amount, b.advances_note, b.amount_paid, b.service_line
     FROM billing_payments bp
     JOIN ops_clients c ON c.id = bp.client_id
     JOIN ops_billing_ledger b ON b.id = bp.billing_id
@@ -28,7 +28,16 @@ if (!$rec) {
     http_response_code(404);
     exit('Payment receipt not found.');
 }
-$netTotal = max(0, (float)$rec['total_fee'] + (float)($rec['adjustment_amount'] ?? 0));
+$advItems = [];
+try {
+    $stAdv = $pdo->prepare("SELECT category, description, amount FROM billing_advances WHERE billing_id = ? AND status <> 'Disputed' ORDER BY id ASC");
+    $stAdv->execute([(int)$rec['billing_id']]);
+    $advItems = $stAdv->fetchAll(PDO::FETCH_ASSOC);
+} catch (Throwable $e) {}
+$baseFee  = (float)$rec['total_fee'];
+$adjAmt   = (float)($rec['adjustment_amount'] ?? 0);
+$advAmt   = (float)($rec['advances_amount'] ?? 0);
+$netTotal = max(0, $baseFee + $adjAmt + $advAmt);
 $remBal   = max(0, $netTotal - (float)$rec['amount_paid']);
 ?>
 <!DOCTYPE html>
@@ -67,8 +76,8 @@ $remBal   = max(0, $netTotal - (float)$rec['amount_paid']);
         <p>Collection Department · Official Payment Acknowledgement</p>
       </div>
       <div class="tag">
-        <h2>PAYMENT RECEIPT</h2>
-        <div style="font-size:12.5px;margin-top:3px;"><b>OR / Ref:</b> <?= ops_e($rec['or_reference']) ?></div>
+        <h2>COLLECTION RECEIPT</h2>
+        <div style="font-size:12.5px;margin-top:3px;"><b>CR / Ref:</b> <?= ops_e($rec['or_reference']) ?></div>
         <div style="font-size:12px;color:#475569;"><b>Date:</b> <?= ops_e(date('M j, Y', strtotime((string)$rec['payment_date']))) ?></div>
       </div>
     </div>
@@ -85,7 +94,28 @@ $remBal   = max(0, $netTotal - (float)$rec['amount_paid']);
       <b>₱<?= number_format((float)$rec['amount'], 2) ?></b>
     </div>
 
-    <div class="row"><span>Net Billed Amount</span><span>₱<?= number_format($netTotal, 2) ?></span></div>
+    <div class="row"><span>Professional / Service Fee</span><span>₱<?= number_format($baseFee, 2) ?></span></div>
+    <?php if ($advAmt > 0.005): ?>
+      <div class="row">
+        <span>
+          <b>Client Advances / Reimbursements (100% Full Payment)</b>
+          <?php if (!empty($advItems)): ?>
+            <div style="font-size:11.5px;color:#475569;margin-top:3px;">
+              <?php foreach ($advItems as $ai): ?>
+                <div>• <?= ops_e($ai['category']) ?>: <?= ops_e($ai['description']) ?> (₱<?= number_format((float)$ai['amount'], 2) ?>)</div>
+              <?php endforeach; ?>
+            </div>
+          <?php elseif (!empty($rec['advances_note'])): ?>
+            <div style="font-size:11.5px;color:#475569;margin-top:3px;"><?= ops_e($rec['advances_note']) ?></div>
+          <?php endif; ?>
+        </span>
+        <span style="font-weight:700;color:#0f766e;">₱<?= number_format($advAmt, 2) ?></span>
+      </div>
+    <?php endif; ?>
+    <?php if (abs($adjAmt) > 0.005): ?>
+      <div class="row"><span>Approved Billing Adjustments</span><span><?= ($adjAmt < 0 ? '-₱' : '+₱') . number_format(abs($adjAmt), 2) ?></span></div>
+    <?php endif; ?>
+    <div class="row"><span><b>Total Billed (Service Fee + Advances)</b></span><b>₱<?= number_format($netTotal, 2) ?></b></div>
     <div class="row"><span>Total Cumulative Paid</span><span style="color:#0f766e;font-weight:700;">₱<?= number_format((float)$rec['amount_paid'], 2) ?></span></div>
     <div class="row"><span>Remaining Balance</span><b style="color:<?= $remBal > 0 ? '#b91c1c' : '#0f766e' ?>;">₱<?= number_format($remBal, 2) ?></b></div>
     <div style="margin-top:26px;font-size:12px;color:#64748b;display:flex;justify-content:space-between;">

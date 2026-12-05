@@ -604,6 +604,9 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
         <?php if (!empty($me['can_collection'])): ?>
           <a class="ops-nav-sub" href="../KMC_Collection/index.php" target="_blank"><span>💰 Open Collection Portal</span><span>↗</span></a>
         <?php endif; ?>
+        <?php if (!empty($me['is_exec']) || !empty($me['can_approve']) || !empty($me['can_manage_users'])): ?>
+          <a class="ops-nav-sub" href="../KMC_Payables/index.php" target="_blank"><span>💸 Open Payables &amp; Disbursement</span><span>↗</span></a>
+        <?php endif; ?>
       <?php endif; ?>
 
       <div class="ops-nav-group">Service Delivery Teams</div>

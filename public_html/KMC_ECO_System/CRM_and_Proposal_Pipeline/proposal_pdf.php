@@ -164,7 +164,19 @@ $isApproved = in_array($proposal['status'], ['Approved', 'Sent', 'For Follow-up'
         </tr>
       </thead>
       <tbody>
-        <?php foreach ($selectedItems as $item): ?>
+        <?php
+          $sumStd = 0.0;
+          foreach ($selectedItems as $si) $sumStd += (float)($si['standard_pf'] ?? 0);
+          $finalPfVal = (float)($proposal['final_pf'] ?? $sumStd);
+          $pfScale = ($sumStd > 0 && abs($finalPfVal - $sumStd) > 0.01) ? ($finalPfVal / $sumStd) : 1.0;
+          $runningPf = 0.0;
+          $itemCount = count($selectedItems);
+          foreach ($selectedItems as $idx => $item):
+            $dispPf = ($idx === $itemCount - 1 && $pfScale !== 1.0)
+              ? max(0, round($finalPfVal - $runningPf, 2))
+              : round((float)$item['standard_pf'] * $pfScale, 2);
+            $runningPf += $dispPf;
+        ?>
           <tr>
             <td><b><?= htmlspecialchars($item['code']) ?></b></td>
             <td>
@@ -172,23 +184,51 @@ $isApproved = in_array($proposal['status'], ['Approved', 'Sent', 'For Follow-up'
               <span style="color:#475569;font-size:12px;"><?= htmlspecialchars($item['scope_of_work']) ?></span>
             </td>
             <td><?= htmlspecialchars($item['billing_frequency']) ?></td>
-            <td style="text-align:right;font-weight:700;">&#8369;<?= number_format((float)$item['standard_pf'], 2) ?></td>
+            <td style="text-align:right;font-weight:700;">&#8369;<?= number_format($dispPf, 2) ?></td>
           </tr>
         <?php endforeach; ?>
-        <?php if (!empty($proposal['is_negotiated']) && (float)$proposal['final_pf'] !== (float)$proposal['standard_pf']): ?>
-          <tr>
-            <td colspan="3" style="text-align:right;color:#b45309;font-weight:700;">Special / Negotiated PF Adjustment (Subject to <?= htmlspecialchars($branding['approver_name']) ?> Final Approval):</td>
-            <td style="text-align:right;color:#b45309;font-weight:700;">
-              <?= ((float)$proposal['final_pf'] - (float)$proposal['standard_pf'] >= 0 ? '+' : '-') ?>&#8369;<?= number_format(abs((float)$proposal['final_pf'] - (float)$proposal['standard_pf']), 2) ?>
-            </td>
-          </tr>
-        <?php endif; ?>
         <tr class="total-row">
-          <td colspan="3" style="text-align:right;">FINAL AGREED PROFESSIONAL FEE (PF):</td>
-          <td style="text-align:right;">&#8369;<?= number_format((float)$proposal['final_pf'], 2) ?></td>
+          <td colspan="3" style="text-align:right;">TOTAL PROFESSIONAL FEE (PF):</td>
+          <td style="text-align:right;">&#8369;<?= number_format($finalPfVal, 2) ?></td>
         </tr>
       </tbody>
     </table>
+
+    <?php
+      $propAdvances = is_array($proposal['advances'] ?? null) ? $proposal['advances'] : [];
+      $propAdvTotal = 0.0;
+      foreach ($propAdvances as $pa) $propAdvTotal += max(0, (float)($pa['amount'] ?? 0));
+      if (!empty($propAdvances) && $propAdvTotal > 0):
+    ?>
+    <table class="pf-table" style="margin-top:-10px;">
+      <thead>
+        <tr>
+          <th style="width:24%;background:#0f766e;">Advance Category</th>
+          <th style="width:42%;background:#0f766e;">Client Advances / Out-of-Pocket Particulars</th>
+          <th style="width:18%;background:#0f766e;">Payment Terms</th>
+          <th style="width:16%;background:#0f766e;text-align:right;">Amount (PHP)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <?php foreach ($propAdvances as $pa): ?>
+          <tr>
+            <td><b><?= htmlspecialchars((string)($pa['category'] ?? 'Client Advance')) ?></b></td>
+            <td><?= htmlspecialchars((string)($pa['description'] ?? 'Out-of-pocket reimbursement')) ?></td>
+            <td><b style="color:#0f766e;">100% Full Payment</b></td>
+            <td style="text-align:right;font-weight:700;">&#8369;<?= number_format((float)($pa['amount'] ?? 0), 2) ?></td>
+          </tr>
+        <?php endforeach; ?>
+        <tr class="total-row">
+          <td colspan="3" style="text-align:right;color:#0f766e;">TOTAL CLIENT ADVANCES (ALWAYS 100% FULL PAYMENT):</td>
+          <td style="text-align:right;color:#0f766e;">&#8369;<?= number_format($propAdvTotal, 2) ?></td>
+        </tr>
+        <tr class="total-row">
+          <td colspan="3" style="text-align:right;">GRAND TOTAL (PROFESSIONAL FEE + CLIENT ADVANCES):</td>
+          <td style="text-align:right;">&#8369;<?= number_format($finalPfVal + $propAdvTotal, 2) ?></td>
+        </tr>
+      </tbody>
+    </table>
+    <?php endif; ?>
 
     <div class="terms">
       <h3>Standard Terms, Conditions &amp; Engagement Controls</h3>

@@ -236,10 +236,13 @@ try {
         $emailNote = trim((string)($_POST['custom_note'] ?? ''));
         if ($billId <= 0) bill_err('Invalid Billing ID.');
 
-        $st = $pdo->prepare('SELECT * FROM ops_billing_ledger WHERE id = ? LIMIT 1');
+        $st = $pdo->prepare('SELECT b.*, c.name AS client_name, c.status AS client_status FROM ops_billing_ledger b JOIN ops_clients c ON c.id = b.client_id WHERE b.id = ? LIMIT 1');
         $st->execute([$billId]);
         $b = $st->fetch(PDO::FETCH_ASSOC);
         if (!$b) bill_err('SOA record not found.', 404);
+        if (function_exists('ops_is_client_billable') && !ops_is_client_billable((string)($b['client_status'] ?? 'Active'))) {
+            bill_err("Blocked: Client [{$b['client_name']}] is currently [{$b['client_status']}] and cannot be billed. Reactivate the client profile first if billing should resume.", 422);
+        }
 
         if ((float)$b['amount_paid'] > 0) {
             bill_err('Cannot modify base fee after Collection has already recorded payment. Use Billing Adjustments (Credit/Debit Memo) instead.', 422);
@@ -350,10 +353,13 @@ try {
             bill_err('Please select an engagement and enter a valid billing amount.');
         }
 
-        $st = $pdo->prepare('SELECT * FROM ops_engagements WHERE id = ? LIMIT 1');
+        $st = $pdo->prepare('SELECT e.*, c.name AS client_name, c.status AS client_status FROM ops_engagements e JOIN ops_clients c ON c.id = e.client_id WHERE e.id = ? LIMIT 1');
         $st->execute([$engId]);
         $eg = $st->fetch(PDO::FETCH_ASSOC);
         if (!$eg) bill_err('Engagement not found.', 404);
+        if (function_exists('ops_is_client_billable') && !ops_is_client_billable((string)($eg['client_status'] ?? 'Active'))) {
+            bill_err("Blocked: Client [{$eg['client_name']}] is currently [{$eg['client_status']}] and cannot be billed.", 422);
+        }
 
         $soaNo = 'SOA-' . date('Ym') . '-' . str_pad((string)$engId, 4, '0', STR_PAD_LEFT) . '-' . substr((string)time(), -3);
         $finalDesc = $desc !== '' ? $desc : (string)$eg['title'];
@@ -398,10 +404,13 @@ try {
         if (!in_array($freq, OPS_BILLING_FREQUENCIES, true)) bill_err('Invalid billing frequency.');
         if (!in_array($recStat, ['Active', 'Paused', 'Completed'], true)) $recStat = 'Active';
 
-        $st = $pdo->prepare('SELECT * FROM ops_engagements WHERE id = ? LIMIT 1');
+        $st = $pdo->prepare('SELECT e.*, c.name AS client_name, c.status AS client_status FROM ops_engagements e JOIN ops_clients c ON c.id = e.client_id WHERE e.id = ? LIMIT 1');
         $st->execute([$engId]);
         $eg = $st->fetch(PDO::FETCH_ASSOC);
         if (!$eg) bill_err('Engagement not found.', 404);
+        if ($recStat === 'Active' && function_exists('ops_is_client_billable') && !ops_is_client_billable((string)($eg['client_status'] ?? 'Active'))) {
+            bill_err("Blocked: Cannot activate recurring billing for [{$eg['client_name']}] while client status is [{$eg['client_status']}].", 422);
+        }
 
         $isRec = ($freq !== 'One-Time') ? 1 : 0;
         if ($isRec && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $nextDt)) {
@@ -442,10 +451,13 @@ try {
             bill_err('Invalid adjustment type.');
         }
 
-        $st = $pdo->prepare('SELECT * FROM ops_billing_ledger WHERE id = ? LIMIT 1');
+        $st = $pdo->prepare('SELECT b.*, c.name AS client_name, c.status AS client_status FROM ops_billing_ledger b JOIN ops_clients c ON c.id = b.client_id WHERE b.id = ? LIMIT 1');
         $st->execute([$billId]);
         $b = $st->fetch(PDO::FETCH_ASSOC);
         if (!$b) bill_err('SOA record not found.', 404);
+        if (function_exists('ops_is_client_billable') && !ops_is_client_billable((string)($b['client_status'] ?? 'Active'))) {
+            bill_err("Blocked: Client [{$b['client_name']}] is currently [{$b['client_status']}] and cannot be billed. Reactivate the client profile first if billing should resume.", 422);
+        }
 
         $pdo->prepare("
             INSERT INTO billing_adjustments
@@ -508,10 +520,13 @@ try {
             bill_err('Please select an SOA, enter an Advance Description, and specify an amount greater than ₱0.00.');
         }
 
-        $st = $pdo->prepare('SELECT * FROM ops_billing_ledger WHERE id = ? LIMIT 1');
+        $st = $pdo->prepare('SELECT b.*, c.name AS client_name, c.status AS client_status FROM ops_billing_ledger b JOIN ops_clients c ON c.id = b.client_id WHERE b.id = ? LIMIT 1');
         $st->execute([$billId]);
         $b = $st->fetch(PDO::FETCH_ASSOC);
         if (!$b) bill_err('SOA record not found.', 404);
+        if (function_exists('ops_is_client_billable') && !ops_is_client_billable((string)($b['client_status'] ?? 'Active'))) {
+            bill_err("Blocked: Client [{$b['client_name']}] is currently [{$b['client_status']}] and cannot be billed. Reactivate the client profile first if billing should resume.", 422);
+        }
 
         $pdo->prepare("
             INSERT INTO billing_advances (billing_id, engagement_id, client_id, category, description, amount, receipt_ref, status, added_by, added_by_name)

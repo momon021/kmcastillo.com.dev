@@ -560,6 +560,15 @@ try {
             ");
             $upd->execute([$code, $name, $tradeName, $tin, $rdo, $bType, $vatStatus, $secNo, $cPerson, $cEmail, $cPhone, $addr, $drive, $gc, $terms, $retainer, $tlId, $status, $dateAcq, $notes, $id]);
 
+            // Auto-pause active recurring retainer schedules if client is marked Inactive / Terminated / Dormant / Cancelled
+            if (!ops_is_client_billable($status)) {
+                $pSt = $pdo->prepare("UPDATE ops_engagements SET recurring_status = 'Paused' WHERE client_id = ? AND COALESCE(recurring_status, 'Active') = 'Active'");
+                $pSt->execute([$id]);
+                if ($pSt->rowCount() > 0) {
+                    ops_log($pdo, $me, 'Retainers Auto-Paused', "Client [{$name}] marked as [{$status}] — auto-paused {$pSt->rowCount()} recurring retainer schedule(s) so client will not be billed.", $id);
+                }
+            }
+
             // Bidirectional One Client Database sync helper -> Marketing (MySQL kmc_state_store + JSON) & HRIS
             $syncClientEverywhere = function (array $cli, string $oldN = '', string $oldC = '') use ($pdo, $me): void {
                 // 1. Sync to Marketing (kmc_state_store['marketing_module_v2'] + shared/marketing_module_store.json)

@@ -1937,16 +1937,37 @@ function ops_compute_due_date(string $billDate, int $dueDay): string {
  * Checks all active recurring engagements (Monthly, Quarterly, Semi-Annual, Annual) whose next_billing_date <= today
  * and automatically inserts an 'Unbilled' SOA row into ops_billing_ledger (idempotent via billing_period_key).
  */
+function ops_is_client_billable(string $clientStatus): bool {
+    $st = strtolower(trim($clientStatus));
+    return !in_array($st, ['inactive', 'terminated', 'dormant', 'cancelled', 'declined', 'pending approval', 'rejected'], true);
+}
+
 function ops_sync_recurring_billings(PDO $pdo, array $actor = []): array {
     $today = date('Y-m-d');
     $actorId = (int)($actor['id'] ?? 1);
+    // Auto-pause any active recurring retainer belonging to an Inactive / Terminated / Dormant / Cancelled / Declined client
+    try {
+        $pdo->exec("
+            UPDATE ops_engagements e
+            JOIN ops_clients c ON c.id = e.client_id
+            SET e.recurring_status = 'Paused'
+            WHERE COALESCE(e.recurring_status, 'Active') = 'Active'
+              AND (
+                  LOWER(COALESCE(c.status, 'Active')) IN ('inactive','terminated','dormant','cancelled','declined','pending approval','rejected')
+                  OR COALESCE(e.billing_status, '') IN ('Service On Hold','Defaulted / Cancelled','Write-Off / Uncollectible')
+              )
+        ");
+    } catch (Throwable $e) {}
+
     $st = $pdo->query("
-        SELECT e.*, c.name AS client_name
+        SELECT e.*, c.name AS client_name, c.status AS client_status
         FROM ops_engagements e
         JOIN ops_clients c ON c.id = e.client_id
         WHERE e.billing_frequency IN ('Monthly','Quarterly','Semi-Annual','Annual')
           AND COALESCE(e.recurring_status, 'Active') = 'Active'
           AND e.status NOT IN ('Archived','Cancelled')
+          AND LOWER(COALESCE(c.status, 'Active')) NOT IN ('inactive','terminated','dormant','cancelled','declined','pending approval','rejected')
+          AND COALESCE(e.billing_status, '') NOT IN ('Service On Hold','Defaulted / Cancelled','Write-Off / Uncollectible')
           AND e.stage_no >= 6
           AND e.contract_fee > 0
     ");
@@ -2037,6 +2058,8 @@ function ops_project_future_billings(PDO $pdo, int $monthsAhead = 6): array {
         WHERE e.billing_frequency IN ('Monthly','Quarterly','Semi-Annual','Annual')
           AND COALESCE(e.recurring_status, 'Active') = 'Active'
           AND e.status NOT IN ('Archived','Cancelled')
+          AND LOWER(COALESCE(c.status, 'Active')) NOT IN ('inactive','terminated','dormant','cancelled','declined','pending approval','rejected')
+          AND COALESCE(e.billing_status, '') NOT IN ('Service On Hold','Defaulted / Cancelled','Write-Off / Uncollectible')
           AND e.stage_no >= 6
           AND e.contract_fee > 0
         ORDER BY c.name ASC, e.id ASC

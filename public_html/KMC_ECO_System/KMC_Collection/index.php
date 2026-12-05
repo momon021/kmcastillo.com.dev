@@ -455,18 +455,17 @@ $pendingAdjCnt  = (int)$pdo->query("SELECT COUNT(*) FROM billing_adjustments WHE
           </div>
           <?php
 $advancesByBilling = [];
-$totalAdvancesBilled = 0.0;
 foreach ($advancesList as $av) {
     $bidK = (int)$av['billing_id'];
     $advancesByBilling[$bidK][] = $av;
-    if ((string)$av['status'] !== 'Disputed') $totalAdvancesBilled += (float)$av['amount'];
 }
-$totalServiceFeesBilled = max(0, $totalBilled - $totalAdvancesBilled);
+$over30Amt = (float)($aging['d31_60']['amt'] + $aging['d61_90']['amt'] + $aging['over90']['amt']);
+$over30Cnt = (int)($aging['d31_60']['cnt'] + $aging['d61_90']['cnt'] + $aging['over90']['cnt']);
           ?>
           <div class="kpi amber">
-            <div class="k-lbl">Client Advances vs Service Fees</div>
-            <div class="k-val">₱<?= number_format($totalAdvancesBilled, 2) ?></div>
-            <div class="k-sub">Advances (100% Full) · Service Fees: ₱<?= number_format($totalServiceFeesBilled, 2) ?></div>
+            <div class="k-lbl">Overdue Receivables (30+ Days)</div>
+            <div class="k-val">₱<?= number_format($over30Amt, 2) ?></div>
+            <div class="k-sub"><?= $over30Cnt ?> past-due invoice(s) needing priority follow-up</div>
           </div>
         </div>
 
@@ -494,20 +493,31 @@ $totalServiceFeesBilled = max(0, $totalBilled - $totalAdvancesBilled);
             </div>
             <div class="tbl-wrap">
               <table>
-                <thead><tr><th>SOA / Client</th><th class="num">Billed</th><th class="num">Paid</th><th class="num">Balance</th><th>Action</th></tr></thead>
+                <thead><tr><th>Client &amp; SOA</th><th class="num">Billed</th><th class="num">Paid</th><th class="num">Balance</th><th>Action</th></tr></thead>
                 <tbody>
                   <?php
                     $openSlice = array_slice(array_filter($issuedBillings, fn($x) => $x['_bal'] > 0.005), 0, 8);
                     if (empty($openSlice)):
                   ?>
                     <tr><td colspan="5" style="text-align:center;color:var(--muted);padding:20px;">No open receivables.</td></tr>
-                  <?php else: foreach ($openSlice as $o): ?>
+                  <?php else: foreach ($openSlice as $o):
+                    $oSent = !empty($o['soa_sent_at']) || (string)$o['payment_status'] === 'SOA Sent' || (float)$o['amount_paid'] > 0;
+                  ?>
                     <tr>
-                      <td><b><?= ops_e($o['soa_no']) ?></b><div style="font-size:11px;color:var(--muted);"><?= ops_e($o['client_name']) ?></div></td>
+                      <td>
+                        <div style="font-size:13px;font-weight:800;color:#0f172a;"><?= ops_e($o['client_name']) ?></div>
+                        <div style="font-size:11px;color:var(--muted);"><b><?= ops_e($o['soa_no']) ?></b></div>
+                      </td>
                       <td class="num">₱<?= number_format($o['_net'], 2) ?></td>
                       <td class="num" style="color:var(--teal);">₱<?= number_format((float)$o['amount_paid'], 2) ?></td>
                       <td class="num" style="color:var(--red);">₱<?= number_format($o['_bal'], 2) ?></td>
-                      <td><button type="button" class="btn btn-teal btn-sm" onclick='openPayModal(<?= json_encode($o, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>Verify Payment</button></td>
+                      <td>
+                        <?php if ($oSent): ?>
+                          <button type="button" class="btn btn-teal btn-sm" onclick='openPayModal(<?= json_encode($o, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>Receive Payment</button>
+                        <?php else: ?>
+                          <span class="pill p-warn">⏳ Awaiting Billing Send</span>
+                        <?php endif; ?>
+                      </td>
                     </tr>
                   <?php endforeach; endif; ?>
                 </tbody>
@@ -569,9 +579,9 @@ $totalServiceFeesBilled = max(0, $totalBilled - $totalAdvancesBilled);
             <table id="colTable">
               <thead>
                 <tr>
-                  <th>SOA / Client</th>
+                  <th>Client &amp; SOA Ref</th>
                   <th>Service</th>
-                  <th class="num">Billed</th>
+                  <th class="num">Billed (Fee + Advances)</th>
                   <th class="num">Paid</th>
                   <th class="num">Balance</th>
                   <th>Due / Aging</th>
@@ -583,37 +593,32 @@ $totalServiceFeesBilled = max(0, $totalBilled - $totalAdvancesBilled);
                 <?php foreach ($issuedBillings as $b):
                   $st = (string)$b['payment_status'];
                   $pc = $st === 'Fully Paid' ? 'p-paid' : ($st === '50% DP Paid' ? 'p-dp' : ($st === 'Pending Owner Approval' ? 'p-warn' : 'p-open'));
+                  $soaSent = !empty($b['soa_sent_at']) || $st === 'SOA Sent' || (float)$b['amount_paid'] > 0;
                 ?>
-                  <tr data-search="<?= ops_e(strtolower($b['soa_no'] . ' ' . $b['client_name'] . ' ' . $b['ref_no'])) ?>"
+                  <tr data-search="<?= ops_e(strtolower($b['client_name'] . ' ' . $b['soa_no'] . ' ' . $b['ref_no'])) ?>"
                       data-bucket="<?= ops_e($b['_bucket']) ?>"
                       data-open="<?= $b['_bal'] > 0.005 ? '1' : '0' ?>"
                       data-svc="<?= ops_e($b['service_line']) ?>">
                     <td>
-                      <b><?= ops_e($b['soa_no']) ?></b>
-                      <div style="font-size:11px;color:var(--muted);"><?= ops_e($b['client_name']) ?> · <?= ops_e($b['ref_no']) ?></div>
+                      <div style="font-size:13.5px;font-weight:800;color:#0f172a;"><?= ops_e($b['client_name']) ?></div>
+                      <div style="font-size:11px;color:var(--muted);margin-top:2px;"><b><?= ops_e($b['soa_no']) ?></b> · <?= ops_e($b['ref_no']) ?></div>
                     </td>
                     <td>
                       <div><?= ops_e($b['description']) ?></div>
                       <div style="font-size:11px;color:var(--muted);"><?= ops_e($b['service_line']) ?> · <?= ops_e($b['eng_freq']) ?></div>
                     </td>
                     <td class="num">
-                      <div><b>₱<?= number_format($b['_net'], 2) ?></b></div>
+                      <div style="font-size:13px;"><b>₱<?= number_format($b['_net'], 2) ?></b></div>
                       <div style="font-size:10.5px;color:var(--muted);font-weight:600;">Fee: ₱<?= number_format((float)$b['total_fee'], 2) ?></div>
                       <?php
                         $rowAdvs = $advancesByBilling[(int)$b['id']] ?? [];
                         $rowAdvAmt = (float)($b['advances_amount'] ?? 0);
                         if ($rowAdvAmt > 0.005 || !empty($rowAdvs)):
                       ?>
-                        <div style="font-size:10.5px;color:#0f766e;font-weight:700;">+ Advances: ₱<?= number_format($rowAdvAmt, 2) ?></div>
+                        <div style="font-size:10.5px;color:#0f766e;font-weight:700;" title="<?= ops_e((string)($b['advances_note'] ?? '')) ?>">+ Advances: ₱<?= number_format($rowAdvAmt, 2) ?></div>
                         <?php foreach ($rowAdvs as $ra): ?>
-                          <div style="font-size:10px;color:#334155;margin-top:2px;text-align:right;">
+                          <div style="font-size:10px;color:#475569;margin-top:1px;text-align:right;">
                             <?= ops_e($ra['category']) ?>: ₱<?= number_format((float)$ra['amount'], 2) ?>
-                            <?php if ((string)$ra['status'] === 'Pending Validation'): ?>
-                              <button type="button" onclick="validateAdvance(<?= (int)$ra['id'] ?>,'Validated')" style="border:0;background:#dcfce7;color:#166534;font-size:9.5px;font-weight:700;padding:1px 5px;border-radius:4px;cursor:pointer;margin-left:3px;">✓</button>
-                              <button type="button" onclick="validateAdvance(<?= (int)$ra['id'] ?>,'Disputed')" style="border:0;background:#fee2e2;color:#991b1b;font-size:9.5px;font-weight:700;padding:1px 5px;border-radius:4px;cursor:pointer;">✕</button>
-                            <?php else: ?>
-                              <span style="color:<?= $ra['status']==='Validated'?'#15803d':'#dc2626' ?>;">(<?= ops_e($ra['status']) ?>)</span>
-                            <?php endif; ?>
                           </div>
                         <?php endforeach; ?>
                       <?php endif; ?>
@@ -630,7 +635,11 @@ $totalServiceFeesBilled = max(0, $totalBilled - $totalAdvancesBilled);
                     <td>
                       <div style="display:flex;gap:5px;flex-wrap:wrap;">
                         <?php if ($b['_bal'] > 0.005): ?>
-                          <button type="button" class="btn btn-teal btn-sm" onclick='openPayModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>💵 Receive Payment</button>
+                          <?php if ($soaSent): ?>
+                            <button type="button" class="btn btn-teal btn-sm" onclick='openPayModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>💵 Receive Payment</button>
+                          <?php else: ?>
+                            <span class="pill p-warn" title="Billing must email/send this SOA to the client before Collection can receive payment">⏳ Awaiting Billing Send</span>
+                          <?php endif; ?>
                         <?php endif; ?>
                         <?php if ((int)$b['stage_no'] < 8 && ((float)$b['amount_paid'] > 0 || !empty($b['dp_waived']))): ?>
                           <button type="button" class="btn btn-primary btn-sm" onclick="dispatchToOps(<?= (int)$b['id'] ?>)">🚀 Dispatch Ops</button>

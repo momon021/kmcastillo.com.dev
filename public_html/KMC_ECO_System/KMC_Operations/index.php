@@ -498,6 +498,18 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
                     <div><?=$slaHtml?></div>
                   </td>
                   <td style="max-width:340px;">
+                    <?php
+                      $isNewTkt = !empty($eg['created_at']) && (time() - strtotime((string)$eg['created_at'])) <= 172800;
+                      $isMine   = ($myUserId > 0 && (int)($eg['assigned_user_id'] ?? 0) === $myUserId);
+                      $isXfer   = !empty($eg['updated_at']) && !empty($eg['created_at']) && $eg['updated_at'] !== $eg['created_at'] && (time() - strtotime((string)$eg['updated_at'])) <= 172800;
+                    ?>
+                    <?php if ($isNewTkt || $isMine || $isXfer): ?>
+                      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:3px;">
+                        <?php if ($isNewTkt): ?><span style="font-size:9.5px;font-weight:800;background:#dbeafe;color:#1d4ed8;padding:1px 6px;border-radius:999px;">🆕 NEW</span><?php endif; ?>
+                        <?php if ($isMine): ?><span style="font-size:9.5px;font-weight:800;background:#dcfce7;color:#15803d;padding:1px 6px;border-radius:999px;">👤 ASSIGNED TO YOU</span><?php endif; ?>
+                        <?php if ($isXfer && !$isNewTkt): ?><span style="font-size:9.5px;font-weight:800;background:#fef3c7;color:#b45309;padding:1px 6px;border-radius:999px;">🔀 TRANSFERRED / UPDATED</span><?php endif; ?>
+                      </div>
+                    <?php endif; ?>
                     <a href="#" onclick="event.preventDefault();openClient360(<?=(int)$eg['client_id']?>)" style="font-weight:800;color:#1d4ed8;text-decoration:none;"><?=ops_e($eg['client_name'])?></a>
                     <div style="font-size:12.5px;font-weight:700;color:#0f172a;margin-top:1px;"><?=ops_e($eg['title'])?></div>
                     <?php if ($scopePreview !== ''): ?><div style="font-size:11.5px;color:#64748b;margin-top:2px;"><?=ops_e($scopePreview)?></div><?php endif; ?>
@@ -1141,18 +1153,24 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
               <p class="ops-card-sub">View every client's active accounting services, current workflow stage, billing status, and full 360° transaction history</p>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <input type="text" id="clientPortfolioSearch" oninput="filterClientPortfolio()" placeholder="🔍 Intelligent Search: client, code, TIN, RDO, contact, service..." style="min-width:260px;padding:7px 11px;border-radius:8px;border:1.5px solid #93c5fd;font-size:12px;font-weight:600;">
               <select id="clientFilterSvc" onchange="filterClientPortfolio()" style="padding:7px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:12px;font-weight:700;">
                 <option value="">All Service Lines</option>
                 <option value="Audit">Audit</option>
                 <option value="Tax Department">Tax Department</option>
+                <option value="SEC">SEC</option>
+                <option value="BIR LOA">BIR LOA</option>
                 <option value="Monthly">Monthly</option>
                 <option value="NONE">No Active Service</option>
               </select>
               <select id="clientFilterStatus" onchange="filterClientPortfolio()" style="padding:7px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:12px;font-weight:700;">
                 <option value="">All Statuses</option>
                 <option value="Active">Active</option>
+                <option value="New Inquiry">New Inquiry</option>
                 <option value="Onboarding">Onboarding</option>
+                <option value="Pending Approval">Pending Approval</option>
                 <option value="Needs Review">Needs Review</option>
+                <option value="Declined">Declined</option>
               </select>
               <button type="button" class="ops-btn ops-btn-primary" onclick="openClientModal()">+ Add Client</button>
               <button type="button" class="ops-btn ops-btn-sec" onclick="openOpsModal('importClientsModal')">📥 Import CSV</button>

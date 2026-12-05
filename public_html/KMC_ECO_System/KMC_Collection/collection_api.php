@@ -176,6 +176,9 @@ try {
         if (in_array((string)$b['payment_status'], ['Unbilled', 'Queued for Billing', ''], true)) {
             col_err('This engagement has not been issued by the Billing Department yet. Billing must issue the SOA first.', 422);
         }
+        if (empty($b['soa_sent_at']) && (string)$b['payment_status'] === 'SOA Issued' && (float)$b['amount_paid'] <= 0) {
+            col_err('Blocked: Billing must send/email this SOA to the client first before Collection can receive payment.', 422);
+        }
 
         $netTotal  = max(0, (float)$b['total_fee'] + (float)($b['adjustment_amount'] ?? 0) + (float)($b['advances_amount'] ?? 0));
         $alreadyPd = (float)$b['amount_paid'];

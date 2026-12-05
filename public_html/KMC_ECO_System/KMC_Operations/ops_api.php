@@ -1250,6 +1250,10 @@ try {
         }
 
         if ($id > 0) {
+            $oldEngSt = $pdo->prepare('SELECT service_line, assigned_user_id FROM ops_engagements WHERE id = ? LIMIT 1');
+            $oldEngSt->execute([$id]);
+            $oldEngRow = $oldEngSt->fetch(PDO::FETCH_ASSOC) ?: [];
+
             $upd = $pdo->prepare("
                 UPDATE ops_engagements
                 SET client_id=?, title=?, service_line=?, engagement_type=?, is_recurring=?, stage_no=?, priority_tag=?,
@@ -1260,7 +1264,21 @@ try {
             $upd->execute([$clientId, $title, $serviceLine, $engType, $isRecurring, $stageNo, $priority, $fee, $dpPct, $assignedId, $qaId, $dueDate, $period, $scope, $id]);
             ops_log($pdo, $me, 'Update Engagement', "Updated engagement '{$title}' ({$serviceLine}, Stage {$stageNo}, Tag: {$priority}).", $clientId, $id);
             if ($assignedId && $assignedId !== (int)$me['id']) {
-                ops_notify($pdo, [$assignedId], 'Engagement Updated: ' . $title, "{$me['full_name']} updated '{$title}' ({$serviceLine} · {$priority}).", 'view-dept-' . strtolower(explode(' ', $serviceLine)[0]));
+                ops_notify($pdo, [$assignedId], 'Engagement Assigned / Updated: ' . $title, "{$me['full_name']} assigned/updated '{$title}' ({$serviceLine} · {$priority}).", 'view-dept-' . strtolower(explode(' ', $serviceLine)[0]));
+            }
+            // If transferred to another service delivery department, notify all members of the receiving team!
+            if (!empty($oldEngRow['service_line']) && (string)$oldEngRow['service_line'] !== $serviceLine) {
+                $deptUsers = $pdo->query("SELECT user_id, departments_json FROM ops_user_permissions")->fetchAll(PDO::FETCH_ASSOC);
+                $targetIds = [];
+                foreach ($deptUsers as $du) {
+                    $dList = json_decode((string)$du['departments_json'], true);
+                    if (is_array($dList) && in_array($serviceLine, $dList, true)) {
+                        $targetIds[] = (int)$du['user_id'];
+                    }
+                }
+                if (!empty($targetIds)) {
+                    ops_notify($pdo, $targetIds, "🔀 Transferred to {$serviceLine}: {$title}", "{$me['full_name']} transferred '{$title}' from {$oldEngRow['service_line']} to {$serviceLine}.", 'view-dept-' . strtolower(explode(' ', $serviceLine)[0]));
+                }
             }
             ops_json_ok(['id' => $id, 'message' => 'Engagement updated successfully.']);
         } else {
@@ -1322,6 +1340,24 @@ try {
                     422
                 );
             }
+        }
+
+        // Strict Department Access Check: Non-Admin/Exec users can only advance engagements in their assigned service line
+        if (empty($me['is_exec']) && empty($me['can_approve']) && !ops_user_has_dept($me, (string)$eng['service_line'])) {
+            ops_json_err("Access Restricted: You only have access to your assigned Service Delivery department, not {$eng['service_line']}.", 403);
+        }
+
+        // KEY CONTROL: Mandatory Person Assignment before moving to the next Service Delivery step
+        $nextAssignedId = (int)($_POST['assigned_user_id'] ?? 0);
+        if ($nextAssignedId > 0) {
+            $pdo->prepare('UPDATE ops_engagements SET assigned_user_id = ? WHERE id = ?')->execute([$nextAssignedId, $id]);
+            $eng['assigned_user_id'] = $nextAssignedId;
+            if ($nextAssignedId !== (int)$me['id']) {
+                ops_notify($pdo, [$nextAssignedId], "👤 Assigned for Next Step: {$eng['ref_no']}", "{$me['full_name']} assigned '{$eng['title']}' ({$eng['service_line']}) to you for Stage {$targetStage}.", 'view-dept-' . strtolower(explode(' ', (string)$eng['service_line'])[0]));
+            }
+        }
+        if ($targetStage >= 8 && $targetStage <= 11 && empty($eng['assigned_user_id'])) {
+            ops_json_err('Assignment Required: Please assign this ticket to a team member first before moving to the next Service Delivery step.', 422);
         }
 
         $pdo->prepare('UPDATE ops_engagements SET stage_no = ? WHERE id = ?')->execute([$targetStage, $id]);

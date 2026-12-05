@@ -771,13 +771,36 @@ try {
     'Net 30 Days',
   ];
 ?>
-    <div class="modal-hd"><h3>Issue / Update Statement of Account</h3><button type="button" class="btn btn-ghost btn-sm" onclick="closeModal('issueSoaModal')">✕</button></div>
+    <div class="modal-hd" style="background:#0f172a;color:#fff;border-radius:14px 14px 0 0;">
+      <div>
+        <h3 style="margin:0;font-size:15.5px;">🧾 Issue / Update Statement of Account</h3>
+        <div id="issSubClient" style="font-size:11.5px;color:#93c5fd;margin-top:2px;">Set professional fee, optional client advances, payment terms &amp; email dispatch</div>
+      </div>
+      <button type="button" class="btn btn-sm" style="background:rgba(255,255,255,.15);color:#fff;" onclick="closeModal('issueSoaModal')">✕</button>
+    </div>
     <form onsubmit="submitForm(event, 'issue_soa', 'issueSoaModal')">
       <div class="modal-bd">
         <input type="hidden" name="billing_id" id="issBillId">
-        <div class="fg"><label>SOA No / Client</label><input type="text" id="issLabel" readonly style="background:#f8fafc;"></div>
+        <input type="hidden" id="issLabel">
+
+        <!-- Live SOA Summary Strip -->
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:14px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;">
+          <div>
+            <div style="font-size:10px;font-weight:800;color:#64748b;text-transform:uppercase;">Professional Fee</div>
+            <div id="issSumFee" style="font-size:15px;font-weight:800;color:#0f172a;margin-top:2px;">₱0.00</div>
+          </div>
+          <div>
+            <div style="font-size:10px;font-weight:800;color:#0f766e;text-transform:uppercase;">+ Client Advances</div>
+            <div id="issSumAdv" style="font-size:15px;font-weight:800;color:#0f766e;margin-top:2px;">₱0.00</div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:10px;font-weight:800;color:#1d4ed8;text-transform:uppercase;">Total SOA Payable</div>
+            <div id="issSumTotal" style="font-size:16px;font-weight:900;color:#1d4ed8;margin-top:2px;">₱0.00</div>
+          </div>
+        </div>
+
         <div class="fg-row">
-          <div class="fg"><label>Professional Fee (PHP) *</label><input type="number" step="0.01" min="0.01" name="total_fee" id="issFee" required></div>
+          <div class="fg"><label>Professional Fee (PHP) *</label><input type="number" step="0.01" min="0.01" name="total_fee" id="issFee" oninput="updateIssLiveSummary()" required></div>
           <div class="fg"><label>Due Date *</label><input type="date" name="due_date" id="issDue" required></div>
         </div>
         <div class="fg">
@@ -792,11 +815,15 @@ try {
           <input type="hidden" name="payment_terms" id="issTerms" value="50% DP / 50% Upon Delivery">
         </div>
         <div style="background:#f0fdfa;border:1px solid #99f6e4;border-radius:10px;padding:10px 12px;margin-top:10px;">
-          <div style="font-size:12px;font-weight:800;color:#0f766e;margin-bottom:6px;">💳 Optional: Add Client Advances / Out-of-Pocket Reimbursements (On Top of Service Fee)</div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:800;color:#0f766e;cursor:pointer;margin:0;">
+            <input type="checkbox" id="issToggleAdv" onchange="document.getElementById('issAdvFields').style.display=this.checked?'block':'none';if(!this.checked){document.getElementById('issAdvAmt').value='';updateIssLiveSummary();}" style="width:auto;">
+            <span>💳 Add Client Advances / Out-of-Pocket Reimbursements (100% Full Payment)</span>
+          </label>
+          <div id="issAdvFields" style="display:none;margin-top:10px;padding-top:10px;border-top:1px dashed #5eead4;">
           <div class="fg-row">
             <div class="fg" style="margin-bottom:8px;">
               <label>Advances Amount (PHP)</label>
-              <input type="number" step="0.01" min="0" name="advances_amount" id="issAdvAmt" placeholder="0.00">
+              <input type="number" step="0.01" min="0" name="advances_amount" id="issAdvAmt" placeholder="0.00" oninput="updateIssLiveSummary()">
             </div>
             <div class="fg" style="margin-bottom:8px;">
               <label>Advance Category</label>
@@ -810,8 +837,9 @@ try {
             </div>
           </div>
           <div class="fg-row">
-            <div class="fg" style="margin-bottom:0;"><label>Advance Breakdown / Description</label><input type="text" name="advances_note" id="issAdvNote" placeholder="e.g. SEC filing fee + notarization"></div>
+            <div class="fg" style="margin-bottom:0;"><label>Particulars / Breakdown</label><input type="text" name="advances_note" id="issAdvNote" placeholder="e.g. SEC filing fee + notarization"></div>
             <div class="fg" style="margin-bottom:0;"><label>Receipt / Voucher Ref (Optional)</label><input type="text" name="advances_receipt_ref" id="issAdvRef" placeholder="e.g. OR-12345"></div>
+          </div>
           </div>
         </div>
         <div style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;padding:10px 12px;margin-top:10px;">
@@ -1172,11 +1200,33 @@ function toggleIssEmailFields() {
   if (on) refreshIssGeneratedEmail();
 }
 
+function updateIssLiveSummary() {
+  const fee = parseFloat(document.getElementById('issFee')?.value || '0') || 0;
+  const existingAdv = Number(activeIssRow?.advances_amount || 0);
+  const newAdv = parseFloat(document.getElementById('issAdvAmt')?.value || '0') || 0;
+  const totAdv = existingAdv + newAdv;
+  const fmt = v => '₱' + Number(v || 0).toLocaleString('en-PH', {minimumFractionDigits:2, maximumFractionDigits:2});
+  const elF = document.getElementById('issSumFee');
+  const elA = document.getElementById('issSumAdv');
+  const elT = document.getElementById('issSumTotal');
+  if (elF) elF.textContent = fmt(fee);
+  if (elA) elA.textContent = fmt(totAdv);
+  if (elT) elT.textContent = fmt(fee + totAdv);
+}
 function openIssueSoaModal(b) {
   activeIssRow = b;
   document.getElementById('issBillId').value = b.id;
   document.getElementById('issLabel').value = b.soa_no + ' — ' + b.client_name;
+  const subEl = document.getElementById('issSubClient');
+  if (subEl) subEl.textContent = b.client_name + ' · ' + b.soa_no + ' (' + (b.service_line || '') + ')';
   document.getElementById('issFee').value = Number(b.total_fee || 0) > 0 ? Number(b.total_fee).toFixed(2) : '';
+  const advChk = document.getElementById('issToggleAdv');
+  if (advChk) advChk.checked = false;
+  const advBox = document.getElementById('issAdvFields');
+  if (advBox) advBox.style.display = 'none';
+  const advAmt = document.getElementById('issAdvAmt');
+  if (advAmt) advAmt.value = '';
+  updateIssLiveSummary();
   document.getElementById('issDue').value = b.due_date || new Date(Date.now() + 7*86400000).toISOString().slice(0,10);
   setTermsValue('issTermsSel', 'issTerms', 'issTermsCustom', b.payment_terms || defaultTermsForFreq(b.eng_freq));
   const chk = document.getElementById('issAlsoEmail');

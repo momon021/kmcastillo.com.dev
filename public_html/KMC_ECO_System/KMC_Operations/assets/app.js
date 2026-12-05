@@ -1133,7 +1133,9 @@
   window.filterClientPortfolio = () => {
     const svc = (document.getElementById('clientFilterSvc')?.value || '').trim();
     const st  = (document.getElementById('clientFilterStatus')?.value || '').trim();
-    const tokens = getSearchTokens();
+    const localQ = (document.getElementById('clientPortfolioSearch')?.value || '').trim().toLowerCase();
+    const localTokens = localQ ? localQ.split(/\s+/).filter(Boolean) : [];
+    const tokens = [...getSearchTokens(), ...localTokens];
     document.querySelectorAll('#opsClientsTable tbody tr[data-services]').forEach(tr => {
       const svcs = (tr.getAttribute('data-services') || '').split('|').filter(Boolean);
       const rowSt = (tr.getAttribute('data-status') || '').trim();

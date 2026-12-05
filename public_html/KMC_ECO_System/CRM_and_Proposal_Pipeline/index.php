@@ -28,6 +28,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && !empty($_GET['mkt_poll_notifs'])) {
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && !empty($_GET['flash'])) {
+    $flash = trim((string)$_GET['flash']);
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $act = $_POST['mkt_action'] ?? '';
     $activeTab = $_POST['return_tab'] ?? 'view-dashboard';
@@ -169,7 +173,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ];
                 array_unshift($store['clients'], $newClient);
                 kmc_mkt_save($store);
-                $flash = "Inquiry for [{$company}] ({$contractType}) recorded and assigned to [{$assignedSpec}]!";
+
+                // Immediately sync newly added client into Client Portfolio (ops_clients) with status 'New Inquiry'
+                try {
+                    if (function_exists('kmc_pdo')) {
+                        $opsPdoC = kmc_pdo();
+                        if ($opsPdoC instanceof PDO) {
+                            $stChkC = $opsPdoC->prepare('SELECT id FROM ops_clients WHERE client_code = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1');
+                            $stChkC->execute([$newClient['id'], $company]);
+                            if (!$stChkC->fetchColumn()) {
+                                $opsPdoC->prepare("
+                                    INSERT INTO ops_clients (client_code, name, tin, rdo_code, business_type, vat_status, contact_person, contact_email, contact_phone, address, billing_terms, status, date_acquired, notes, created_by)
+                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'New Inquiry', ?, ?, ?)
+                                ")->execute([
+                                    $newClient['id'], $company, $newClient['tin'], $newClient['rdo'],
+                                    $newClient['business_type'], $newClient['vat_status'], $newClient['contact_person'],
+                                    $newClient['email'], $newClient['phone'], $newClient['address'],
+                                    $contractType, date('Y-m-d'), 'Added via Marketing Create Proposal', (int)($me['id'] ?? 0)
+                                ]);
+                            }
+                        }
+                    }
+                } catch (Throwable $e) {}
+
+                $flash = "Client [{$company}] added & automatically selected below!";
+                $retTab = trim((string)($_POST['return_tab'] ?? 'view-create-proposal')) ?: 'view-create-proposal';
+                header('Location: index.php?tab=' . urlencode($retTab) . '&new_client_id=' . urlencode($newClient['id']) . '&flash=' . urlencode($flash));
+                exit;
             }
         }
     }
@@ -557,26 +587,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             kmc_mkt_save($store);
 
             $adminEmails = kmc_mkt_resolve_admin_emails($branding);
-            kmc_mkt_send_proposal_notif_email(
-                $adminEmails,
-                $branding,
-                "[New Proposal for Approval] {$refNo} — {$clientObj['company_name']}",
-                "New Marketing Proposal Awaiting Approval",
-                "For Approval",
-                "#2563eb",
-                [
-                    'Reference No.' => $refNo,
-                    'Client'        => $clientObj['company_name'],
-                    'Created By'    => $actorName . ($preparedBy !== '' && strcasecmp($actorName, $preparedBy) !== 0 ? " (Specialist: {$preparedBy})" : ''),
-                    'Contract Type' => $contractType,
-                    'Scope of Work' => implode(' + ', $summaries),
-                    'Proposed PF'   => 'PHP ' . number_format($finalPf, 2) . ($isNegotiated ? ' (Negotiated)' : ' (Standard)'),
-                ],
-                $mktDashboardBaseUrl . '?tab=view-approval-center',
-                'Open Approval Center'
-            );
+            $notifDetails = [
+                'Reference No.' => $refNo,
+                'Client'        => $clientObj['company_name'],
+                'Created By'    => $actorName . ($preparedBy !== '' && strcasecmp($actorName, $preparedBy) !== 0 ? " (Specialist: {$preparedBy})" : ''),
+                'Contract Type' => $contractType,
+                'Scope of Work' => implode(' + ', $summaries),
+                'Proposed PF'   => 'PHP ' . number_format($finalPf, 2) . ($advancesTotal > 0 ? ' + Client Advances PHP ' . number_format($advancesTotal, 2) : ''),
+            ];
+            $flashMsg = "Automated Proposal [{$refNo}] generated for {$clientObj['company_name']} (PF: ₱" . number_format($finalPf, 2) . ($advancesTotal > 0 ? " + Advances: ₱" . number_format($advancesTotal, 2) : '') . ") — Admin notified for Approval!";
+            $redirectUrl = 'index.php?tab=view-approval-center&quick_pdf=' . urlencode($refNo) . '&flash=' . urlencode($flashMsg);
 
-            $flash = "Automated Proposal [{$refNo}] generated for {$clientObj['company_name']} (Nature: {$nature} • Auto PF: ₱" . number_format($finalPf, 2) . ") — Admin has been notified for Approval!";
+            // Send instant HTTP redirect first, then dispatch SMTP email in shutdown so user never waits!
+            register_shutdown_function(function () use ($adminEmails, $branding, $refNo, $clientObj, $notifDetails, $mktDashboardBaseUrl) {
+                @ignore_user_abort(true);
+                if (function_exists('fastcgi_finish_request')) {
+                    @fastcgi_finish_request();
+                }
+                try {
+                    kmc_mkt_send_proposal_notif_email(
+                        $adminEmails, $branding,
+                        "[New Proposal for Approval] {$refNo} — {$clientObj['company_name']}",
+                        "New Marketing Proposal Awaiting Approval", "For Approval", "#2563eb",
+                        $notifDetails, $mktDashboardBaseUrl . '?tab=view-approval-center', 'Open Approval Center'
+                    );
+                } catch (Throwable $e) {}
+            });
+            header('Location: ' . $redirectUrl);
+            exit;
         }
     }
 
@@ -4145,9 +4183,9 @@ function kmc_mkt_status_badge(string $status): string {
               <div class="f-group"><label>Registered Business / Client Name *</label><input type="text" name="company_name" required placeholder="e.g. ABC Trading Corp."></div>
               <div class="f-group"><label>TIN</label><input type="text" name="tin" placeholder="000-000-000-000"></div>
               <div class="f-group">
-                <label>BIR RDO Code *</label>
-                <select name="rdo" required>
-                  <option value="">-- Select BIR RDO --</option>
+                <label>BIR RDO Code (Optional)</label>
+                <select name="rdo">
+                  <option value="">-- Select BIR RDO (Optional) --</option>
                   <option value="RDO 024 - Valenzuela City">RDO 024 - Valenzuela City</option>
                   <option value="RDO 025A - Plaridel, Bulacan">RDO 025A - Plaridel, Bulacan</option>
                   <option value="RDO 025B - Sta. Maria, Bulacan">RDO 025B - Sta. Maria, Bulacan</option>
@@ -4292,8 +4330,68 @@ function kmc_mkt_status_badge(string $status): string {
           document.getElementById('propAdvTotalTxt').textContent = 'Total Client Advances (100% Full Payment): ₱' + tot.toLocaleString('en-PH', {minimumFractionDigits:2, maximumFractionDigits:2});
         }
       }
-      document.getElementById('proposalGenForm')?.addEventListener('submit', syncPropAdvancesJson);
+      document.getElementById('proposalGenForm')?.addEventListener('submit', function(){
+        syncPropAdvancesJson();
+        const ov = document.getElementById('mktGeneratingOverlay');
+        if (ov) ov.style.display = 'flex';
+      });
+      // Auto-select newly added client in Create Proposal + Auto-open Quick View PDF after generating
+      window.addEventListener('DOMContentLoaded', function(){
+        const qs = new URLSearchParams(window.location.search);
+        const newCid = qs.get('new_client_id');
+        if (newCid) {
+          const sel = document.getElementById('genClientId');
+          if (sel) {
+            sel.value = newCid;
+            const opt = sel.options[sel.selectedIndex];
+            const inp = document.getElementById('genClientSearch');
+            if (inp && opt) inp.value = opt.textContent.trim();
+            if (typeof onGenClientChange === 'function') onGenClientChange(sel);
+            if (typeof updateSmartClientBar === 'function') updateSmartClientBar();
+          }
+        }
+        const qPdf = qs.get('quick_pdf');
+        if (qPdf) {
+          const modal = document.getElementById('mktQuickPdfModal');
+          const frame = document.getElementById('mktQuickPdfFrame');
+          const openLink = document.getElementById('mktQuickPdfFullLink');
+          const refLbl = document.getElementById('mktQuickPdfRef');
+          if (modal && frame) {
+            const pdfUrl = 'proposal_pdf.php?ref=' + encodeURIComponent(qPdf);
+            frame.src = pdfUrl;
+            if (openLink) openLink.href = pdfUrl;
+            if (refLbl) refLbl.textContent = qPdf;
+            modal.style.display = 'flex';
+          }
+        }
+      });
       </script>
+
+      <!-- GENERATING PROPOSAL LOADING OVERLAY -->
+      <div id="mktGeneratingOverlay" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.65);z-index:2000;align-items:center;justify-content:center;">
+        <div style="background:#fff;border-radius:14px;padding:28px 34px;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.3);max-width:380px;">
+          <div style="font-size:34px;margin-bottom:8px;">⏳</div>
+          <div style="font-size:16px;font-weight:800;color:#0f172a;">Generating Official Proposal...</div>
+          <div style="font-size:12.5px;color:#64748b;margin-top:6px;">Preparing scope, standard PF, advances &amp; PDF preview. Please wait a moment.</div>
+        </div>
+      </div>
+
+      <!-- QUICK VIEW PROPOSAL PDF MODAL (AUTO-OPENS AFTER GENERATION) -->
+      <div id="mktQuickPdfModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.7);z-index:1800;align-items:center;justify-content:center;padding:16px;">
+        <div style="background:#fff;border-radius:14px;width:100%;max-width:980px;height:90vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.35);">
+          <div style="padding:12px 18px;background:#0f172a;color:#fff;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+            <div>
+              <b style="font-size:14.5px;">📄 Proposal Quick View</b>
+              <span id="mktQuickPdfRef" style="margin-left:8px;font-size:12px;background:rgba(56,189,248,.2);color:#7dd3fc;padding:2px 8px;border-radius:999px;font-weight:700;"></span>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <a id="mktQuickPdfFullLink" href="#" target="_blank" style="padding:6px 12px;border-radius:7px;background:#0284c7;color:#fff;font-size:12px;font-weight:700;text-decoration:none;">↗ Open Full Tab / Print</a>
+              <button type="button" onclick="document.getElementById('mktQuickPdfModal').style.display='none'" style="padding:6px 12px;border-radius:7px;border:0;background:#334155;color:#fff;font-size:12px;font-weight:700;cursor:pointer;">✕ Close</button>
+            </div>
+          </div>
+          <iframe id="mktQuickPdfFrame" src="about:blank" style="flex:1;width:100%;border:0;background:#f1f5f9;"></iframe>
+        </div>
+      </div>
     </section>
 
     <!-- =====================================================================
@@ -4380,9 +4478,16 @@ function kmc_mkt_status_badge(string $status): string {
                   <?php endif; ?>
                 </td>
                 <td style="text-align:right;white-space:nowrap;">
-                  <b style="color:#0f172a;font-size:13px;">&#8369;<?= number_format((float)$p['final_pf']) ?></b>
-                  <?php if (!empty($p['is_negotiated']) && abs((float)$p['final_pf'] - (float)$p['standard_pf']) > 0.01): ?>
-                    <br><small style="color:#94a3b8;text-decoration:line-through;">&#8369;<?= number_format((float)$p['standard_pf']) ?></small>
+                  <?php
+                    $pAdvTot = (float)($p['advances_total'] ?? 0);
+                    if ($pAdvTot <= 0 && !empty($p['advances']) && is_array($p['advances'])) {
+                        foreach ($p['advances'] as $paRow) $pAdvTot += (float)($paRow['amount'] ?? 0);
+                    }
+                  ?>
+                  <b style="color:#0f172a;font-size:13px;">&#8369;<?= number_format((float)$p['final_pf'], 2) ?></b>
+                  <?php if ($pAdvTot > 0.005): ?>
+                    <div style="font-size:11px;color:#0f766e;font-weight:700;">+ Advances: &#8369;<?= number_format($pAdvTot, 2) ?></div>
+                    <div style="font-size:11px;color:#1e3a8a;font-weight:800;">Total: &#8369;<?= number_format((float)$p['final_pf'] + $pAdvTot, 2) ?></div>
                   <?php endif; ?>
                 </td>
                 <td style="text-align:center;white-space:nowrap;"><?= kmc_mkt_status_badge($p['status']) ?></td>

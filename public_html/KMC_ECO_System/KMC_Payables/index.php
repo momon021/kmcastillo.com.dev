@@ -846,7 +846,44 @@ foreach ($recurrings as $rc) {
 <div class="toast" id="toast"></div>
 <script>
 const CSRF = <?= json_encode($csrf) ?>;
-function showToast(msg, err=false){ const t=document.getElementById('toast'); t.textContent=msg; t.className='toast '+(err?'err':'ok'); t.style.display='block'; setTimeout(()=>t.style.display='none',4200); }
+function showToast(msg, err=false){
+  if (!msg) return;
+  if (!document.getElementById('kmcToastStyle')) {
+    const st = document.createElement('style');
+    st.id = 'kmcToastStyle';
+    st.textContent = '.kmc-toast-stack{position:fixed;bottom:22px;right:22px;z-index:99999;display:flex;flex-direction:column;gap:10px;max-width:440px;pointer-events:none;}.kmc-toast{pointer-events:auto;display:flex;align-items:flex-start;gap:10px;padding:13px 16px;border-radius:12px;font-size:13px;font-weight:700;line-height:1.4;background:#0f172a;color:#f8fafc;border-left:4px solid #22c55e;box-shadow:0 14px 36px rgba(15,23,42,.28);animation:kmcToastIn .24s cubic-bezier(.16,1,.3,1);transition:opacity .25s ease,transform .25s ease;}.kmc-toast.err{background:#7f1d1d;color:#fef2f2;border-left-color:#f87171;}.kmc-toast-icon{font-size:15px;line-height:1.2;flex-shrink:0;color:#4ade80;}.kmc-toast.err .kmc-toast-icon{color:#fca5a5;}.kmc-toast-msg{flex:1;word-break:break-word;}.kmc-toast-close{background:transparent;border:none;color:rgba(255,255,255,.65);font-size:16px;line-height:1;cursor:pointer;padding:0 2px;flex-shrink:0;}.kmc-toast-close:hover{color:#fff;}@keyframes kmcToastIn{from{opacity:0;transform:translateY(14px) scale(.97);}to{opacity:1;transform:translateY(0) scale(1);}}';
+    document.head.appendChild(st);
+  }
+  let stack = document.getElementById('kmcToastStack');
+  if (!stack) {
+    stack = document.createElement('div');
+    stack.id = 'kmcToastStack';
+    stack.className = 'kmc-toast-stack';
+    stack.setAttribute('aria-live', 'polite');
+    document.body.appendChild(stack);
+  }
+  const isErr = !!err;
+  const el = document.createElement('div');
+  el.className = 'kmc-toast' + (isErr ? ' err' : '');
+  const icon = document.createElement('span');
+  icon.className = 'kmc-toast-icon';
+  icon.textContent = isErr ? '⚠' : '✓';
+  const body = document.createElement('span');
+  body.className = 'kmc-toast-msg';
+  body.textContent = msg;
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'kmc-toast-close';
+  closeBtn.setAttribute('aria-label', 'Dismiss notification');
+  closeBtn.textContent = '×';
+  const dismiss = () => { el.style.opacity = '0'; el.style.transform = 'translateY(8px)'; setTimeout(() => el.remove(), 260); };
+  closeBtn.addEventListener('click', dismiss);
+  el.appendChild(icon); el.appendChild(body); el.appendChild(closeBtn);
+  stack.appendChild(el);
+  let timer = setTimeout(dismiss, isErr ? 9000 : 5500);
+  el.addEventListener('mouseenter', () => clearTimeout(timer));
+  el.addEventListener('mouseleave', () => { timer = setTimeout(dismiss, 2500); });
+}
 function openModal(id){ document.getElementById(id).classList.add('open'); }
 function closeModal(id){ document.getElementById(id).classList.remove('open'); }
 function switchView(viewId){

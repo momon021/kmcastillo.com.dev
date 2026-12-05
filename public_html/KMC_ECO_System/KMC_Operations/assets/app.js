@@ -401,11 +401,193 @@
     }
   };
 
-  // Client Modal (Add / Edit)
-  window.toggleClientInitServiceFields = () => {
-    const chk = document.getElementById('chkCreateInitEng');
-    const box = document.getElementById('clientInitServiceFields');
-    if (box) box.style.display = (chk && chk.checked) ? 'grid' : 'none';
+  // Client Modal (Add / Edit — Intelligent Stage-Aware Fields + Multi-Service Master PF Picker)
+  const MASTER_PF = Array.isArray(window.KMC_OPS?.masterPf) ? window.KMC_OPS.masterPf : [];
+
+  window.updateClientServicesTotal = () => {
+    const rows = document.querySelectorAll('#clientServicesList .client-svc-row');
+    let total = 0;
+    let activeCount = 0;
+    rows.forEach(r => {
+      const title = (r.querySelector('.svc-title-inp')?.value || '').trim();
+      const fee = parseFloat(r.querySelector('.svc-fee-inp')?.value || '0') || 0;
+      if (title !== '') activeCount++;
+      total += Math.max(0, fee);
+    });
+    const cntEl = document.getElementById('clientSvcCountLabel');
+    const totEl = document.getElementById('clientSvcTotalLabel');
+    if (cntEl) cntEl.textContent = `${rows.length} Service Row${rows.length === 1 ? '' : 's'} (${activeCount} Named)`;
+    if (totEl) totEl.textContent = 'Combined Fee: ₱' + total.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+
+  window.onClientServiceSearchInput = (inp) => {
+    const row = inp.closest('.client-svc-row');
+    if (!row) return;
+    const val = (inp.value || '').trim().toLowerCase();
+    const match = MASTER_PF.find(p =>
+      (p.name || '').toLowerCase() === val ||
+      (p.code && p.code.toLowerCase() === val)
+    );
+    if (match) {
+      const lineSel = row.querySelector('.svc-line-sel');
+      const typeSel = row.querySelector('.svc-type-sel');
+      const freqSel = row.querySelector('.svc-freq-sel');
+      const feeInp  = row.querySelector('.svc-fee-inp');
+      if (lineSel && match.service_line) lineSel.value = match.service_line;
+      if (typeSel && match.engagement_type) typeSel.value = match.engagement_type;
+      if (freqSel && match.freq) freqSel.value = match.freq;
+      if (feeInp && match.fee !== undefined) feeInp.value = Number(match.fee).toFixed(2);
+      const bDay = document.getElementById('initBillingDay');
+      const dDay = document.getElementById('initDueDay');
+      if (bDay && match.bill_day) bDay.value = match.bill_day;
+      if (dDay && match.due_day) dDay.value = match.due_day;
+      row.dataset.pfCode = match.code || '';
+    }
+    window.updateClientServicesTotal();
+  };
+
+  window.removeClientServiceRow = (btn) => {
+    const list = document.getElementById('clientServicesList');
+    if (!list) return;
+    if (list.querySelectorAll('.client-svc-row').length <= 1) {
+      toast('Keep at least 1 service row, or switch mode to "Profile Only — New Client".', true);
+      return;
+    }
+    btn.closest('.client-svc-row')?.remove();
+    window.updateClientServicesTotal();
+  };
+
+  window.addClientServiceRow = (preset = null) => {
+    const list = document.getElementById('clientServicesList');
+    if (!list) return;
+    const div = document.createElement('div');
+    div.className = 'client-svc-row';
+    div.style.cssText = 'display:grid;grid-template-columns:2.2fr 1fr 1fr 1fr 0.9fr auto;gap:6px;align-items:end;padding:8px 10px;background:#fff;border:1px solid #cbd5e1;border-radius:9px;';
+    div.innerHTML = `
+      <div>
+        <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;">Engagement / Service Title (Search Master PF) *</label>
+        <input type="text" class="svc-title-inp" list="opsMasterPfList" placeholder="Type to search 236 services or enter custom..." oninput="onClientServiceSearchInput(this)" onchange="onClientServiceSearchInput(this)" style="width:100%;padding:7px 9px;border:1px solid #cbd5e1;border-radius:7px;font-size:12px;">
+      </div>
+      <div>
+        <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;">Service Line</label>
+        <select class="svc-line-sel" style="width:100%;padding:7px 6px;border:1px solid #cbd5e1;border-radius:7px;font-size:11.5px;">
+          <option value="Monthly">Monthly</option>
+          <option value="Audit">Audit</option>
+          <option value="Tax Department">Tax Dept</option>
+          <option value="SEC">SEC</option>
+          <option value="BIR LOA">BIR LOA</option>
+        </select>
+      </div>
+      <div>
+        <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;">Type</label>
+        <select class="svc-type-sel" style="width:100%;padding:7px 6px;border:1px solid #cbd5e1;border-radius:7px;font-size:11.5px;">
+          <option value="Monthly Retainer">Retainer</option>
+          <option value="Special Project">Special Project</option>
+        </select>
+      </div>
+      <div>
+        <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;">Billing Freq</label>
+        <select class="svc-freq-sel" style="width:100%;padding:7px 6px;border:1px solid #cbd5e1;border-radius:7px;font-size:11.5px;">
+          <option value="Monthly">Monthly</option>
+          <option value="Quarterly">Quarterly</option>
+          <option value="Semi-Annual">Semi-Annual</option>
+          <option value="Annual">Annual</option>
+          <option value="One-Time">One-Time</option>
+        </select>
+      </div>
+      <div>
+        <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;">Fee (₱) *</label>
+        <input type="number" step="0.01" min="0" class="svc-fee-inp" value="0.00" oninput="updateClientServicesTotal()" style="width:100%;padding:7px 8px;border:1px solid #cbd5e1;border-radius:7px;font-size:12px;font-weight:700;text-align:right;">
+      </div>
+      <div>
+        <button type="button" onclick="removeClientServiceRow(this)" title="Remove Service" style="padding:7px 9px;border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;border-radius:7px;font-weight:800;cursor:pointer;">✕</button>
+      </div>
+    `;
+    if (preset) {
+      if (preset.title) div.querySelector('.svc-title-inp').value = preset.title;
+      if (preset.service_line) div.querySelector('.svc-line-sel').value = preset.service_line;
+      if (preset.engagement_type) div.querySelector('.svc-type-sel').value = preset.engagement_type;
+      if (preset.billing_frequency) div.querySelector('.svc-freq-sel').value = preset.billing_frequency;
+      if (preset.fee !== undefined) div.querySelector('.svc-fee-inp').value = Number(preset.fee).toFixed(2);
+    }
+    list.appendChild(div);
+    window.updateClientServicesTotal();
+  };
+
+  window.onClientRouteModeChange = () => {
+    const mode = document.getElementById('initRouteMode')?.value || 'billing';
+    const fieldsWrap = document.getElementById('clientStageFieldsWrap');
+    const opsBox = document.getElementById('clientOpsStageFields');
+    const hint = document.getElementById('clientStageHint');
+    const assignedEl = document.getElementById('initAssignedUser');
+    const dueEl = document.getElementById('initDueDate');
+
+    if (mode === 'marketing_only') {
+      if (fieldsWrap) fieldsWrap.style.display = 'none';
+      if (assignedEl) assignedEl.required = false;
+      if (dueEl) dueEl.required = false;
+      if (hint) {
+        hint.style.background = '#fefce8';
+        hint.style.borderColor = '#fde047';
+        hint.style.color = '#854d0e';
+        hint.innerHTML = '<b>📣 New Client (Marketing &amp; Portfolio Only):</b> Saves client to Client Portfolio, Marketing Client Database &amp; Create Proposal picker — <b>no Billing or Operations queue</b> will be created until a proposal is engaged.';
+      }
+    } else if (mode === 'ops') {
+      if (fieldsWrap) fieldsWrap.style.display = 'block';
+      if (opsBox) opsBox.style.display = 'grid';
+      if (assignedEl) assignedEl.required = true;
+      if (dueEl) dueEl.required = true;
+      if (hint) {
+        hint.style.background = '#f0fdf4';
+        hint.style.borderColor = '#86efac';
+        hint.style.color = '#166534';
+        hint.innerHTML = '<b>🏢 Stage 8 — Direct to Operations Onboarding (Existing Active Client):</b> Requires <b>Assigned Staff, Target Due Date, Service Title(s), Fee &amp; Billing Schedule</b>. Auto-creates Ops Ticket, Department Tasks, Billing Schedule &amp; syncs Marketing + HRIS.';
+      }
+    } else {
+      if (fieldsWrap) fieldsWrap.style.display = 'block';
+      if (opsBox) opsBox.style.display = 'none';
+      if (assignedEl) assignedEl.required = false;
+      if (dueEl) dueEl.required = false;
+      if (hint) {
+        hint.style.background = '#eff6ff';
+        hint.style.borderColor = '#bfdbfe';
+        hint.style.color = '#1e3a8a';
+        hint.innerHTML = '<b>🧾 Stage 6 — Billing &amp; SOA Queue:</b> Requires <b>Payment Terms, Billing Schedule, Service Title(s) &amp; Fee (&gt; ₱0)</b>. Auto-routes each service to KMC Billing Unbilled Queue (ready to issue SOA -&gt; Collection -&gt; Operations) &amp; syncs Marketing + HRIS.';
+      }
+    }
+  };
+
+  window.downloadClientImportTemplate = () => {
+    const headers = [
+      'Client Type', 'Client Code', 'Registered Business Name', 'Trade Name', 'TIN', 'RDO Code',
+      'Business Type', 'VAT Status', 'SEC / DTI', 'Primary Contact', 'Email', 'Mobile',
+      'Business Address', 'Date Acquired', 'Target Stage', 'Service Titles (Pipe-Separated)',
+      'Service Line', 'Billing Frequency', 'Contract Fees (Pipe-Separated)', 'Payment Terms',
+      'Billing Day', 'Due Day', 'Assigned Staff Email', 'Google Drive URL', 'Client GC Link', 'Notes'
+    ];
+    const row1 = [
+      'New', '', 'Sample New Prospect Corp', 'Sample Trade', '123-456-789-000', 'RDO 43',
+      'Domestic Corporation', 'VAT', 'CS202600001', 'Maria Santos', 'maria@sampleprospect.ph', '09171234567',
+      'Makati City', new Date().toISOString().slice(0, 10), '', '',
+      '', '', '', '',
+      '', '', '', '', '', 'New inquiry — sync to Marketing & Portfolio only'
+    ];
+    const row2 = [
+      'Existing', '', 'Sample Active Retainer Inc', 'Active Retainer', '987-654-321-000', 'RDO 44',
+      'Domestic Corporation', 'VAT', 'CS202400123', 'Juan Dela Cruz', 'juan@activeretainer.ph', '09189876543',
+      'BGC Taguig', '2025-01-15', '8', 'Monthly Bookkeeping & Tax Compliance|Statutory Financial Audit & Annual AFS Preparation (BIR & SEC)',
+      'Monthly', 'Monthly', '15000|60000', 'Monthly Retainer (Net 15)',
+      '20', '5', '', 'https://drive.google.com/', '', 'Existing client — full sync across Portfolio, Marketing, Billing & Ops'
+    ];
+    const escCsv = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+    const csv = '\uFEFF' + [headers, row1, row2].map(r => r.map(escCsv).join(',')).join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'KMC_Intelligent_Client_Import_Template.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   };
 
   window.openClientModal = (clientObj = null) => {
@@ -417,9 +599,14 @@
     const initWrap = document.getElementById('clientInitServiceWrap');
     if (initWrap) {
       initWrap.style.display = clientObj ? 'none' : 'block';
-      const chk = document.getElementById('chkCreateInitEng');
-      if (chk) chk.checked = !clientObj;
-      window.toggleClientInitServiceFields();
+      if (!clientObj) {
+        const list = document.getElementById('clientServicesList');
+        if (list) list.innerHTML = '';
+        window.addClientServiceRow();
+        const modeSel = document.getElementById('initRouteMode');
+        if (modeSel) modeSel.value = 'billing';
+        window.onClientRouteModeChange();
+      }
     }
     if (clientObj) {
       ['client_code','name','trade_name','tin','rdo_code','business_type','vat_status','sec_dti_no','contact_person','contact_email','contact_phone','address','google_drive_url','client_gc_link','billing_terms','retainer_amount','assigned_tl_user_id','status','date_acquired','notes'].forEach(k => {
@@ -432,10 +619,47 @@
 
   document.getElementById('clientForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const f = e.target;
+    const isNew = !(f.querySelector('[name="id"]')?.value || '').trim();
+    if (isNew) {
+      const mode = document.getElementById('initRouteMode')?.value || 'billing';
+      const services = [];
+      if (mode !== 'marketing_only') {
+        const rows = document.querySelectorAll('#clientServicesList .client-svc-row');
+        for (const r of rows) {
+          const title = (r.querySelector('.svc-title-inp')?.value || '').trim();
+          const fee = parseFloat(r.querySelector('.svc-fee-inp')?.value || '0') || 0;
+          if (!title) {
+            toast('Please enter or search an Engagement / Service Title for every service row.', true);
+            r.querySelector('.svc-title-inp')?.focus();
+            return;
+          }
+          if (mode === 'billing' && fee <= 0) {
+            toast(`Billing Stage requires a Fee greater than ₱0.00 for "${title}".`, true);
+            r.querySelector('.svc-fee-inp')?.focus();
+            return;
+          }
+          services.push({
+            title,
+            service_line: r.querySelector('.svc-line-sel')?.value || 'Monthly',
+            engagement_type: r.querySelector('.svc-type-sel')?.value || 'Monthly Retainer',
+            billing_frequency: r.querySelector('.svc-freq-sel')?.value || 'Monthly',
+            fee: Math.max(0, fee),
+            pf_code: r.dataset.pfCode || ''
+          });
+        }
+        if (services.length === 0) {
+          toast('Add at least one service, or switch mode to "Profile Only — New Client".', true);
+          return;
+        }
+      }
+      const hiddenEl = document.getElementById('initServicesJson');
+      if (hiddenEl) hiddenEl.value = JSON.stringify(services);
+    }
     try {
-      const data = await apiPost('save_client', new FormData(e.target));
+      const data = await apiPost('save_client', new FormData(f));
       toast(data.message);
-      setTimeout(() => location.reload(), 600);
+      setTimeout(() => location.reload(), 700);
     } catch (err) { toast(err.message, true); }
   });
 

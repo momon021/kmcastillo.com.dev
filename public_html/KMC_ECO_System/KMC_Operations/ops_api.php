@@ -719,62 +719,129 @@ try {
                 }
             } catch (Throwable $e) {}
 
-            // 2. If requested, create Initial Service Engagement & route to Billing -> Collection -> Operations
+            // 2. Stage-aware multi-service creation & routing (Billing -> Collection -> Operations)
             $linkedSummary = ['Client Portfolio', 'Marketing', 'HRIS'];
-            $createdRef = '';
-            if (!empty($_POST['create_initial_engagement'])) {
-                $initEngType = trim((string)($_POST['init_engagement_type'] ?? 'Monthly Retainer'));
-                $initFreq = in_array($_POST['init_billing_frequency'] ?? '', OPS_BILLING_FREQUENCIES, true) ? (string)$_POST['init_billing_frequency'] : 'Monthly';
-                $isRec = ($initFreq !== 'One-Time') ? 1 : 0;
-                $initFeeInput = round((float)($_POST['init_contract_fee'] ?? 0), 2);
-                $initFee = $initFeeInput > 0 ? $initFeeInput : $retainer;
-                $initStage = ((int)($_POST['init_stage_no'] ?? 6) === 8) ? 8 : 6;
-                $initTitle = trim((string)($_POST['init_service_title'] ?? ''));
-                if ($initTitle === '') {
-                    $defaultTitles = [
-                        'Monthly'        => 'Monthly Bookkeeping & Tax Compliance Retainer',
-                        'Audit'          => 'Annual Financial Statement (AFS) Audit',
-                        'Tax Department' => 'Tax Compliance & Advisory Engagement',
-                        'SEC'            => 'SEC Corporate Registration / Compliance Filing',
-                        'BIR LOA'        => 'BIR LOA Handling & Tax Defense Engagement',
+            $routeMode = trim((string)($_POST['init_route_mode'] ?? ''));
+            if ($routeMode === '') {
+                $routeMode = !empty($_POST['create_initial_engagement']) ? (((int)($_POST['init_stage_no'] ?? 6) === 8) ? 'ops' : 'billing') : 'marketing_only';
+            }
+
+            // Update Marketing inquiry_status to 'New' if marketing_only
+            if ($routeMode === 'marketing_only') {
+                try {
+                    $mktFile = dirname(__DIR__) . '/shared/marketing_module_store.json';
+                    $stM = $pdo->prepare("SELECT payload FROM kmc_state_store WHERE store_key = 'marketing_module_v2' LIMIT 1");
+                    $stM->execute();
+                    $rawDb = $stM->fetchColumn();
+                    $ms = is_string($rawDb) && $rawDb !== '' ? json_decode($rawDb, true) : (is_file($mktFile) ? json_decode((string)@file_get_contents($mktFile), true) : null);
+                    if (is_array($ms) && !empty($ms['clients'])) {
+                        foreach ($ms['clients'] as &$mc) {
+                            if (strcasecmp(trim((string)($mc['id'] ?? '')), $code) === 0 || strcasecmp(trim((string)($mc['company_name'] ?? '')), $name) === 0) {
+                                $mc['inquiry_status'] = 'New';
+                                break;
+                            }
+                        }
+                        unset($mc);
+                        $jOut = json_encode($ms, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                        if (is_string($jOut)) {
+                            @file_put_contents($mktFile, $jOut, LOCK_EX);
+                            $pdo->prepare("INSERT INTO kmc_state_store (store_key, payload) VALUES ('marketing_module_v2', ?) ON DUPLICATE KEY UPDATE payload = VALUES(payload)")->execute([$jOut]);
+                        }
+                    }
+                } catch (Throwable $e) {}
+            }
+
+            $createdRefs = [];
+            if ($routeMode === 'billing' || $routeMode === 'ops') {
+                $servicesInput = [];
+                $rawJson = trim((string)($_POST['init_services_json'] ?? ''));
+                if ($rawJson !== '') {
+                    $decSvcs = json_decode($rawJson, true);
+                    if (is_array($decSvcs)) $servicesInput = $decSvcs;
+                }
+                if (empty($servicesInput)) {
+                    $fallbackTitle = trim((string)($_POST['init_service_title'] ?? '')) ?: ($initSvcLine . ' Service Engagement');
+                    $fallbackFee = round((float)($_POST['init_contract_fee'] ?? 0), 2);
+                    $servicesInput[] = [
+                        'title'             => $fallbackTitle,
+                        'service_line'      => $initSvcLine,
+                        'engagement_type'   => trim((string)($_POST['init_engagement_type'] ?? 'Monthly Retainer')),
+                        'billing_frequency' => trim((string)($_POST['init_billing_frequency'] ?? 'Monthly')),
+                        'fee'               => $fallbackFee > 0 ? $fallbackFee : $retainer,
                     ];
-                    $initTitle = $defaultTitles[$initSvcLine] ?? ($initSvcLine . ' Service Engagement');
                 }
-                $dpPct = $initEngType === 'Special Project' ? 50.00 : 0.00;
-                $refNo = 'KMC-OPS-' . date('Y') . '-' . str_pad((string)random_int(100, 9999), 4, '0', STR_PAD_LEFT);
-                $nextBillDate = null;
-                if ($isRec) {
-                    $cand = date('Y-m') . '-20';
-                    $nextBillDate = (strtotime($cand) < strtotime(date('Y-m-d'))) ? date('Y-m', strtotime('+1 month')) . '-20' : $cand;
-                }
+
+                $initStage = ($routeMode === 'ops') ? 8 : 6;
+                $billDay   = max(1, min(28, (int)($_POST['init_billing_day'] ?? 20)));
+                $dueDay    = max(1, min(28, (int)($_POST['init_due_day'] ?? 5)));
+                $payTerms  = trim((string)($_POST['init_payment_terms'] ?? '')) ?: '50% DP / 50% Upon Delivery';
+                $periodLbl = trim((string)($_POST['init_period_label'] ?? '')) ?: date('F Y');
+                $opsStaff  = (int)($_POST['init_assigned_user_id'] ?? 0) ?: $tlId;
+                $opsQa     = (int)($_POST['init_qa_reviewer_user_id'] ?? 0) ?: null;
+                $opsPrio   = in_array($_POST['init_priority_tag'] ?? '', OPS_PRIORITY_TAGS, true) ? (string)$_POST['init_priority_tag'] : 'NORMAL';
+                $opsDue    = trim((string)($_POST['init_due_date'] ?? '')) ?: null;
 
                 $insEng = $pdo->prepare("
                     INSERT INTO ops_engagements
-                    (ref_no, client_id, title, service_line, engagement_type, is_recurring, billing_frequency, billing_day_of_month, due_day_of_month, next_billing_date, recurring_status, stage_no, priority_tag, contract_fee, dp_required_pct, assigned_user_id, period_label, scope_notes, created_by)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 20, 5, ?, 'Active', ?, 'NORMAL', ?, ?, ?, ?, ?, ?)
+                    (ref_no, client_id, title, service_line, engagement_type, is_recurring, billing_frequency, billing_day_of_month, due_day_of_month, next_billing_date, recurring_status, stage_no, priority_tag, contract_fee, dp_required_pct, assigned_user_id, qa_reviewer_user_id, due_date, period_label, scope_notes, created_by)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ");
-                $insEng->execute([$refNo, $newId, $initTitle, $initSvcLine, $initEngType, $isRec, $initFreq, $nextBillDate, $initStage, $initFee, $dpPct, $tlId, date('F Y'), $notes, (int)$me['id']]);
-                $newEngId = (int)$pdo->lastInsertId();
-                $createdRef = $refNo;
-
                 $stNewE = $pdo->prepare('SELECT * FROM ops_engagements WHERE id = ? LIMIT 1');
-                $stNewE->execute([$newEngId]);
-                $newEngRow = $stNewE->fetch(PDO::FETCH_ASSOC);
-                if ($newEngRow) {
-                    ops_ensure_billing_record($pdo, $newEngRow, (int)$me['id']);
-                    $linkedSummary[] = 'KMC Billing Queue';
+                $updTerms = $pdo->prepare('UPDATE ops_billing_ledger SET payment_terms = ? WHERE engagement_id = ?');
+
+                $totalCreatedFee = 0.0;
+                foreach ($servicesInput as $svc) {
+                    $sTitle = trim((string)($svc['title'] ?? ''));
+                    if ($sTitle === '') continue;
+                    $sLine = in_array($svc['service_line'] ?? '', OPS_SERVICE_LINES, true) ? (string)$svc['service_line'] : 'Monthly';
+                    $sType = trim((string)($svc['engagement_type'] ?? 'Monthly Retainer')) ?: 'Monthly Retainer';
+                    $sFreq = in_array($svc['billing_frequency'] ?? '', OPS_BILLING_FREQUENCIES, true) ? (string)$svc['billing_frequency'] : 'Monthly';
+                    $isRec = ($sFreq !== 'One-Time') ? 1 : 0;
+                    $sFee  = max(0, round((float)($svc['fee'] ?? 0), 2));
+                    if ($sFee <= 0 && $retainer > 0 && count($servicesInput) === 1) $sFee = $retainer;
+                    $dpPct = $sType === 'Special Project' ? 50.00 : 0.00;
+                    $refNo = 'KMC-OPS-' . date('Y') . '-' . str_pad((string)random_int(100, 9999), 4, '0', STR_PAD_LEFT);
+                    $nextBillDate = null;
+                    if ($isRec) {
+                        $dayPad = str_pad((string)$billDay, 2, '0', STR_PAD_LEFT);
+                        $cand = date('Y-m') . '-' . $dayPad;
+                        $nextBillDate = (strtotime($cand) < strtotime(date('Y-m-d'))) ? date('Y-m', strtotime('+1 month')) . '-' . $dayPad : $cand;
+                    }
+
+                    $insEng->execute([
+                        $refNo, $newId, $sTitle, $sLine, $sType, $isRec, $sFreq, $billDay, $dueDay,
+                        $nextBillDate, $initStage, $opsPrio, $sFee, $dpPct, $opsStaff, $opsQa, $opsDue, $periodLbl, $notes, (int)$me['id']
+                    ]);
+                    $newEngId = (int)$pdo->lastInsertId();
+                    $createdRefs[] = $refNo;
+                    $totalCreatedFee += $sFee;
+
+                    $stNewE->execute([$newEngId]);
+                    $newEngRow = $stNewE->fetch(PDO::FETCH_ASSOC);
+                    if ($newEngRow) {
+                        ops_ensure_billing_record($pdo, $newEngRow, (int)$me['id']);
+                        $updTerms->execute([$payTerms, $newEngId]);
+                    }
+                    if ($initStage >= 8) {
+                        ops_assign_ticket_no($pdo, $newEngId, $sLine);
+                        ops_create_service_tasks($pdo, $newEngId, $newId, $sLine, $opsStaff, $opsQa, $opsDue, (int)$me['id']);
+                    }
+                    ops_log($pdo, $me, 'Create Engagement', "Auto-created engagement {$refNo}: '{$sTitle}' ({$sLine}, {$sFreq}, PHP " . number_format($sFee, 2) . ") from Client Portfolio.", $newId, $newEngId);
                 }
-                if ($initStage >= 8) {
-                    ops_assign_ticket_no($pdo, $newEngId, $initSvcLine);
-                    ops_create_service_tasks($pdo, $newEngId, $newId, $initSvcLine, $tlId, null, null, (int)$me['id']);
-                    $linkedSummary[] = 'Operations Service Delivery';
+
+                if (!empty($createdRefs)) {
+                    if ($retainer <= 0 && $totalCreatedFee > 0) {
+                        $pdo->prepare('UPDATE ops_clients SET retainer_amount = ? WHERE id = ?')->execute([$totalCreatedFee, $newId]);
+                    }
+                    $linkedSummary[] = 'KMC Billing Queue (' . count($createdRefs) . ' service' . (count($createdRefs) === 1 ? '' : 's') . ')';
+                    if ($initStage >= 8) $linkedSummary[] = 'Operations Service Delivery';
                 }
-                ops_log($pdo, $me, 'Create Engagement', "Auto-created initial engagement {$refNo}: '{$initTitle}' ({$initSvcLine}, {$initFreq}, PHP " . number_format($initFee, 2) . ") from Client Portfolio.", $newId, $newEngId);
             }
 
             ops_log($pdo, $me, 'Create Client', "Added new client '{$name}' ({$code}) and synced across: " . implode(', ', $linkedSummary) . '.', $newId);
-            $msg = "Client '{$name}' created & synced to " . implode(', ', $linkedSummary) . ($createdRef !== '' ? " (Ref: {$createdRef})." : '.');
-            ops_json_ok(['id' => $newId, 'ref_no' => $createdRef, 'message' => $msg]);
+            $refNote = !empty($createdRefs) ? (' (Refs: ' . implode(', ', $createdRefs) . ')') : '';
+            $msg = "Client '{$name}' created & synced to " . implode(', ', $linkedSummary) . $refNote . '.';
+            ops_json_ok(['id' => $newId, 'refs' => $createdRefs, 'message' => $msg]);
         }
     }
 
@@ -782,6 +849,9 @@ try {
         if (empty($_FILES['csv_file']['tmp_name']) || !is_uploaded_file($_FILES['csv_file']['tmp_name'])) {
             ops_json_err('Please upload a CSV file (save Excel as .csv UTF-8).');
         }
+        $importMode = trim((string)($_POST['import_mode'] ?? 'auto'));
+        if (!in_array($importMode, ['auto', 'new_marketing', 'existing_full'], true)) $importMode = 'auto';
+
         $fh = fopen($_FILES['csv_file']['tmp_name'], 'r');
         if (!$fh) ops_json_err('Unable to read uploaded CSV file.');
         $header = fgetcsv($fh);
@@ -800,6 +870,38 @@ try {
             return '';
         };
 
+        // Load Marketing store & Master PF catalog once for batch sync + service fee auto-lookup
+        $mktFile = dirname(__DIR__) . '/shared/marketing_module_store.json';
+        $mktStore = null;
+        try {
+            $stM = $pdo->prepare("SELECT payload FROM kmc_state_store WHERE store_key = 'marketing_module_v2' LIMIT 1");
+            $stM->execute();
+            $rawDb = $stM->fetchColumn();
+            if (is_string($rawDb) && $rawDb !== '') {
+                $dec = json_decode($rawDb, true);
+                if (is_array($dec) && isset($dec['clients']) && is_array($dec['clients'])) $mktStore = $dec;
+            }
+        } catch (Throwable $e) {}
+        if (!$mktStore && is_file($mktFile)) {
+            $dec = json_decode((string)@file_get_contents($mktFile), true);
+            if (is_array($dec) && isset($dec['clients']) && is_array($dec['clients'])) $mktStore = $dec;
+        }
+        $pfLookup = [];
+        if (is_array($mktStore) && !empty($mktStore['master_pf'])) {
+            foreach ($mktStore['master_pf'] as $pf) {
+                $nm = strtolower(trim((string)($pf['service_name'] ?? '')));
+                $cd = strtolower(trim((string)($pf['code'] ?? '')));
+                if ($nm !== '') $pfLookup[$nm] = $pf;
+                if ($cd !== '') $pfLookup[$cd] = $pf;
+            }
+        }
+
+        // Map HRIS staff emails -> user_id for optional Assigned Staff Email column
+        $staffEmailMap = [];
+        foreach ($pdo->query('SELECT id, LOWER(TRIM(email)) AS em FROM users WHERE is_active = 1')->fetchAll(PDO::FETCH_ASSOC) as $uRow) {
+            if (!empty($uRow['em'])) $staffEmailMap[(string)$uRow['em']] = (int)$uRow['id'];
+        }
+
         // Load existing names, codes, TINs for duplicate detection
         $exNames = []; $exCodes = []; $exTins = [];
         foreach ($pdo->query('SELECT client_code, name, tin FROM ops_clients')->fetchAll(PDO::FETCH_ASSOC) as $ex) {
@@ -810,12 +912,20 @@ try {
         }
         $seq = (int)$pdo->query('SELECT COUNT(*) FROM ops_clients')->fetchColumn() + 1;
 
-        $imported = 0; $skipped = 0; $dups = [];
+        $imported = 0; $newCount = 0; $existingCount = 0; $engCreated = 0; $skipped = 0; $dups = []; $mktDirty = false;
         $ins = $pdo->prepare("
             INSERT INTO ops_clients
-            (client_code, name, trade_name, tin, rdo_code, business_type, vat_status, sec_dti_no, contact_person, contact_email, contact_phone, address, billing_terms, retainer_amount, status, date_acquired, created_by)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (client_code, name, trade_name, tin, rdo_code, business_type, vat_status, sec_dti_no, contact_person, contact_email, contact_phone, address, google_drive_url, client_gc_link, billing_terms, retainer_amount, assigned_tl_user_id, status, date_acquired, notes, created_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ");
+        $insEng = $pdo->prepare("
+            INSERT INTO ops_engagements
+            (ref_no, client_id, title, service_line, engagement_type, is_recurring, billing_frequency, billing_day_of_month, due_day_of_month, next_billing_date, recurring_status, stage_no, priority_tag, contract_fee, dp_required_pct, assigned_user_id, period_label, scope_notes, created_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?, 'NORMAL', ?, ?, ?, ?, ?, ?)
+        ");
+        $stNewE = $pdo->prepare('SELECT * FROM ops_engagements WHERE id = ? LIMIT 1');
+        $updTerms = $pdo->prepare('UPDATE ops_billing_ledger SET payment_terms = ? WHERE engagement_id = ?');
+
         while (($row = fgetcsv($fh)) !== false) {
             $name = $getCol($row, ['registered business name', 'company name', 'client name', 'name']);
             if ($name === '') continue;
@@ -833,30 +943,189 @@ try {
                     $code = sprintf('KMC-CL-%04d', $seq++);
                 } while (isset($exCodes[strtolower($code)]));
             }
-            $trade  = $getCol($row, ['trade name', 'trade_name']);
-            $rdo    = $getCol($row, ['rdo', 'rdo code', 'rdo_code']);
-            $bType  = $getCol($row, ['business classification', 'business type', 'classification', 'business_type']) ?: 'Domestic Corporation';
-            $vat    = $getCol($row, ['vat registered status', 'vat status', 'vat_status', 'vat']) ?: 'VAT';
-            $sec    = $getCol($row, ['sec / dti', 'sec_dti_no', 'sec', 'dti']);
-            $cp     = $getCol($row, ['primary contact', 'contact person', 'contact_person']);
-            $ce     = $getCol($row, ['email', 'contact email', 'contact_email']);
-            $cph    = $getCol($row, ['mobile', 'phone', 'contact phone', 'contact_phone']);
-            $addr   = $getCol($row, ['business address', 'address']);
-            $terms  = $getCol($row, ['billing terms', 'billing_terms']) ?: 'Monthly Retainer';
-            $fee    = max(0, round((float)preg_replace('/[^0-9.]/', '', $getCol($row, ['retainer', 'retainer_amount', 'fee'])), 2));
-            $dateA  = $getCol($row, ['date acquired', 'date_acquired']);
-            $dateA  = ($dateA !== '' && strtotime($dateA)) ? date('Y-m-d', strtotime($dateA)) : date('Y-m-d');
 
-            $ins->execute([$code, $name, $trade, $tin, $rdo, $bType, $vat, $sec, $cp, $ce, $cph, $addr, $terms, $fee, 'Active', $dateA, (int)$me['id']]);
+            $trade    = $getCol($row, ['trade name', 'trade_name']);
+            $rdo      = $getCol($row, ['rdo', 'rdo code', 'rdo_code']);
+            $bType    = $getCol($row, ['business classification', 'business type', 'classification', 'business_type']) ?: 'Domestic Corporation';
+            $vat      = $getCol($row, ['vat registered status', 'vat status', 'vat_status', 'vat']) ?: 'VAT';
+            $sec      = $getCol($row, ['sec / dti', 'sec_dti_no', 'sec', 'dti']);
+            $cp       = $getCol($row, ['primary contact', 'contact person', 'contact_person']);
+            $ce       = $getCol($row, ['email', 'contact email', 'contact_email']);
+            $cph      = $getCol($row, ['mobile', 'phone', 'contact phone', 'contact_phone']);
+            $addr     = $getCol($row, ['business address', 'address']);
+            $terms    = $getCol($row, ['payment terms', 'billing terms', 'billing_terms']) ?: 'Monthly Retainer';
+            $driveUrl = $getCol($row, ['google drive url', 'google_drive_url', 'drive url']);
+            $gcLink   = $getCol($row, ['client gc link', 'client_gc_link', 'gc link']);
+            $notesCol = $getCol($row, ['notes', 'special instructions', 'remarks']);
+            $dateA    = $getCol($row, ['date acquired', 'date_acquired']);
+            $dateA    = ($dateA !== '' && strtotime($dateA)) ? date('Y-m-d', strtotime($dateA)) : date('Y-m-d');
+            $staffEm  = strtolower($getCol($row, ['assigned staff email', 'assigned_staff_email', 'staff email', 'tl email']));
+            $staffId  = ($staffEm !== '' && isset($staffEmailMap[$staffEm])) ? $staffEmailMap[$staffEm] : null;
+
+            $rawClientType = strtolower($getCol($row, ['client type', 'client_type', 'type', 'import mode']));
+            $rawSvcTitles  = $getCol($row, ['service titles (pipe-separated)', 'service titles', 'service title', 'engagement title', 'services']);
+            $rawSvcLine    = $getCol($row, ['service line', 'service_line']);
+            $rawFreq       = $getCol($row, ['billing frequency', 'billing_frequency', 'frequency']);
+            $rawFees       = $getCol($row, ['contract fees (pipe-separated)', 'contract fees', 'retainer', 'retainer_amount', 'fee', 'contract fee']);
+            $rawStage      = (int)preg_replace('/[^0-9]/', '', $getCol($row, ['target stage', 'stage', 'stage_no']));
+            $billDay       = max(1, min(28, (int)($getCol($row, ['billing day', 'billing_day']) ?: 20)));
+            $dueDay        = max(1, min(28, (int)($getCol($row, ['due day', 'due_day']) ?: 5)));
+
+            // Intelligent classification: New (Marketing & Portfolio only) vs Existing (Full Sync)
+            $isExisting = false;
+            if ($importMode === 'existing_full') {
+                $isExisting = true;
+            } elseif ($importMode === 'new_marketing') {
+                $isExisting = false;
+            } else {
+                if (strpos($rawClientType, 'exist') !== false || strpos($rawClientType, 'active') !== false || strpos($rawClientType, 'retainer') !== false) {
+                    $isExisting = true;
+                } elseif (strpos($rawClientType, 'new') !== false || strpos($rawClientType, 'prospect') !== false || strpos($rawClientType, 'lead') !== false || strpos($rawClientType, 'marketing') !== false) {
+                    $isExisting = false;
+                } else {
+                    $isExisting = ($rawSvcTitles !== '' || $rawSvcLine !== '' || $rawStage >= 6);
+                }
+            }
+
+            $feeParts = array_values(array_filter(array_map('trim', explode('|', $rawFees)), fn($x) => $x !== ''));
+            $firstFee = !empty($feeParts) ? max(0, round((float)preg_replace('/[^0-9.]/', '', $feeParts[0]), 2)) : 0.0;
+            $clientStatus = $isExisting ? 'Active' : 'Onboarding';
+
+            $ins->execute([$code, $name, $trade, $tin, $rdo, $bType, $vat, $sec, $cp, $ce, $cph, $addr, $driveUrl, $gcLink, $terms, $firstFee, $staffId, $clientStatus, $dateA, $notesCol, (int)$me['id']]);
+            $newCid = (int)$pdo->lastInsertId();
+
+            // Sync to HRIS enterprise_clients
+            try {
+                $pdo->prepare('INSERT INTO enterprise_clients (client_code, name, module, tier, status, notes) VALUES (?, ?, ?, ?, ?, ?)')
+                    ->execute([$code, $name, $rawSvcLine ?: 'Full Accounting', 'Enterprise', $isExisting ? 'Healthy' : 'Review', $notesCol]);
+            } catch (Throwable $e) {}
+
+            // Sync to Marketing store batch
+            if (is_array($mktStore)) {
+                $inMkt = false;
+                foreach ($mktStore['clients'] as $mc) {
+                    if (strcasecmp(trim((string)($mc['company_name'] ?? '')), $name) === 0 || strcasecmp(trim((string)($mc['id'] ?? '')), $code) === 0) {
+                        $inMkt = true; break;
+                    }
+                }
+                if (!$inMkt) {
+                    array_unshift($mktStore['clients'], [
+                        'id'                  => $code,
+                        'company_name'        => $name,
+                        'trade_name'          => $trade,
+                        'tin'                 => $tin ?: '000-000-000-000',
+                        'rdo'                 => $rdo,
+                        'business_type'       => $bType,
+                        'vat_status'          => $vat,
+                        'source'              => $isExisting ? 'CSV Import (Existing Client)' : 'CSV Import (New Inquiry)',
+                        'contract_type'       => 'Monthly Retainers Contract',
+                        'assigned_specialist' => (string)($me['full_name'] ?? 'Operations'),
+                        'contact_person'      => $cp ?: $name,
+                        'email'               => $ce,
+                        'phone'               => $cph,
+                        'address'             => $addr,
+                        'cor_file'            => '',
+                        'other_docs'          => '',
+                        'inquiry_status'      => $isExisting ? 'Qualified' : 'New',
+                        'encoded_by'          => (string)($me['full_name'] ?? 'Operations'),
+                        'created_at'          => date('Y-m-d'),
+                    ]);
+                    $mktDirty = true;
+                }
+            }
+
+            if ($isExisting) {
+                $existingCount++;
+                $svcTitles = array_values(array_filter(array_map('trim', explode('|', $rawSvcTitles)), fn($x) => $x !== ''));
+                if (empty($svcTitles)) {
+                    $svcTitles = [($rawSvcLine ?: 'Monthly') . ' Retainer / Service Engagement'];
+                }
+                $targetStage = ($rawStage >= 6 && $rawStage <= 12) ? $rawStage : 8;
+                $rowTotalFee = 0.0;
+                foreach ($svcTitles as $idx => $sTitle) {
+                    $pfMatch = $pfLookup[strtolower($sTitle)] ?? null;
+                    $sLine = in_array($rawSvcLine, OPS_SERVICE_LINES, true) ? $rawSvcLine : 'Monthly';
+                    $sFreq = in_array($rawFreq, OPS_BILLING_FREQUENCIES, true) ? $rawFreq : 'Monthly';
+                    $sFee  = isset($feeParts[$idx]) ? max(0, round((float)preg_replace('/[^0-9.]/', '', $feeParts[$idx]), 2)) : 0.0;
+
+                    if (is_array($pfMatch)) {
+                        $catL = strtolower((string)($pfMatch['category'] ?? ''));
+                        $subL = strtolower((string)($pfMatch['sub_type'] ?? ''));
+                        if ($rawSvcLine === '') {
+                            if (strpos($catL, 'audit') !== false) $sLine = 'Audit';
+                            elseif (strpos($subL, 'sec') !== false) $sLine = 'SEC';
+                            elseif (stripos($sTitle, 'LOA') !== false) $sLine = 'BIR LOA';
+                            elseif (strpos($catL, 'tax') !== false) $sLine = 'Tax Department';
+                            else $sLine = 'Monthly';
+                        }
+                        if ($sFee <= 0 && !empty($pfMatch['standard_pf'])) {
+                            $sFee = round((float)$pfMatch['standard_pf'], 2);
+                        }
+                        if ($rawFreq === '') {
+                            $pfF = (string)($pfMatch['billing_frequency'] ?? '');
+                            if (stripos($pfF, 'month') !== false) $sFreq = 'Monthly';
+                            elseif (stripos($pfF, 'quarter') !== false) $sFreq = 'Quarterly';
+                            elseif (stripos($pfF, 'semi') !== false) $sFreq = 'Semi-Annual';
+                            elseif (stripos($pfF, 'annual') !== false || stripos($pfF, 'year') !== false) $sFreq = 'Annual';
+                            else $sFreq = 'One-Time';
+                        }
+                    }
+
+                    $isRec = ($sFreq !== 'One-Time') ? 1 : 0;
+                    $sType = $isRec ? 'Monthly Retainer' : 'Special Project';
+                    $dpPct = $sType === 'Special Project' ? 50.00 : 0.00;
+                    $refNo = 'KMC-OPS-' . date('Y') . '-' . str_pad((string)random_int(100, 9999), 4, '0', STR_PAD_LEFT);
+                    $nextBillDate = null;
+                    if ($isRec) {
+                        $dayPad = str_pad((string)$billDay, 2, '0', STR_PAD_LEFT);
+                        $cand = date('Y-m') . '-' . $dayPad;
+                        $nextBillDate = (strtotime($cand) < strtotime(date('Y-m-d'))) ? date('Y-m', strtotime('+1 month')) . '-' . $dayPad : $cand;
+                    }
+
+                    $insEng->execute([$refNo, $newCid, $sTitle, $sLine, $sType, $isRec, $sFreq, $billDay, $dueDay, $nextBillDate, $targetStage, $sFee, $dpPct, $staffId, date('F Y'), $notesCol, (int)$me['id']]);
+                    $newEngId = (int)$pdo->lastInsertId();
+                    $engCreated++;
+                    $rowTotalFee += $sFee;
+
+                    $stNewE->execute([$newEngId]);
+                    $newEngRow = $stNewE->fetch(PDO::FETCH_ASSOC);
+                    if ($newEngRow) {
+                        ops_ensure_billing_record($pdo, $newEngRow, (int)$me['id']);
+                        $updTerms->execute([$terms, $newEngId]);
+                    }
+                    if ($targetStage >= 8) {
+                        ops_assign_ticket_no($pdo, $newEngId, $sLine);
+                        ops_create_service_tasks($pdo, $newEngId, $newCid, $sLine, $staffId, null, null, (int)$me['id']);
+                    }
+                }
+                if ($rowTotalFee > 0 && $firstFee <= 0) {
+                    $pdo->prepare('UPDATE ops_clients SET retainer_amount = ? WHERE id = ?')->execute([$rowTotalFee, $newCid]);
+                }
+            } else {
+                $newCount++;
+            }
+
             $exNames[strtolower($name)] = true;
             $exCodes[strtolower($code)] = true;
             if ($tinClean !== '') $exTins[$tinClean] = true;
             $imported++;
         }
         fclose($fh);
-        ops_log($pdo, $me, 'Import Clients CSV', "Imported {$imported} client(s), skipped {$skipped} duplicate(s).");
-        $msg = "Imported {$imported} client(s)." . ($skipped > 0 ? " Skipped {$skipped} duplicate(s): " . implode(', ', $dups) : '');
-        ops_json_ok(['imported' => $imported, 'skipped' => $skipped, 'message' => $msg]);
+
+        if ($mktDirty && is_array($mktStore)) {
+            $jsonOut = json_encode($mktStore, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            if (is_string($jsonOut)) {
+                @file_put_contents($mktFile, $jsonOut, LOCK_EX);
+                try {
+                    $pdo->prepare("INSERT INTO kmc_state_store (store_key, payload) VALUES ('marketing_module_v2', ?) ON DUPLICATE KEY UPDATE payload = VALUES(payload)")
+                        ->execute([$jsonOut]);
+                } catch (Throwable $e) {}
+            }
+        }
+
+        ops_log($pdo, $me, 'Import Clients CSV', "Intelligent CSV Import: {$imported} client(s) ({$newCount} New -> Marketing/Portfolio, {$existingCount} Existing -> Full Sync with {$engCreated} service engagement(s)), skipped {$skipped} duplicate(s).");
+        $msg = "Imported {$imported} client(s) ({$newCount} New -> Marketing & Portfolio only, {$existingCount} Existing -> Full Sync with {$engCreated} service engagement(s))." . ($skipped > 0 ? " Skipped {$skipped} duplicate(s): " . implode(', ', $dups) : '');
+        ops_json_ok(['imported' => $imported, 'new_clients' => $newCount, 'existing_clients' => $existingCount, 'engagements_created' => $engCreated, 'skipped' => $skipped, 'message' => $msg]);
     }
 
     if ($action === 'delete_client') {

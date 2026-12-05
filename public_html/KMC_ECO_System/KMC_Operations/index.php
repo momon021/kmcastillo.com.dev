@@ -56,6 +56,55 @@ foreach ($hrisUsers as &$hu) {
 }
 unset($hu);
 
+// Load Master Price List (master_pf) from Marketing for searchable service picker & fee auto-population
+$masterPfCatalog = [];
+try {
+    $mktStoreRaw = null;
+    try {
+        $stMp = $pdo->prepare("SELECT payload FROM kmc_state_store WHERE store_key = 'marketing_module_v2' LIMIT 1");
+        $stMp->execute();
+        $mktStoreRaw = $stMp->fetchColumn();
+    } catch (Throwable $e) {}
+    if (!is_string($mktStoreRaw) || $mktStoreRaw === '') {
+        $mktFileLocal = dirname(__DIR__) . '/shared/marketing_module_store.json';
+        if (is_file($mktFileLocal)) $mktStoreRaw = (string)@file_get_contents($mktFileLocal);
+    }
+    if (is_string($mktStoreRaw) && $mktStoreRaw !== '') {
+        if (strncmp($mktStoreRaw, "\xEF\xBB\xBF", 3) === 0) $mktStoreRaw = substr($mktStoreRaw, 3);
+        $mktDec = json_decode($mktStoreRaw, true);
+        if (is_array($mktDec) && !empty($mktDec['master_pf']) && is_array($mktDec['master_pf'])) {
+            foreach ($mktDec['master_pf'] as $pf) {
+                $cat = strtolower(trim((string)($pf['category'] ?? '')));
+                $sub = strtolower(trim((string)($pf['sub_type'] ?? '')));
+                $nm  = trim((string)($pf['service_name'] ?? ''));
+                if ($nm === '') continue;
+                $svcLine = 'Monthly';
+                if (strpos($cat, 'audit') !== false || strpos($sub, 'audit') !== false) $svcLine = 'Audit';
+                elseif (strpos($sub, 'sec') !== false || stripos($nm, 'SEC') !== false) $svcLine = 'SEC';
+                elseif (stripos($nm, 'LOA') !== false || strpos($sub, 'loa') !== false) $svcLine = 'BIR LOA';
+                elseif (strpos($cat, 'tax') !== false || strpos($sub, 'tax') !== false) $svcLine = 'Tax Department';
+                $rawFreq = trim((string)($pf['billing_frequency'] ?? ''));
+                $freq = 'One-Time';
+                if (stripos($rawFreq, 'month') !== false) $freq = 'Monthly';
+                elseif (stripos($rawFreq, 'quarter') !== false) $freq = 'Quarterly';
+                elseif (stripos($rawFreq, 'semi') !== false) $freq = 'Semi-Annual';
+                elseif (stripos($rawFreq, 'annual') !== false || stripos($rawFreq, 'year') !== false) $freq = 'Annual';
+                $isSpec = !empty($pf['is_special_project']) || $freq === 'One-Time';
+                $masterPfCatalog[] = [
+                    'code'            => trim((string)($pf['code'] ?? '')),
+                    'name'            => $nm,
+                    'service_line'    => $svcLine,
+                    'engagement_type' => $isSpec ? 'Special Project' : 'Monthly Retainer',
+                    'fee'             => round((float)($pf['standard_pf'] ?? 0), 2),
+                    'freq'            => $freq,
+                    'bill_day'        => max(1, min(28, (int)($pf['billing_day'] ?? $pf['billing_day_of_month'] ?? 20))),
+                    'due_day'         => max(1, min(28, (int)($pf['due_day'] ?? $pf['due_day_of_month'] ?? 5))),
+                ];
+            }
+        }
+    }
+} catch (Throwable $e) {}
+
 // Load Clients
 $clients = $pdo->query("
     SELECT c.*,
@@ -1624,10 +1673,16 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
 
 <!-- Client Add/Edit Modal -->
 <div class="ops-modal-bg" id="clientModal">
-  <div class="ops-modal">
+  <div class="ops-modal wide" style="max-width:900px;">
     <div class="ops-modal-head"><h3 id="clientModalTitle">Add New Client</h3><button type="button" class="ops-modal-close" onclick="closeOpsModal('clientModal')">&times;</button></div>
     <form id="clientForm">
       <input type="hidden" name="id" value="">
+      <input type="hidden" name="init_services_json" id="initServicesJson" value="[]">
+      <datalist id="opsMasterPfList">
+        <?php foreach ($masterPfCatalog as $mp): ?>
+          <option value="<?=ops_e($mp['name'])?>" label="<?=ops_e(($mp['code'] ? '['.$mp['code'].'] ' : '') . $mp['service_line'] . ' · ₱' . number_format((float)$mp['fee'], 2) . ' (' . $mp['freq'] . ')')?>"></option>
+        <?php endforeach; ?>
+      </datalist>
       <div class="ops-modal-body ops-form-grid">
         <div class="ops-field"><label>Client Code</label><input type="text" name="client_code" placeholder="Auto-generated if blank"></div>
         <div class="ops-field"><label>Registered Business Name *</label><input type="text" name="name" required></div>
@@ -1650,55 +1705,92 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
         <div class="ops-field"><label>Registered Address</label><input type="text" name="address"></div>
         <div class="ops-field full"><label>Notes / Special Instructions</label><textarea name="notes" rows="2"></textarea></div>
 
-        <!-- Cross-App Auto-Link Section (Shown on Add New Client) -->
-        <div class="ops-field full" id="clientInitServiceWrap" style="margin-top:6px;padding:12px 14px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;">
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:0;color:#0369a1;font-weight:800;font-size:12.5px;">
-            <input type="checkbox" id="chkCreateInitEng" name="create_initial_engagement" value="1" checked onchange="toggleClientInitServiceFields()" style="width:auto;margin:0;">
-            <span>🔗 Also Create Initial Service &amp; Route to Billing / Collection / Operations (Auto-syncs to Marketing too)</span>
-          </label>
-          <div style="font-size:11px;color:#475569;margin-top:4px;">Uncheck if you only want to save the client profile (client will still auto-sync to Marketing's Client Database &amp; Proposal Picker).</div>
-          <div id="clientInitServiceFields" class="ops-form-grid" style="margin-top:10px;padding-top:10px;border-top:1px dashed #7dd3fc;">
-            <div class="ops-field">
-              <label>Service Line *</label>
-              <select name="init_service_line">
-                <option value="Monthly">Monthly (Bookkeeping &amp; Tax)</option>
-                <option value="Audit">Audit</option>
-                <option value="Tax Department">Tax Department</option>
-                <option value="SEC">SEC</option>
-                <option value="BIR LOA">BIR LOA</option>
+        <!-- Cross-App Auto-Link & Intelligent Multi-Service Builder (Shown on Add New Client) -->
+        <div class="ops-field full" id="clientInitServiceWrap" style="margin-top:8px;padding:14px;background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+            <div>
+              <div style="font-size:13px;font-weight:800;color:#0f172a;">🔗 Cross-App Routing &amp; Services (Auto-Syncs to Marketing, Billing, Collection &amp; Ops)</div>
+              <div style="font-size:11px;color:#475569;margin-top:2px;">Fields adapt intelligently based on the selected starting stage so Billing, Collection &amp; Operations stay 100% consistent.</div>
+            </div>
+            <div style="min-width:290px;">
+              <select name="init_route_mode" id="initRouteMode" onchange="onClientRouteModeChange()" style="width:100%;padding:8px 10px;border-radius:8px;border:1.5px solid #0284c7;background:#fff;font-weight:700;font-size:12px;color:#0f172a;">
+                <option value="billing">Stage 6 — Billing &amp; SOA Queue (Standard New Engagement)</option>
+                <option value="ops">Stage 8 — Direct to Operations Onboarding (Existing Active Client)</option>
+                <option value="marketing_only">Profile Only — New Client (Marketing &amp; Client Portfolio Only)</option>
               </select>
             </div>
-            <div class="ops-field">
-              <label>Engagement / Service Title</label>
-              <input type="text" name="init_service_title" placeholder="Auto-filled from Service Line if blank">
+          </div>
+
+          <div id="clientStageHint" style="padding:8px 11px;border-radius:8px;font-size:11.5px;margin-bottom:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;"></div>
+
+          <!-- Stage-Specific Intelligent Fields -->
+          <div id="clientStageFieldsWrap">
+            <!-- Billing Stage Fields (Required for BOTH Billing & Ops so Billing Schedule stays synced) -->
+            <div id="clientBillingStageFields" class="ops-form-grid" style="margin-bottom:10px;padding:10px 12px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+              <div class="ops-field">
+                <label>Payment Terms *</label>
+                <select name="init_payment_terms" id="initPaymentTerms">
+                  <option value="50% DP / 50% Upon Delivery">50% DP / 50% Upon Delivery</option>
+                  <option value="100% Upon Billing">100% Upon Billing</option>
+                  <option value="Monthly Retainer (Net 15)">Monthly Retainer (Net 15)</option>
+                  <option value="Quarterly Retainer (Net 15)">Quarterly Retainer (Net 15)</option>
+                  <option value="Special Case / Custom Terms">Special Case / Custom Terms</option>
+                </select>
+              </div>
+              <div class="ops-field">
+                <label>Default Billing Day of Month (1–28) *</label>
+                <input type="number" name="init_billing_day" id="initBillingDay" min="1" max="28" value="20">
+              </div>
+              <div class="ops-field">
+                <label>Default Due Day of Month (1–28) *</label>
+                <input type="number" name="init_due_day" id="initDueDay" min="1" max="28" value="5">
+              </div>
+              <div class="ops-field">
+                <label>Tax / Billing Period Label *</label>
+                <input type="text" name="init_period_label" id="initPeriodLabel" value="<?=ops_e(date('F Y'))?>" placeholder="e.g. December 2026 / FY 2026">
+              </div>
             </div>
-            <div class="ops-field">
-              <label>Engagement Type</label>
-              <select name="init_engagement_type">
-                <option value="Monthly Retainer">Monthly Retainer</option>
-                <option value="Special Project">Special Project</option>
-              </select>
+
+            <!-- Ops Stage Fields (Shown & Required when Stage 8 — Direct to Operations Onboarding is chosen) -->
+            <div id="clientOpsStageFields" class="ops-form-grid" style="display:none;margin-bottom:10px;padding:10px 12px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;">
+              <div class="ops-field">
+                <label>Assigned Ops Staff / Specialist *</label>
+                <select name="init_assigned_user_id" id="initAssignedUser">
+                  <option value="">-- Select Assigned Staff --</option>
+                  <?php foreach($hrisUsers as $hu): ?><option value="<?=(int)$hu['id']?>"><?=ops_e($hu['full_name'])?> (<?=ops_e($hu['department'])?>)</option><?php endforeach; ?>
+                </select>
+              </div>
+              <div class="ops-field">
+                <label>QA Reviewer / Team Leader *</label>
+                <select name="init_qa_reviewer_user_id" id="initQaReviewer">
+                  <option value="">-- Select QA Reviewer --</option>
+                  <?php foreach($hrisUsers as $hu): ?><option value="<?=(int)$hu['id']?>"><?=ops_e($hu['full_name'])?></option><?php endforeach; ?>
+                </select>
+              </div>
+              <div class="ops-field">
+                <label>Operations Priority Tag *</label>
+                <select name="init_priority_tag" id="initPriorityTag">
+                  <option value="NORMAL">NORMAL</option>
+                  <option value="URGENT">URGENT</option>
+                  <option value="TO PASS">TO PASS</option>
+                  <option value="PARK">PARK</option>
+                </select>
+              </div>
+              <div class="ops-field">
+                <label>Target Delivery Due Date *</label>
+                <input type="date" name="init_due_date" id="initDueDate" value="<?=ops_e(date('Y-m-d', strtotime('+15 days')))?>">
+              </div>
             </div>
-            <div class="ops-field">
-              <label>Billing Schedule Frequency</label>
-              <select name="init_billing_frequency">
-                <option value="Monthly">Monthly (Recurring)</option>
-                <option value="Quarterly">Quarterly (Recurring)</option>
-                <option value="Semi-Annual">Semi-Annual (Recurring)</option>
-                <option value="Annual">Annual (Recurring)</option>
-                <option value="One-Time">One-Time</option>
-              </select>
+
+            <!-- Multi-Service Picker (Searchable from Master Price List with Editable Auto-Populated Fee) -->
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <div style="font-size:12px;font-weight:800;color:#0f172a;">📋 Services / Engagements to Create <span style="font-weight:500;color:#64748b;">(Search Master Price List — Fee auto-populates &amp; is editable)</span></div>
+              <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="addClientServiceRow()">+ Add Another Service</button>
             </div>
-            <div class="ops-field">
-              <label>Initial Contract / Service Fee (₱)</label>
-              <input type="number" step="0.01" min="0" name="init_contract_fee" placeholder="Uses Standard Retainer if 0/blank">
-            </div>
-            <div class="ops-field">
-              <label>Route Starting Stage</label>
-              <select name="init_stage_no">
-                <option value="6">Stage 6 — Billing &amp; SOA Queue (Standard)</option>
-                <option value="8">Stage 8 — Direct to Operations Onboarding (Existing Active)</option>
-              </select>
+            <div id="clientServicesList" style="display:flex;flex-direction:column;gap:8px;"></div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;padding:8px 12px;background:#0f172a;color:#fff;border-radius:8px;font-size:12px;font-weight:700;">
+              <span id="clientSvcCountLabel">1 Service Selected</span>
+              <span id="clientSvcTotalLabel">Combined Fee: ₱0.00</span>
             </div>
           </div>
         </div>
@@ -1708,26 +1800,34 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
   </div>
 </div>
 
-<!-- Client CSV / Excel Import Modal (with Duplicate Detection) -->
+<!-- Client CSV / Excel Import Modal (Intelligent New vs Existing + Duplicate Detection) -->
 <div class="ops-modal-bg" id="importClientsModal">
-  <div class="ops-modal">
-    <div class="ops-modal-head"><h3>📥 Import Existing Clients (Excel / CSV)</h3><button type="button" class="ops-modal-close" onclick="closeOpsModal('importClientsModal')">&times;</button></div>
+  <div class="ops-modal" style="max-width:680px;">
+    <div class="ops-modal-head"><h3>📥 Intelligent Client Import (Excel / CSV)</h3><button type="button" class="ops-modal-close" onclick="closeOpsModal('importClientsModal')">&times;</button></div>
     <form id="importClientsForm" enctype="multipart/form-data">
       <div class="ops-modal-body">
-        <div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:9px;padding:10px 12px;font-size:12px;color:#1E3A8A;margin-bottom:14px;line-height:1.5;">
-          <b>Controlled Import with Duplicate Detection:</b> Save your Excel sheet as <b>CSV (UTF-8)</b>. Duplicates matching an existing Company Name, TIN, or Client ID are automatically skipped. Permanent <code>KMC-CL-XXXX</code> Client IDs are auto-generated when blank.
-          <div style="margin-top:6px;font-family:Consolas,monospace;font-size:11px;background:#FFFFFF;padding:6px 8px;border-radius:6px;color:#0F172A;">
-            Registered Business Name,Trade Name,TIN,RDO Code,Business Type,VAT Status,SEC / DTI,Primary Contact,Email,Mobile,Business Address,Date Acquired
+        <div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:9px;padding:11px 13px;font-size:12px;color:#1E3A8A;margin-bottom:14px;line-height:1.55;">
+          <b>Intelligent Cross-App CSV Import:</b> Automatically distinguishes <b>New Clients</b> (syncs to Marketing &amp; Client Portfolio only) vs <b>Existing Active Clients</b> (full sync across Portfolio, Marketing, HRIS, Billing Queue &amp; Operations Service Delivery, including multiple pipe-separated services <code>Service A | Service B</code> with Master Price List fee lookup).
+          <div style="margin-top:8px;">
+            <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="downloadClientImportTemplate()">⬇ Download Intelligent CSV Template (With Examples)</button>
           </div>
         </div>
+        <div class="ops-field full" style="margin-bottom:12px;">
+          <label>Import Behavior Mode *</label>
+          <select name="import_mode" id="importModeSel" style="width:100%;padding:8px 10px;border-radius:8px;border:1.5px solid #cbd5e1;font-weight:700;font-size:12.5px;">
+            <option value="auto">🤖 Auto-Detect per Row (Uses 'Client Type' column: New vs Existing)</option>
+            <option value="new_marketing">📣 All Rows are NEW Clients (Marketing &amp; Client Portfolio Only — No Billing/Ops yet)</option>
+            <option value="existing_full">🏢 All Rows are EXISTING Clients (Full Sync: Portfolio + Marketing + HRIS + Services/Billing/Ops)</option>
+          </select>
+        </div>
         <div class="ops-field full">
-          <label>Select CSV File *</label>
+          <label>Select CSV File (UTF-8) *</label>
           <input type="file" name="csv_file" accept=".csv,text/csv" required>
         </div>
       </div>
       <div class="ops-modal-foot">
         <button type="button" class="ops-btn ops-btn-sec" onclick="closeOpsModal('importClientsModal')">Cancel</button>
-        <button type="submit" class="ops-btn ops-btn-primary">Upload &amp; Import</button>
+        <button type="submit" class="ops-btn ops-btn-primary">Upload &amp; Intelligent Import</button>
       </div>
     </form>
   </div>
@@ -1999,7 +2099,8 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
   window.KMC_OPS = {
     csrf: <?=json_encode($csrf)?>,
     userId: <?=(int)$me['id']?>,
-    stages: <?=json_encode(array_map(fn($s) => $s['label'], OPS_STAGES))?>
+    stages: <?=json_encode(array_map(fn($s) => $s['label'], OPS_STAGES))?>,
+    masterPf: <?=json_encode($masterPfCatalog, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)?>
   };
 </script>
 <script src="assets/app.js?v=<?=time()?>"></script>

@@ -117,6 +117,14 @@ $completionPct = $expectedTotal > 0 ? round(($generatedTotal / $expectedTotal) *
 $activeRetainers = count(array_filter($engagements, fn($e) => (string)($e['billing_frequency'] ?? 'One-Time') !== 'One-Time' && (string)($e['recurring_status'] ?? 'Active') === 'Active'));
 $pendingAdjCount = count(array_filter($adjustments, fn($a) => (string)$a['status'] === 'Pending'));
 
+// Load SMTP Failed Email Retry Queue
+$failedEmails = [];
+try {
+    $failedEmails = $pdo->query("SELECT * FROM billing_email_failures WHERE status = 'Failed' ORDER BY updated_at DESC LIMIT 30")->fetchAll(PDO::FETCH_ASSOC);
+} catch (Throwable $e) {
+    $failedEmails = [];
+}
+
 // Load saved Billing Email Defaults
 $billEmailDefs = [
     'from_name'       => 'K.M. CASTILLO TAX AND ACCOUNTING SERVICES',
@@ -354,6 +362,9 @@ try {
             </div>
           </div>
         </div>
+        <?php if (!empty($failedEmails)): ?>
+          <button type="button" class="btn btn-sm" style="background:#fef2f2;color:#b91c1c;border:1px solid #fca5a5;" onclick="openModal('smtpRetryModal')" title="View and 1-click retry failed SOA emails">⚠ SMTP Retry (<?= count($failedEmails) ?>)</button>
+        <?php endif; ?>
         <button type="button" class="btn btn-ghost btn-sm" onclick="openModal('billEmailSettingsModal')" title="Configure default SOA email CC, subject &amp; body">⚙ Email Defaults</button>
         <button type="button" class="btn btn-teal btn-sm" onclick="runRecurringNow()">🔁 Run Due Retainers</button>
         <button type="button" class="btn btn-primary btn-sm" onclick="openManualSoaModal()">+ Create Billing / SOA</button>
@@ -1084,6 +1095,36 @@ try {
 
 <div class="toast" id="toastBox"></div>
 
+<!-- MODAL: SMTP FAILED EMAIL RETRY QUEUE -->
+<div class="modal-bg" id="smtpRetryModal">
+  <div class="modal" style="max-width:680px;width:95vw;">
+    <div class="modal-hd" style="background:#7f1d1d;color:#fff;border-radius:14px 14px 0 0;">
+      <div>
+        <h3 style="margin:0;color:#fff;">⚠ SMTP Failed Email Retry Queue (<?= count($failedEmails) ?>)</h3>
+        <div style="font-size:11.5px;color:#fecaca;margin-top:2px;">1-click resend any SOA emails that failed or timed out during SMTP dispatch</div>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm" style="background:rgba(255,255,255,0.14);color:#fff;border:none;" onclick="closeModal('smtpRetryModal')">✕</button>
+    </div>
+    <div class="modal-bd" style="max-height:65vh;overflow-y:auto;">
+      <?php if (empty($failedEmails)): ?>
+        <div style="text-align:center;color:var(--muted);padding:24px;">All SOA emails delivered cleanly — no failed emails in queue.</div>
+      <?php else: foreach ($failedEmails as $fe): ?>
+        <div style="border:1px solid #fecaca;background:#fff;border-radius:10px;padding:12px 14px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+          <div style="flex:1;min-width:240px;">
+            <div style="font-size:13px;font-weight:800;color:#0f172a;"><?= ops_e($fe['soa_no']) ?> — <?= ops_e($fe['client_name']) ?></div>
+            <div style="font-size:11.5px;color:#475569;margin-top:2px;">To: <b><?= ops_e($fe['to_email']) ?></b><?= !empty($fe['cc_emails']) ? ' · CC: ' . ops_e($fe['cc_emails']) : '' ?> · Retries: <?= (int)$fe['retry_count'] ?></div>
+            <div style="font-size:11px;color:#b91c1c;margin-top:3px;">Reason: <?= ops_e($fe['error_message'] ?: 'SMTP connection timeout') ?></div>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="retryFailedEmail(<?= (int)$fe['id'] ?>, this)">↻ Retry Send</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="dismissFailedEmail(<?= (int)$fe['id'] ?>)">Dismiss</button>
+          </div>
+        </div>
+      <?php endforeach; endif; ?>
+    </div>
+  </div>
+</div>
+
 <script>
 const CSRF = <?= json_encode($csrf) ?>;
 
@@ -1447,6 +1488,35 @@ async function runRecurringNow() {
   if (data.created > 0) setTimeout(() => location.reload(), 800);
 }
 
+async function retryFailedEmail(failId, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Sending...'; }
+  const fd = new FormData();
+  fd.append('action', 'retry_failed_email');
+  fd.append('failure_id', failId);
+  fd.append('csrf_token', CSRF);
+  const res = await fetch('billing_api.php', { method: 'POST', body: fd, headers: { 'X-CSRF-Token': CSRF, 'X-Requested-With': 'XMLHttpRequest' } });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    if (btn) { btn.disabled = false; btn.textContent = '↻ Retry Send'; }
+    showToast(data.error || 'Retry failed.', false);
+    return;
+  }
+  showToast(data.message || 'Email retried!', true);
+  setTimeout(() => location.reload(), 800);
+}
+
+async function dismissFailedEmail(failId) {
+  const fd = new FormData();
+  fd.append('action', 'dismiss_failed_email');
+  fd.append('failure_id', failId);
+  fd.append('csrf_token', CSRF);
+  const res = await fetch('billing_api.php', { method: 'POST', body: fd, headers: { 'X-CSRF-Token': CSRF, 'X-Requested-With': 'XMLHttpRequest' } });
+  const data = await res.json();
+  if (!res.ok || !data.ok) { showToast(data.error || 'Dismiss failed.', false); return; }
+  showToast(data.message || 'Dismissed.', true);
+  setTimeout(() => location.reload(), 600);
+}
+
 async function decideAdjustment(id, decision) {
   const remarks = prompt('Optional remarks for ' + decision + ':') || '';
   const fd = new FormData();
@@ -1462,6 +1532,30 @@ async function decideAdjustment(id, decision) {
   setTimeout(() => location.reload(), 700);
 }
 
+let _billPage = 1;
+const _billPageSize = 50;
+function paginateBillingTable(resetPage = false) {
+  if (resetPage) _billPage = 1;
+  const tbl = document.getElementById('billingTable');
+  if (!tbl) return;
+  const matched = Array.from(tbl.querySelectorAll('tbody tr')).filter(tr => tr.dataset.filterOk !== '0');
+  const total = matched.length;
+  const pages = Math.max(1, Math.ceil(total / _billPageSize));
+  if (_billPage > pages) _billPage = pages;
+  const start = (_billPage - 1) * _billPageSize;
+  const end = start + _billPageSize;
+  matched.forEach((tr, idx) => { tr.style.display = (idx >= start && idx < end) ? '' : 'none'; });
+  let bar = document.getElementById('billPagerBar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'billPagerBar';
+    bar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-top:1px solid #e2e8f0;font-size:12px;color:#475569;background:#f8fafc;';
+    tbl.parentElement.after(bar);
+  }
+  if (total <= _billPageSize) { bar.style.display = 'none'; return; }
+  bar.style.display = 'flex';
+  bar.innerHTML = `<span>Showing <b>${start + 1}–${Math.min(end, total)}</b> of <b>${total}</b> SOAs</span><div style="display:flex;gap:6px;align-items:center;"><button type="button" class="btn btn-ghost btn-sm" ${_billPage <= 1 ? 'disabled' : ''} onclick="_billPage--;paginateBillingTable()">← Prev</button><span>Page <b>${_billPage}</b> / ${pages}</span><button type="button" class="btn btn-ghost btn-sm" ${_billPage >= pages ? 'disabled' : ''} onclick="_billPage++;paginateBillingTable()">Next →</button></div>`;
+}
 function filterBillingTable() {
   const q = (document.getElementById('qSearch').value || '').toLowerCase().trim();
   const st = document.getElementById('qStatus').value;
@@ -1472,9 +1566,13 @@ function filterBillingTable() {
     const okS = !st || tr.dataset.status === st;
     const okF = !fq || tr.dataset.freq === fq;
     const okV = !sv || tr.dataset.svc === sv;
-    tr.style.display = (okQ && okS && okF && okV) ? '' : 'none';
+    const ok = (okQ && okS && okF && okV);
+    tr.dataset.filterOk = ok ? '1' : '0';
+    tr.style.display = ok ? '' : 'none';
   });
+  paginateBillingTable(true);
 }
+paginateBillingTable(true);
 
 function filterRecTable() {
   const q = (document.getElementById('recSearch').value || '').toLowerCase().trim();

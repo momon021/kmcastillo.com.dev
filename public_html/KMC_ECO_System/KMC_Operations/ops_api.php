@@ -301,6 +301,73 @@ try {
         ops_json_ok(['message' => 'Ticket updated & logged successfully!', 'ops_ticket_no' => $ticketNo]);
     }
 
+    // Bulk Ticket Reassignment (Team Leaders / Admins)
+    if ($action === 'bulk_reassign_tickets') {
+        ops_verify_csrf();
+        $rawIds = trim((string)($_POST['engagement_ids'] ?? ''));
+        $ids = array_values(array_unique(array_filter(array_map('intval', explode(',', $rawIds)), fn($v) => $v > 0)));
+        $specId = (int)($_POST['assigned_user_id'] ?? 0) ?: null;
+        $qaId   = (int)($_POST['qa_reviewer_user_id'] ?? 0) ?: null;
+        if (empty($ids)) ops_json_err('Please select at least one ticket.');
+        if (!$specId && !$qaId) ops_json_err('Please select an Assigned Specialist and/or QA Reviewer / TL.');
+
+        $updated = 0;
+        $updEng = $pdo->prepare('UPDATE ops_engagements SET assigned_user_id = COALESCE(?, assigned_user_id), qa_reviewer_user_id = COALESCE(?, qa_reviewer_user_id) WHERE id = ?');
+        $updTsk = $pdo->prepare("UPDATE ops_tasks SET assigned_user_id = ? WHERE engagement_id = ? AND status <> 'Completed'");
+        $updCli = $pdo->prepare('UPDATE ops_clients SET assigned_tl_user_id = ? WHERE id = ?');
+        $getEng = $pdo->prepare('SELECT id, client_id, ops_ticket_no, ref_no FROM ops_engagements WHERE id = ? LIMIT 1');
+
+        foreach ($ids as $eid) {
+            $getEng->execute([$eid]);
+            $eg = $getEng->fetch(PDO::FETCH_ASSOC);
+            if (!$eg) continue;
+            $updEng->execute([$specId, $qaId, $eid]);
+            if ($specId) $updTsk->execute([$specId, $eid]);
+            $tlSync = $qaId ?: $specId;
+            if ($tlSync) $updCli->execute([$tlSync, (int)$eg['client_id']]);
+            $tLbl = $eg['ops_ticket_no'] ?: $eg['ref_no'];
+            ops_log($pdo, $me, 'Bulk Ticket Reassigned', "[{$tLbl}] Bulk reassigned by {$me['full_name']}.", (int)$eg['client_id'], $eid);
+            $updated++;
+        }
+        ops_json_ok(['message' => "Bulk assigned {$updated} ticket(s) successfully.", 'updated' => $updated]);
+    }
+
+    // Quick Client Status Toggle (Mark Inactive / Reactivate with Retainer Auto-Pause)
+    if ($action === 'toggle_client_status') {
+        ops_verify_csrf();
+        $cid = (int)($_POST['client_id'] ?? 0);
+        $newStatus = trim((string)($_POST['status'] ?? ''));
+        if ($cid <= 0 || !in_array($newStatus, ['Active', 'Inactive'], true)) {
+            ops_json_err('Invalid client ID or target status.');
+        }
+        $st = $pdo->prepare('SELECT id, name, status FROM ops_clients WHERE id = ? LIMIT 1');
+        $st->execute([$cid]);
+        $cl = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$cl) ops_json_err('Client not found.', 404);
+
+        $pdo->prepare('UPDATE ops_clients SET status = ? WHERE id = ?')->execute([$newStatus, $cid]);
+        $pausedCount = 0;
+        if ($newStatus === 'Inactive') {
+            $pSt = $pdo->prepare("UPDATE ops_engagements SET recurring_status = 'Paused' WHERE client_id = ? AND billing_frequency IN ('Monthly','Quarterly','Semi-Annual','Annual') AND COALESCE(recurring_status, 'Active') = 'Active'");
+            $pSt->execute([$cid]);
+            $pausedCount = $pSt->rowCount();
+        }
+        ops_log(
+            $pdo,
+            $me,
+            "Client Marked {$newStatus}",
+            "Client [{$cl['name']}] status changed {$cl['status']} -> {$newStatus}." . ($pausedCount > 0 ? " Auto-paused {$pausedCount} recurring retainer(s)." : ''),
+            $cid
+        );
+        ops_json_ok([
+            'message' => $newStatus === 'Inactive'
+                ? "Client [{$cl['name']}] marked Inactive" . ($pausedCount > 0 ? " ({$pausedCount} retainer(s) auto-paused — will not be billed)." : ' (will not be billed).')
+                : "Client [{$cl['name']}] reactivated to Active.",
+            'status' => $newStatus,
+            'paused_retainers' => $pausedCount,
+        ]);
+    }
+
     if ($action === 'get_client_360') {
         $cid = (int)($_GET['client_id'] ?? 0);
         $qCode = trim((string)($_GET['client_code'] ?? ''));
@@ -562,7 +629,7 @@ try {
 
             // Auto-pause active recurring retainer schedules if client is marked Inactive / Terminated / Dormant / Cancelled
             if (!ops_is_client_billable($status)) {
-                $pSt = $pdo->prepare("UPDATE ops_engagements SET recurring_status = 'Paused' WHERE client_id = ? AND COALESCE(recurring_status, 'Active') = 'Active'");
+                $pSt = $pdo->prepare("UPDATE ops_engagements SET recurring_status = 'Paused' WHERE client_id = ? AND billing_frequency IN ('Monthly','Quarterly','Semi-Annual','Annual') AND COALESCE(recurring_status, 'Active') = 'Active'");
                 $pSt->execute([$id]);
                 if ($pSt->rowCount() > 0) {
                     ops_log($pdo, $me, 'Retainers Auto-Paused', "Client [{$name}] marked as [{$status}] — auto-paused {$pSt->rowCount()} recurring retainer schedule(s) so client will not be billed.", $id);

@@ -1027,59 +1027,6 @@ $over30Cnt = (int)($aging['d31_60']['cnt'] + $aging['d61_90']['cnt'] + $aging['o
   </div>
 </div>
 
-<!-- MODAL: LOG PROMISE TO PAY / FOLLOW-UP -->
-<div class="modal-bg" id="ptpModal">
-  <div class="modal">
-    <div class="modal-hd"><h3>Log Promise to Pay / Client Follow-up</h3><button type="button" class="btn btn-ghost btn-sm" onclick="closeModal('ptpModal')">✕</button></div>
-    <form onsubmit="submitColForm(event, 'log_followup', 'ptpModal')">
-      <div class="modal-bd">
-        <input type="hidden" name="billing_id" id="ptpBillId">
-        <div class="fg"><label>Invoice / Client</label><input type="text" id="ptpLabel" readonly style="background:#f8fafc;"></div>
-        <div class="fg-row">
-          <div class="fg">
-            <label>Follow-up Type *</label>
-            <select name="followup_type">
-              <option value="Promise to Pay">Promise to Pay (PTP)</option>
-              <option value="Call">Phone Call</option>
-              <option value="Email">Email Reminder</option>
-              <option value="SMS / Chat">SMS / Chat</option>
-            </select>
-          </div>
-          <div class="fg"><label>Client Contact Person</label><input type="text" name="contact_person" id="ptpContact"></div>
-        </div>
-        <div class="fg-row">
-          <div class="fg"><label>Promised Payment Date</label><input type="date" name="ptp_date" value="<?= date('Y-m-d', strtotime('+3 days')) ?>"></div>
-          <div class="fg"><label>Promised Amount (PHP)</label><input type="number" step="0.01" min="0" name="ptp_amount" id="ptpAmt"></div>
-        </div>
-        <div class="fg"><label>Next Follow-up Date</label><input type="date" name="next_followup_date" value="<?= date('Y-m-d', strtotime('+4 days')) ?>"></div>
-        <div class="fg"><label>Notes / Client Feedback *</label><textarea name="notes" rows="3" required placeholder="Summary of conversation or payment commitment..."></textarea></div>
-      </div>
-      <div class="modal-ft">
-        <button type="button" class="btn btn-ghost" onclick="closeModal('ptpModal')">Cancel</button>
-        <button type="submit" class="btn btn-primary">Save Log</button>
-      </div>
-    </form>
-  </div>
-</div>
-
-<!-- MODAL: SPECIAL CASE REQUEST -->
-<div class="modal-bg" id="specialModal">
-  <div class="modal">
-    <div class="modal-hd"><h3>Request Owner / Admin Clearance (Special Case)</h3><button type="button" class="btn btn-ghost btn-sm" onclick="closeModal('specialModal')">✕</button></div>
-    <form onsubmit="submitColForm(event, 'request_owner_clearance', 'specialModal')">
-      <div class="modal-bd">
-        <input type="hidden" name="billing_id" id="spBillId">
-        <div class="fg"><label>Invoice / Client</label><input type="text" id="spLabel" readonly style="background:#f8fafc;"></div>
-        <div class="fg"><label>Justification to Proceed Without 50% DP *</label><textarea name="reason" rows="3" required placeholder="Explain why Operations should start before payment verification..."></textarea></div>
-      </div>
-      <div class="modal-ft">
-        <button type="button" class="btn btn-ghost" onclick="closeModal('specialModal')">Cancel</button>
-        <button type="submit" class="btn btn-amber">Submit for Owner / Admin Approval</button>
-      </div>
-    </form>
-  </div>
-</div>
-
 <!-- MODAL: NON-PAYMENT / UNPAID CLIENT ACTION -->
 <div class="modal-bg" id="nonPayModal">
   <div class="modal" style="max-width:520px;">
@@ -1298,6 +1245,30 @@ async function decideSpecial(billId, decision) {
   setTimeout(() => location.reload(), 700);
 }
 
+let _colPage = 1;
+const _colPageSize = 50;
+function paginateColTable(resetPage = false) {
+  if (resetPage) _colPage = 1;
+  const tbl = document.getElementById('colTable');
+  if (!tbl) return;
+  const matched = Array.from(tbl.querySelectorAll('tbody tr')).filter(tr => tr.dataset.filterOk !== '0');
+  const total = matched.length;
+  const pages = Math.max(1, Math.ceil(total / _colPageSize));
+  if (_colPage > pages) _colPage = pages;
+  const start = (_colPage - 1) * _colPageSize;
+  const end = start + _colPageSize;
+  matched.forEach((tr, idx) => { tr.style.display = (idx >= start && idx < end) ? '' : 'none'; });
+  let bar = document.getElementById('colPagerBar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'colPagerBar';
+    bar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-top:1px solid #e2e8f0;font-size:12px;color:#475569;background:#f8fafc;';
+    tbl.parentElement.after(bar);
+  }
+  if (total <= _colPageSize) { bar.style.display = 'none'; return; }
+  bar.style.display = 'flex';
+  bar.innerHTML = `<span>Showing <b>${start + 1}–${Math.min(end, total)}</b> of <b>${total}</b> receivables</span><div style="display:flex;gap:6px;align-items:center;"><button type="button" class="btn btn-ghost btn-sm" ${_colPage <= 1 ? 'disabled' : ''} onclick="_colPage--;paginateColTable()">← Prev</button><span>Page <b>${_colPage}</b> / ${pages}</span><button type="button" class="btn btn-ghost btn-sm" ${_colPage >= pages ? 'disabled' : ''} onclick="_colPage++;paginateColTable()">Next →</button></div>`;
+}
 function filterColTable() {
   const q = (document.getElementById('cSearch').value || '').toLowerCase().trim();
   const bk = document.getElementById('cBucket').value;
@@ -1312,9 +1283,13 @@ function filterColTable() {
       else okB = tr.dataset.bucket === bk;
     }
     const okS = !sv || tr.dataset.svc === sv;
-    tr.style.display = (okQ && okB && okS) ? '' : 'none';
+    const ok = (okQ && okB && okS);
+    tr.dataset.filterOk = ok ? '1' : '0';
+    tr.style.display = ok ? '' : 'none';
   });
+  paginateColTable(true);
 }
+paginateColTable(true);
 
 // Preserve active tab across live auto-sync reloads
 const _origColSwitch = switchView;

@@ -102,7 +102,28 @@ CREATE TABLE IF NOT EXISTS ap_recurring_obligations (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 4. Performance Composite Indexes (idempotent)
+-- 4. Billing SMTP Failed Email Retry Queue
+CREATE TABLE IF NOT EXISTS billing_email_failures (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    billing_id INT NOT NULL,
+    soa_no VARCHAR(40) NOT NULL,
+    client_name VARCHAR(200) NOT NULL DEFAULT '',
+    to_email VARCHAR(180) NOT NULL,
+    cc_emails VARCHAR(255) NULL,
+    subject VARCHAR(255) NOT NULL,
+    payment_terms VARCHAR(120) NULL,
+    due_date DATE NULL,
+    custom_note TEXT NULL,
+    error_message VARCHAR(255) NULL,
+    retry_count INT NOT NULL DEFAULT 0,
+    status VARCHAR(20) NOT NULL DEFAULT 'Failed',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_bef_status (status),
+    INDEX idx_bef_bill (billing_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 5. Performance Composite Indexes (idempotent)
 SET @sql := (SELECT IF(
     EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=@db AND TABLE_NAME='ops_billing_ledger' AND INDEX_NAME='idx_ops_bill_client_status'),
     'SELECT 1',

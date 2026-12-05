@@ -1638,7 +1638,7 @@ function ops_get_consolidated_documents(PDO $pdo, ?int $filterClientId = null, ?
                     'tax_period'   => substr((string)($soa['date'] ?? date('Y')), 0, 4),
                     'uploaded_by'  => 'Billing Portal',
                     'created_at'   => (string)($soa['date'] ?? date('Y-m-d')),
-                    'url'          => '../Billing_SOA_and_Collection/soa_pdf.php?soa=' . rawurlencode($sNo),
+                    'url'          => '../KMC_Billing/index.php#view-queue',
                     'notes'        => 'Terms: ' . ($soa['terms'] ?? 'Standard') . ' · Due: ' . ($soa['due_date'] ?? '—'),
                 ];
             }

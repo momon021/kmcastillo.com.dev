@@ -744,11 +744,14 @@
       title.textContent = `Client Dashboard — ${c.name}`;
 
       // Tab 1: Company Profile
+      const isInactiveClient = ['inactive', 'terminated', 'dormant', 'cancelled', 'declined'].includes(String(c.status || 'Active').toLowerCase());
+      const activeRetCnt = (d.engagements || []).filter(e => String(e.billing_frequency || 'One-Time') !== 'One-Time' && String(e.recurring_status || 'Active') === 'Active').length;
       const profileHtml = `
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
           <h4 style="margin:0;font-size:13.5px;font-weight:800;color:#0f172a;">Company Profile</h4>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             ${c.google_drive_url ? `<a class="ops-btn ops-btn-sec ops-btn-sm" href="${esc(c.google_drive_url)}" target="_blank">📁 Drive Folder</a>` : ''}
+            <button type="button" class="ops-btn ${isInactiveClient ? 'ops-btn-green' : 'ops-btn-red'} ops-btn-sm" onclick="toggleClientQuickStatus(${c.id}, '${isInactiveClient ? 'Active' : 'Inactive'}', ${JSON.stringify(c.name)}, ${activeRetCnt})">${isInactiveClient ? '▶ Reactivate Client' : '⏸ Mark Inactive'}</button>
             <button type="button" class="ops-btn ops-btn-sky ops-btn-sm" onclick="closeOpsModal('client360Modal');openDocModalForClient(${c.id});">📤 Upload Document</button>
             <button type="button" class="ops-btn ops-btn-primary ops-btn-sm" id="c360EditBtn">✏️ Edit Profile</button>
           </div>
@@ -1901,6 +1904,91 @@
     const sel = document.querySelector('#docForm select[name="client_id"]');
     if (sel) sel.value = String(clientId);
   };
+
+  window.toggleClientQuickStatus = async function (clientId, targetStatus, clientName, activeRetainers) {
+    const msg = targetStatus === 'Inactive'
+      ? `Mark "${clientName}" as INACTIVE?\n\n${activeRetainers > 0 ? `⚠ This will automatically PAUSE ${activeRetainers} active recurring retainer(s) so this client will NOT be billed.` : 'This client will be blocked from future billing & retainers.'}`
+      : `Reactivate "${clientName}" back to ACTIVE status?`;
+    if (!confirm(msg)) return;
+    try {
+      const r = await apiPost('toggle_client_status', { client_id: clientId, status: targetStatus });
+      toast(r.message || 'Client status updated!');
+      window.openClient360(clientId);
+    } catch (err) { toast(err.message, true); }
+  };
+
+  window.toggleAllDeptChks = function (viewId, checked) {
+    const tbl = document.getElementById('tbl-' + viewId);
+    if (!tbl) return;
+    tbl.querySelectorAll('tbody tr').forEach(tr => {
+      if (tr.style.display === 'none') return;
+      const cb = tr.querySelector('.dept-bulk-chk');
+      if (cb) cb.checked = !!checked;
+    });
+    window.refreshDeptBulkBar(viewId);
+  };
+
+  window.refreshDeptBulkBar = function (viewId) {
+    const tbl = document.getElementById('tbl-' + viewId);
+    const bar = document.getElementById('bulkBar-' + viewId);
+    const cnt = document.getElementById('bulkCnt-' + viewId);
+    if (!tbl || !bar) return;
+    const chks = Array.from(tbl.querySelectorAll('.dept-bulk-chk:checked'));
+    if (cnt) cnt.textContent = String(chks.length);
+    bar.style.display = chks.length > 0 ? 'flex' : 'none';
+  };
+
+  window.submitBulkReassign = async function (viewId) {
+    const tbl = document.getElementById('tbl-' + viewId);
+    if (!tbl) return;
+    const ids = Array.from(tbl.querySelectorAll('.dept-bulk-chk:checked')).map(c => c.value);
+    const specId = document.getElementById('bulkSpec-' + viewId)?.value || '';
+    const qaId = document.getElementById('bulkQa-' + viewId)?.value || '';
+    if (!ids.length) { toast('Please select at least one ticket.', true); return; }
+    if (!specId && !qaId) { toast('Please choose an Assigned Specialist and/or QA Reviewer / TL.', true); return; }
+    try {
+      const r = await apiPost('bulk_reassign_tickets', {
+        engagement_ids: ids.join(','),
+        assigned_user_id: specId,
+        qa_reviewer_user_id: qaId
+      });
+      toast(r.message || 'Tickets bulk assigned!');
+      setTimeout(() => location.reload(), 650);
+    } catch (err) { toast(err.message, true); }
+  };
+
+  // Reusable 50-row table pagination for large Operations queues & Client Portfolio
+  const _opsPagerState = {};
+  window.paginateOpsTable = function (tableId, resetPage = false, pageSize = 50) {
+    const tbl = document.getElementById(tableId);
+    if (!tbl) return;
+    if (!_opsPagerState[tableId] || resetPage) _opsPagerState[tableId] = 1;
+    const rows = Array.from(tbl.querySelectorAll('tbody tr')).filter(tr => tr.dataset.opsHidden !== '1');
+    const total = rows.length;
+    const pages = Math.max(1, Math.ceil(total / pageSize));
+    if (_opsPagerState[tableId] > pages) _opsPagerState[tableId] = pages;
+    const cur = _opsPagerState[tableId];
+    const start = (cur - 1) * pageSize;
+    const end = start + pageSize;
+    rows.forEach((tr, idx) => { tr.style.display = (idx >= start && idx < end) ? '' : 'none'; });
+    let bar = document.getElementById('pager-' + tableId);
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'pager-' + tableId;
+      bar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:9px 14px;border-top:1px solid #E2E8F0;background:#F8FAFC;font-size:12px;color:#475569;border-radius:0 0 10px 10px;';
+      tbl.parentElement.after(bar);
+    }
+    if (total <= pageSize) { bar.style.display = 'none'; return; }
+    bar.style.display = 'flex';
+    bar.innerHTML = `<span>Showing <b>${start + 1}–${Math.min(end, total)}</b> of <b>${total}</b> records</span><div style="display:flex;gap:6px;align-items:center;"><button type="button" class="ops-btn ops-btn-sec ops-btn-sm" ${cur <= 1 ? 'disabled' : ''} onclick="_opsPagerStep('${tableId}',-1)">← Prev</button><span>Page <b>${cur}</b> / ${pages}</span><button type="button" class="ops-btn ops-btn-sec ops-btn-sm" ${cur >= pages ? 'disabled' : ''} onclick="_opsPagerStep('${tableId}',1)">Next →</button></div>`;
+  };
+  window._opsPagerStep = function (tableId, delta) {
+    _opsPagerState[tableId] = Math.max(1, (_opsPagerState[tableId] || 1) + delta);
+    window.paginateOpsTable(tableId, false, 50);
+  };
+  ['opsClientsTable', 'tbl-view-audit', 'tbl-view-tax', 'tbl-view-monthly'].forEach(tid => {
+    window.paginateOpsTable(tid, true, 50);
+  });
 
   // Restore hash tab on load (runs AFTER all filter/modal/button handlers are registered)
   const initialHash = (location.hash || '').replace('#', '');

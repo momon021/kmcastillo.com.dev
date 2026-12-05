@@ -193,6 +193,7 @@ try {
         $plainBody = "K.M. Castillo Tax and Accounting Services\nSOA: {$b['soa_no']}\nClient: {$b['client_name']}\nService: {$b['description']}\nTotal Fee: PHP " . number_format($total, 2) . "\nBalance Due: PHP " . number_format($bal, 2) . "\nDue Date: {$due}\n" . ($note !== '' ? "\n{$note}\n" : '');
 
         $sentViaSmtp = false;
+        $smtpErrMsg  = '';
         $mailerFile = __DIR__ . '/../Billing_SOA_and_Collection/smtp_mailer.php';
         if (is_file($mailerFile)) {
             require_once $mailerFile;
@@ -201,8 +202,47 @@ try {
                 if ($ccEmails !== '') $smtpCfg['cc'] = $ccEmails;
                 $resMail = @kmc_send_smtp_email($smtpCfg, $toEmail, $subj, $htmlBody, $plainBody);
                 $sentViaSmtp = !empty($resMail['ok']) && (($resMail['mode'] ?? '') === 'smtp_live');
+                if (!$sentViaSmtp) {
+                    $smtpErrMsg = trim((string)($resMail['error'] ?? $resMail['message'] ?? 'SMTP delivery deferred / unavailable'));
+                }
             }
         }
+        // Ensure billing_email_failures retry queue table exists
+        try {
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS billing_email_failures (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    billing_id INT NOT NULL,
+                    soa_no VARCHAR(40) NOT NULL,
+                    client_name VARCHAR(200) NOT NULL DEFAULT '',
+                    to_email VARCHAR(180) NOT NULL,
+                    cc_emails VARCHAR(255) NULL,
+                    subject VARCHAR(255) NOT NULL,
+                    payment_terms VARCHAR(120) NULL,
+                    due_date DATE NULL,
+                    custom_note TEXT NULL,
+                    error_message VARCHAR(255) NULL,
+                    retry_count INT NOT NULL DEFAULT 0,
+                    status VARCHAR(20) NOT NULL DEFAULT 'Failed',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    INDEX idx_bef_status (status),
+                    INDEX idx_bef_bill (billing_id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            ");
+            if ($sentViaSmtp) {
+                $pdo->prepare("UPDATE billing_email_failures SET status = 'Resolved' WHERE billing_id = ? AND status = 'Failed'")->execute([$billId]);
+            } else {
+                $exFailId = (int)$pdo->query("SELECT id FROM billing_email_failures WHERE billing_id = {$billId} AND status = 'Failed' LIMIT 1")->fetchColumn();
+                if ($exFailId > 0) {
+                    $pdo->prepare("UPDATE billing_email_failures SET to_email=?, cc_emails=?, subject=?, payment_terms=?, due_date=?, custom_note=?, error_message=?, retry_count=retry_count+1 WHERE id=?")
+                        ->execute([$toEmail, $ccEmails, $subj, $terms, $due, $note, mb_substr($smtpErrMsg, 0, 250), $exFailId]);
+                } else {
+                    $pdo->prepare("INSERT INTO billing_email_failures (billing_id, soa_no, client_name, to_email, cc_emails, subject, payment_terms, due_date, custom_note, error_message, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Failed')")
+                        ->execute([$billId, (string)$b['soa_no'], (string)$b['client_name'], $toEmail, $ccEmails, $subj, $terms, $due, $note, mb_substr($smtpErrMsg, 0, 250)]);
+                }
+            }
+        } catch (Throwable $e) {}
         if (!$sentViaSmtp) {
             $logDir = __DIR__ . '/../Billing_SOA_and_Collection/sent_emails';
             if (!is_dir($logDir)) @mkdir($logDir, 0775, true);
@@ -541,6 +581,34 @@ try {
 
         ops_log($pdo, $me, 'Add Client Advance', "Added advance on {$b['soa_no']}: {$cat} — {$desc} (PHP " . number_format($amt, 2) . "). Pending Collection validation.", (int)$b['client_id'], (int)$b['engagement_id']);
         bill_ok(['message' => "Added ₱" . number_format($amt, 2) . " advance to {$b['soa_no']}. Synced to Collection Portal for validation."]);
+    }
+
+    // 8. Retry Failed SMTP Email from Retry Queue
+    if ($action === 'retry_failed_email') {
+        $failId = (int)($_POST['failure_id'] ?? 0);
+        if ($failId <= 0) bill_err('Invalid failure queue ID.');
+        $st = $pdo->prepare("SELECT * FROM billing_email_failures WHERE id = ? AND status = 'Failed' LIMIT 1");
+        $st->execute([$failId]);
+        $f = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$f) bill_err('Failed email entry not found or already resolved.', 404);
+        $msg = $dispatchSoaEmail(
+            (int)$f['billing_id'],
+            (string)$f['to_email'],
+            (string)($f['cc_emails'] ?? ''),
+            (string)$f['subject'],
+            (string)($f['payment_terms'] ?: '50% DP / 50% Upon Delivery'),
+            (string)($f['due_date'] ?: date('Y-m-d', strtotime('+7 days'))),
+            (string)($f['custom_note'] ?? '')
+        );
+        bill_ok(['message' => "Retry processed: {$msg}"]);
+    }
+
+    // 9. Dismiss Failed SMTP Email Entry
+    if ($action === 'dismiss_failed_email') {
+        $failId = (int)($_POST['failure_id'] ?? 0);
+        if ($failId <= 0) bill_err('Invalid failure queue ID.');
+        $pdo->prepare("UPDATE billing_email_failures SET status = 'Dismissed' WHERE id = ?")->execute([$failId]);
+        bill_ok(['message' => 'Failed email alert dismissed.']);
     }
 
     bill_err('Unknown Billing action: ' . $action, 404);

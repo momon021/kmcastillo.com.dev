@@ -430,14 +430,31 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
           <input type="date" id="to-<?=ops_e($viewId)?>" onchange="applyDeptFilters('<?=ops_e($viewId)?>')" style="padding:5px 7px;border-radius:7px;border:1px solid #cbd5e1;font-size:12px;">
           <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="resetDeptFilters('<?=ops_e($viewId)?>')">Reset</button>
         </div>
+        <div id="bulkBar-<?=ops_e($viewId)?>" style="display:none;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 12px;margin-bottom:10px;border-radius:9px;background:#EFF6FF;border:1.5px solid #93C5FD;font-size:12px;">
+          <b style="color:#1E40AF;">☑ <span id="bulkCnt-<?=ops_e($viewId)?>">0</span> ticket(s) selected</b>
+          <select id="bulkSpec-<?=ops_e($viewId)?>" style="padding:5px 8px;border-radius:7px;border:1px solid #93C5FD;font-size:12px;background:#fff;">
+            <option value="">-- Keep / Pick Specialist --</option>
+            <?php foreach ($hrisUsers as $hu): ?>
+              <option value="<?=(int)$hu['id']?>"><?=ops_e($hu['full_name'])?></option>
+            <?php endforeach; ?>
+          </select>
+          <select id="bulkQa-<?=ops_e($viewId)?>" style="padding:5px 8px;border-radius:7px;border:1px solid #93C5FD;font-size:12px;background:#fff;">
+            <option value="">-- Keep / Pick QA Reviewer / TL --</option>
+            <?php foreach ($hrisUsers as $hu): ?>
+              <option value="<?=(int)$hu['id']?>"><?=ops_e($hu['full_name'])?></option>
+            <?php endforeach; ?>
+          </select>
+          <button type="button" class="ops-btn ops-btn-primary ops-btn-sm" onclick="submitBulkReassign('<?=ops_e($viewId)?>')">✓ Bulk Assign Selected</button>
+          <button type="button" class="ops-btn ops-btn-sec ops-btn-sm" onclick="toggleAllDeptChks('<?=ops_e($viewId)?>', false)">Clear</button>
+        </div>
         <div class="ops-table-wrap">
           <table class="ops-table" id="tbl-<?=ops_e($viewId)?>">
             <thead>
-              <tr><th>Ticket ID</th><th>Date &amp; SLA</th><th>Client &amp; Service Request</th><th>Current Status</th><th>Assigned Team</th><th>Actions</th></tr>
+              <tr><th style="width:28px;text-align:center;"><input type="checkbox" title="Select all visible tickets" onchange="toggleAllDeptChks('<?=ops_e($viewId)?>', this.checked)" style="cursor:pointer;"></th><th>Ticket ID</th><th>Date &amp; SLA</th><th>Client &amp; Service Request</th><th>Current Status</th><th>Assigned Team</th><th>Actions</th></tr>
             </thead>
             <tbody>
               <?php if (empty($dEngs)): ?>
-                <tr><td colspan="6" style="text-align:center;padding:24px;color:#64748b;">No tickets routed to <?=ops_e($deptName)?> yet.</td></tr>
+                <tr><td colspan="7" style="text-align:center;padding:24px;color:#64748b;">No tickets routed to <?=ops_e($deptName)?> yet.</td></tr>
               <?php else: foreach ($dEngs as $eg):
                 $sn = (int)$eg['stage_no'];
                 $isCleared = ($sn >= 8 || !empty($eg['dp_waived']));
@@ -483,6 +500,9 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
                     data-qa-id="<?=(int)($eg['qa_reviewer_user_id'] ?? 0)?>"
                     data-received="<?=ops_e($rcvdYmd)?>"
                     data-search="<?=ops_e(($eg['ops_ticket_no'] ?? '').' '.$eg['ref_no'].' '.$eg['client_name'].' '.$eg['title'].' '.$eg['assignee_name'].' '.$pTag.' '.$scopePreview.' '.$latestTxt)?>">
+                  <td style="text-align:center;vertical-align:middle;">
+                    <input type="checkbox" class="dept-bulk-chk" value="<?=(int)$eg['id']?>" onchange="refreshDeptBulkBar('<?=ops_e($viewId)?>')" style="cursor:pointer;width:15px;height:15px;">
+                  </td>
                   <td style="white-space:nowrap;">
                     <?php if (!empty($eg['ops_ticket_no'])): ?>
                       <a href="#" onclick="event.preventDefault();openTicket360(<?=(int)$eg['id']?>)" style="display:inline-block;background:#EFF6FF;color:#1D4ED8;border:1px solid #BFDBFE;font-size:11.5px;font-weight:800;padding:3px 8px;border-radius:6px;text-decoration:none;margin-bottom:4px;">🎫 <?=ops_e($eg['ops_ticket_no'])?></a>

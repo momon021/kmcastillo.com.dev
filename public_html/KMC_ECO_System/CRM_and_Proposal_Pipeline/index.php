@@ -4383,8 +4383,13 @@ function kmc_mkt_status_badge(string $status): string {
           }
         }
         const qPdf = qs.get('quick_pdf');
-        if (qPdf) {
+        if (qPdf && <?= json_encode($_SERVER['REQUEST_METHOD'] === 'GET') ?>) {
           window.openQuickPdfModal(qPdf, 'For Approval');
+        }
+        // Clean transient URL params so approving, rejecting, or refreshing NEVER re-opens Quick View PDF
+        if (qs.has('quick_pdf') || qs.has('new_client_id') || qs.has('flash')) {
+          const cleanTab = qs.get('tab') || 'view-approval-center';
+          window.history.replaceState({}, '', 'index.php?tab=' + encodeURIComponent(cleanTab));
         }
       });
       </script>

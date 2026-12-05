@@ -561,11 +561,18 @@ $over30Cnt = (int)($aging['d31_60']['cnt'] + $aging['d61_90']['cnt'] + $aging['o
             <select class="sel" id="cBucket" onchange="filterColTable()">
               <option value="">All Aging / Status</option>
               <option value="OPEN">All Open AR (Balance &gt; 0)</option>
-              <option value="current">Current</option>
-              <option value="d1_30">1–30 Days Overdue</option>
-              <option value="d31_60">31–60 Days Overdue</option>
-              <option value="d61_90">61–90 Days Overdue</option>
-              <option value="over90">Over 90 Days Overdue</option>
+              <option value="NONPAY">⚠ All Non-Payment / Unpaid Flags</option>
+              <option value="ST:Reminder Sent">Status: Reminder Sent</option>
+              <option value="ST:Overdue / Follow-up">Status: Overdue / Follow-up</option>
+              <option value="ST:Client Disputed">Status: Client Disputed</option>
+              <option value="ST:Service On Hold">Status: Service On Hold</option>
+              <option value="ST:Defaulted / Cancelled">Status: Defaulted / Cancelled</option>
+              <option value="ST:Write-Off / Uncollectible">Status: Write-Off / Uncollectible</option>
+              <option value="current">Aging: Current</option>
+              <option value="d1_30">Aging: 1–30 Days Overdue</option>
+              <option value="d31_60">Aging: 31–60 Days Overdue</option>
+              <option value="d61_90">Aging: 61–90 Days Overdue</option>
+              <option value="over90">Aging: Over 90 Days Overdue</option>
               <option value="paid">Fully Paid</option>
             </select>
             <select class="sel" id="cSvc" onchange="filterColTable()">
@@ -590,13 +597,27 @@ $over30Cnt = (int)($aging['d31_60']['cnt'] + $aging['d61_90']['cnt'] + $aging['o
                 </tr>
               </thead>
               <tbody>
-                <?php foreach ($issuedBillings as $b):
+                <?php
+                  $nonPayStatuses = ['Reminder Sent', 'Overdue / Follow-up', 'Client Disputed', 'Service On Hold', 'Defaulted / Cancelled', 'Write-Off / Uncollectible'];
+                  foreach ($issuedBillings as $b):
                   $st = (string)$b['payment_status'];
-                  $pc = $st === 'Fully Paid' ? 'p-paid' : ($st === '50% DP Paid' ? 'p-dp' : ($st === 'Pending Owner Approval' ? 'p-warn' : 'p-open'));
-                  $soaSent = !empty($b['soa_sent_at']) || $st === 'SOA Sent' || (float)$b['amount_paid'] > 0;
+                  $isNonPay = in_array($st, $nonPayStatuses, true);
+                  $isClosedNonPay = in_array($st, ['Defaulted / Cancelled', 'Write-Off / Uncollectible'], true);
+                  $pc = $st === 'Fully Paid' ? 'p-paid'
+                      : ($st === '50% DP Paid' ? 'p-dp'
+                      : (in_array($st, ['Pending Owner Approval', 'Reminder Sent'], true) ? 'p-warn'
+                      : (in_array($st, ['Overdue / Follow-up', 'Service On Hold', 'Defaulted / Cancelled', 'Write-Off / Uncollectible'], true) ? 'p-red' : 'p-open')));
+                  $pillStyle = '';
+                  if ($st === 'Client Disputed') $pillStyle = 'background:#f3e8ff;color:#6b21a8;';
+                  elseif ($st === 'Defaulted / Cancelled') $pillStyle = 'background:#7f1d1d;color:#ffffff;';
+                  elseif ($st === 'Write-Off / Uncollectible') $pillStyle = 'background:#334155;color:#ffffff;';
+                  $soaSent = !empty($b['soa_sent_at']) || $st === 'SOA Sent' || $isNonPay || (float)$b['amount_paid'] > 0;
+                  $colRem = trim((string)($b['collection_remarks'] ?? ''));
                 ?>
                   <tr data-search="<?= ops_e(strtolower($b['client_name'] . ' ' . $b['soa_no'] . ' ' . $b['ref_no'])) ?>"
                       data-bucket="<?= ops_e($b['_bucket']) ?>"
+                      data-status="<?= ops_e($st) ?>"
+                      data-nonpay="<?= $isNonPay ? '1' : '0' ?>"
                       data-open="<?= $b['_bal'] > 0.005 ? '1' : '0' ?>"
                       data-svc="<?= ops_e($b['service_line']) ?>">
                     <td>
@@ -631,12 +652,20 @@ $over30Cnt = (int)($aging['d31_60']['cnt'] + $aging['d61_90']['cnt'] + $aging['o
                         <?= ops_e($b['_bucket_label']) ?><?= $b['_days_over'] > 0 ? " ({$b['_days_over']}d)" : '' ?>
                       </span>
                     </td>
-                    <td><span class="pill <?= $pc ?>"><?= ops_e($st) ?></span></td>
                     <td>
-                      <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                      <span class="pill <?= $pc ?>"<?= $pillStyle ? ' style="' . $pillStyle . '"' : '' ?>><?= ops_e($st) ?></span>
+                      <?php if ($colRem !== ''): ?>
+                        <div style="font-size:10.5px;color:#64748b;margin-top:3px;max-width:170px;line-height:1.3;" title="<?= ops_e($colRem) ?>"><?= ops_e(mb_strimwidth($colRem, 0, 68, '…')) ?></div>
+                      <?php endif; ?>
+                    </td>
+                    <td>
+                      <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
                         <?php if ($b['_bal'] > 0.005): ?>
                           <?php if ($soaSent): ?>
-                            <button type="button" class="btn btn-teal btn-sm" onclick='openPayModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>💵 Receive Payment</button>
+                            <?php if (!$isClosedNonPay): ?>
+                              <button type="button" class="btn btn-teal btn-sm" onclick='openPayModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>💵 Receive Payment</button>
+                            <?php endif; ?>
+                            <button type="button" class="btn btn-sm" style="background:<?= $isNonPay ? '#fef2f2' : '#fff7ed' ?>;color:<?= $isNonPay ? '#991b1b' : '#9a3412' ?>;border:1px solid <?= $isNonPay ? '#fca5a5' : '#fdba74' ?>;" onclick='openNonPayModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'><?= $isNonPay ? '↺ Update Status' : '⚠ Non-Payment' ?></button>
                           <?php else: ?>
                             <span class="pill p-warn" title="Billing must email/send this SOA to the client before Collection can receive payment">⏳ Awaiting Billing Send</span>
                           <?php endif; ?>
@@ -1051,6 +1080,52 @@ $over30Cnt = (int)($aging['d31_60']['cnt'] + $aging['d61_90']['cnt'] + $aging['o
   </div>
 </div>
 
+<!-- MODAL: NON-PAYMENT / UNPAID CLIENT ACTION -->
+<div class="modal-bg" id="nonPayModal">
+  <div class="modal" style="max-width:520px;">
+    <div class="modal-hd" style="background:#7f1d1d;color:#fff;border-radius:14px 14px 0 0;">
+      <div>
+        <h3 style="margin:0;color:#fff;">⚠ Non-Payment / Collection Action</h3>
+        <div id="npSub" style="font-size:11.5px;color:#fecaca;margin-top:2px;">Update status when a client has not paid</div>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm" style="background:rgba(255,255,255,0.14);color:#fff;border:none;" onclick="closeModal('nonPayModal')">✕</button>
+    </div>
+    <form onsubmit="submitColForm(event,'update_nonpayment_status','nonPayModal')">
+      <div class="modal-bd">
+        <input type="hidden" name="billing_id" id="npBillId">
+        <div class="fg">
+          <label>Client &amp; SOA</label>
+          <input type="text" id="npLabel" readonly style="background:#f8fafc;font-weight:700;">
+        </div>
+        <div class="fg">
+          <label>Non-Payment Scenario / New Status *</label>
+          <select name="nonpay_status" id="npStatus" required>
+            <option value="Reminder Sent">📧 Reminder Sent — Payment follow-up / demand notice sent</option>
+            <option value="Overdue / Follow-up">🔴 Overdue / Follow-up — Past due, actively chasing client</option>
+            <option value="Client Disputed">🟣 Client Disputed — Client contesting fee, scope, or billing</option>
+            <option value="Service On Hold">⏸ Service On Hold — Pause Operations work until client pays</option>
+            <option value="Defaulted / Cancelled">⛔ Defaulted / Cancelled — Client did not pay; engagement cancelled</option>
+            <option value="Write-Off / Uncollectible">📉 Write-Off / Uncollectible — Bad debt / closed uncollectible</option>
+            <option value="SOA Sent">↺ Reactivate (SOA Sent) — Restore to active open receivable</option>
+          </select>
+        </div>
+        <div class="fg">
+          <label>Next Follow-up Date (optional)</label>
+          <input type="date" name="next_followup_date" id="npNextDate">
+        </div>
+        <div class="fg">
+          <label>Reason / Collection Remarks *</label>
+          <textarea name="remarks" id="npRemarks" rows="3" required placeholder="e.g., Client unresponsive after 3 reminders; service placed on hold until 50% DP is settled."></textarea>
+        </div>
+      </div>
+      <div class="modal-ft">
+        <button type="button" class="btn btn-ghost" onclick="closeModal('nonPayModal')">Cancel</button>
+        <button type="submit" class="btn" style="background:#b91c1c;color:#fff;">Save Collection Status</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <div class="toast" id="toastBox"></div>
 
 <script>
@@ -1108,6 +1183,22 @@ function openSpecialModal(b) {
   document.getElementById('spBillId').value = b.id;
   document.getElementById('spLabel').value = b.soa_no + ' — ' + b.client_name;
   openModal('specialModal');
+}
+
+function openNonPayModal(b) {
+  document.getElementById('npBillId').value = b.id;
+  document.getElementById('npLabel').value = b.client_name + ' · ' + b.soa_no + ' (Balance: ₱' + Number(b._bal || 0).toLocaleString('en-PH', {minimumFractionDigits:2}) + ')';
+  const curSt = b.payment_status || '';
+  const sel = document.getElementById('npStatus');
+  if (sel) {
+    const valid = Array.from(sel.options).some(o => o.value === curSt);
+    sel.value = valid && curSt !== 'SOA Sent' ? curSt : 'Reminder Sent';
+  }
+  const rem = document.getElementById('npRemarks');
+  if (rem) rem.value = b.collection_remarks || '';
+  const dt = document.getElementById('npNextDate');
+  if (dt) dt.value = '';
+  openModal('nonPayModal');
 }
 
 async function submitPayment(e) {
@@ -1182,7 +1273,13 @@ function filterColTable() {
   const sv = document.getElementById('cSvc').value;
   document.querySelectorAll('#colTable tbody tr').forEach(tr => {
     const okQ = !q || (tr.dataset.search || '').includes(q);
-    const okB = !bk || (bk === 'OPEN' ? tr.dataset.open === '1' : tr.dataset.bucket === bk);
+    let okB = true;
+    if (bk) {
+      if (bk === 'OPEN') okB = tr.dataset.open === '1';
+      else if (bk === 'NONPAY') okB = tr.dataset.nonpay === '1';
+      else if (bk.startsWith('ST:')) okB = tr.dataset.status === bk.slice(3);
+      else okB = tr.dataset.bucket === bk;
+    }
     const okS = !sv || tr.dataset.svc === sv;
     tr.style.display = (okQ && okB && okS) ? '' : 'none';
   });

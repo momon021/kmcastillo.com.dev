@@ -176,7 +176,7 @@ try {
         if (in_array((string)$b['payment_status'], ['Unbilled', 'Queued for Billing', ''], true)) {
             col_err('This engagement has not been issued by the Billing Department yet. Billing must issue the SOA first.', 422);
         }
-        $isSoaSent = !empty($b['soa_sent_at']) || in_array((string)$b['payment_status'], ['SOA Sent', '50% DP Paid', 'Partial', 'Fully Paid'], true) || (float)$b['amount_paid'] > 0;
+        $isSoaSent = !empty($b['soa_sent_at']) || in_array((string)$b['payment_status'], ['SOA Sent', '50% DP Paid', 'Partial', 'Fully Paid', 'Reminder Sent', 'Overdue / Follow-up', 'Client Disputed', 'Service On Hold'], true) || (float)$b['amount_paid'] > 0;
         if (!$isSoaSent) {
             col_err('Blocked: Billing must send/email this issued SOA to the client first before Collection can receive payment.', 422);
         }
@@ -426,6 +426,86 @@ try {
 
         ops_log($pdo, $me, "Advance {$decision}", "{$decision} advance '{$adv['description']}' (PHP " . number_format((float)$adv['amount'], 2) . ") on {$adv['soa_no']}." . ($notes ? " Notes: {$notes}" : ''), (int)$adv['client_id'], (int)$adv['engagement_id']);
         col_ok(['message' => "Advance on {$adv['soa_no']} marked as {$decision}."]);
+    }
+
+    // 8. Update Non-Payment / Unpaid Collection Status
+    if ($action === 'update_nonpayment_status') {
+        $billId   = (int)($_POST['billing_id'] ?? 0);
+        $newSt    = trim((string)($_POST['nonpay_status'] ?? ''));
+        $remarks  = trim((string)($_POST['remarks'] ?? ''));
+        $nextDate = trim((string)($_POST['next_followup_date'] ?? ''));
+        $allowed  = [
+            'Reminder Sent',
+            'Overdue / Follow-up',
+            'Client Disputed',
+            'Service On Hold',
+            'Defaulted / Cancelled',
+            'Write-Off / Uncollectible',
+            'SOA Sent',
+        ];
+        if ($billId <= 0 || !in_array($newSt, $allowed, true)) {
+            col_err('Please select a valid non-payment / collection status.');
+        }
+        if ($remarks === '' && $newSt !== 'SOA Sent') {
+            col_err('Please enter a brief reason or follow-up remark.');
+        }
+
+        $st = $pdo->prepare('SELECT b.*, c.name AS company_name FROM ops_billing_ledger b JOIN ops_clients c ON c.id = b.client_id WHERE b.id = ? LIMIT 1');
+        $st->execute([$billId]);
+        $b = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$b) col_err('SOA record not found.', 404);
+        if ((string)$b['payment_status'] === 'Fully Paid') {
+            col_err('This SOA is already Fully Paid.');
+        }
+
+        try {
+            $pdo->exec('ALTER TABLE ops_billing_ledger ADD COLUMN collection_remarks VARCHAR(255) NULL');
+        } catch (Throwable $e) {}
+
+        $remarkSave = $remarks !== '' ? mb_substr($remarks . ($nextDate !== '' ? " (Next follow-up: {$nextDate})" : ''), 0, 250) : null;
+        $pdo->prepare('UPDATE ops_billing_ledger SET payment_status = ?, collection_remarks = ? WHERE id = ?')
+            ->execute([$newSt, $remarkSave, $billId]);
+
+        // Sync status to Operations Engagement
+        $engId = (int)($b['engagement_id'] ?? 0);
+        if ($engId > 0) {
+            if ($newSt === 'Service On Hold') {
+                $pdo->prepare("UPDATE ops_engagements SET billing_status = ?, priority_tag = 'ON HOLD' WHERE id = ?")
+                    ->execute([$newSt, $engId]);
+            } elseif (in_array($newSt, ['Defaulted / Cancelled', 'Write-Off / Uncollectible'], true)) {
+                $pdo->prepare("UPDATE ops_engagements SET billing_status = ?, priority_tag = 'CANCELLED' WHERE id = ?")
+                    ->execute([$newSt, $engId]);
+            } else {
+                $pdo->prepare('UPDATE ops_engagements SET billing_status = ? WHERE id = ?')
+                    ->execute([$newSt, $engId]);
+            }
+        }
+
+        if ($nextDate !== '' || $remarks !== '') {
+            try {
+                $pdo->prepare("INSERT INTO collection_followups (billing_id, client_id, contact_person, ptp_date, promised_amount, notes, status, logged_by, logged_by_name) VALUES (?, ?, ?, ?, ?, ?, 'Open', ?, ?)")
+                    ->execute([
+                        $billId,
+                        (int)$b['client_id'],
+                        (string)($b['company_name'] ?? ''),
+                        $nextDate !== '' ? $nextDate : date('Y-m-d', strtotime('+3 days')),
+                        max(0, (float)$b['total_fee'] + (float)($b['adjustment_amount'] ?? 0) + (float)($b['advances_amount'] ?? 0) - (float)$b['amount_paid']),
+                        "[{$newSt}] {$remarks}",
+                        (int)$me['id'],
+                        (string)$me['full_name'],
+                    ]);
+            } catch (Throwable $e) {}
+        }
+
+        ops_log(
+            $pdo,
+            $me,
+            "Collection Status: {$newSt}",
+            "{$b['soa_no']} ({$b['company_name']}) marked as [{$newSt}]." . ($remarks !== '' ? " Remarks: {$remarks}" : '') . ($nextDate !== '' ? " Next follow-up: {$nextDate}" : ''),
+            (int)$b['client_id'],
+            $engId ?: null
+        );
+        col_ok(['message' => "{$b['soa_no']} updated to [{$newSt}]."]);
     }
 
     col_err('Unknown Collection action: ' . $action, 404);

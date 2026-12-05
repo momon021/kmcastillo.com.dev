@@ -4336,6 +4336,31 @@ function kmc_mkt_status_badge(string $status): string {
         if (ov) ov.style.display = 'flex';
       });
       // Auto-select newly added client in Create Proposal + Auto-open Quick View PDF after generating
+      window.openQuickPdfModal = function(refNo, statusStr) {
+        const modal = document.getElementById('mktQuickPdfModal');
+        const frame = document.getElementById('mktQuickPdfFrame');
+        const openLink = document.getElementById('mktQuickPdfFullLink');
+        const refLbl = document.getElementById('mktQuickPdfRef');
+        const editBtn = document.getElementById('mktQuickPdfEditBtn');
+        if (!modal || !frame || !refNo) return;
+        const pdfUrl = 'proposal_pdf.php?ref=' + encodeURIComponent(refNo);
+        frame.src = pdfUrl;
+        if (openLink) openLink.href = pdfUrl;
+        if (refLbl) refLbl.textContent = refNo;
+        if (editBtn) {
+          const stLow = String(statusStr || '').toLowerCase();
+          const canEdit = !stLow || stLow.includes('approval') || stLow.includes('revision') || stLow.includes('reject') || stLow.includes('declin');
+          editBtn.style.display = canEdit ? 'inline-flex' : 'none';
+          editBtn.onclick = function() {
+            modal.style.display = 'none';
+            if (typeof switchMktTab === 'function') switchMktTab('view-create-proposal');
+            const editSel = document.getElementById('genEditRefNo');
+            if (editSel) editSel.value = refNo;
+            if (typeof prefillProposalForEdit === 'function') prefillProposalForEdit(refNo);
+          };
+        }
+        modal.style.display = 'flex';
+      };
       window.addEventListener('DOMContentLoaded', function(){
         const qs = new URLSearchParams(window.location.search);
         const newCid = qs.get('new_client_id');
@@ -4352,46 +4377,10 @@ function kmc_mkt_status_badge(string $status): string {
         }
         const qPdf = qs.get('quick_pdf');
         if (qPdf) {
-          const modal = document.getElementById('mktQuickPdfModal');
-          const frame = document.getElementById('mktQuickPdfFrame');
-          const openLink = document.getElementById('mktQuickPdfFullLink');
-          const refLbl = document.getElementById('mktQuickPdfRef');
-          if (modal && frame) {
-            const pdfUrl = 'proposal_pdf.php?ref=' + encodeURIComponent(qPdf);
-            frame.src = pdfUrl;
-            if (openLink) openLink.href = pdfUrl;
-            if (refLbl) refLbl.textContent = qPdf;
-            modal.style.display = 'flex';
-          }
+          window.openQuickPdfModal(qPdf, 'For Approval');
         }
       });
       </script>
-
-      <!-- GENERATING PROPOSAL LOADING OVERLAY -->
-      <div id="mktGeneratingOverlay" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.65);z-index:2000;align-items:center;justify-content:center;">
-        <div style="background:#fff;border-radius:14px;padding:28px 34px;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.3);max-width:380px;">
-          <div style="font-size:34px;margin-bottom:8px;">⏳</div>
-          <div style="font-size:16px;font-weight:800;color:#0f172a;">Generating Official Proposal...</div>
-          <div style="font-size:12.5px;color:#64748b;margin-top:6px;">Preparing scope, standard PF, advances &amp; PDF preview. Please wait a moment.</div>
-        </div>
-      </div>
-
-      <!-- QUICK VIEW PROPOSAL PDF MODAL (AUTO-OPENS AFTER GENERATION) -->
-      <div id="mktQuickPdfModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.7);z-index:1800;align-items:center;justify-content:center;padding:16px;">
-        <div style="background:#fff;border-radius:14px;width:100%;max-width:980px;height:90vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.35);">
-          <div style="padding:12px 18px;background:#0f172a;color:#fff;display:flex;justify-content:space-between;align-items:center;gap:10px;">
-            <div>
-              <b style="font-size:14.5px;">📄 Proposal Quick View</b>
-              <span id="mktQuickPdfRef" style="margin-left:8px;font-size:12px;background:rgba(56,189,248,.2);color:#7dd3fc;padding:2px 8px;border-radius:999px;font-weight:700;"></span>
-            </div>
-            <div style="display:flex;gap:8px;align-items:center;">
-              <a id="mktQuickPdfFullLink" href="#" target="_blank" style="padding:6px 12px;border-radius:7px;background:#0284c7;color:#fff;font-size:12px;font-weight:700;text-decoration:none;">↗ Open Full Tab / Print</a>
-              <button type="button" onclick="document.getElementById('mktQuickPdfModal').style.display='none'" style="padding:6px 12px;border-radius:7px;border:0;background:#334155;color:#fff;font-size:12px;font-weight:700;cursor:pointer;">✕ Close</button>
-            </div>
-          </div>
-          <iframe id="mktQuickPdfFrame" src="about:blank" style="flex:1;width:100%;border:0;background:#f1f5f9;"></iframe>
-        </div>
-      </div>
     </section>
 
     <!-- =====================================================================
@@ -7397,5 +7386,32 @@ function closeEmailSettingsModal() {
     </form>
   </div>
 </div>
+<!-- GENERATING PROPOSAL LOADING OVERLAY (GLOBAL — OUTSIDE TABS) -->
+<div id="mktGeneratingOverlay" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.65);z-index:2000;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:14px;padding:28px 34px;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.3);max-width:380px;">
+    <div style="font-size:34px;margin-bottom:8px;">⏳</div>
+    <div style="font-size:16px;font-weight:800;color:#0f172a;">Generating Official Proposal...</div>
+    <div style="font-size:12.5px;color:#64748b;margin-top:6px;">Preparing scope, standard PF, advances &amp; PDF preview. Please wait a moment.</div>
+  </div>
+</div>
+
+<!-- QUICK VIEW PROPOSAL PDF MODAL (GLOBAL — AUTO-OPENS AFTER GENERATION, WITH EDIT OPTION) -->
+<div id="mktQuickPdfModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.7);z-index:1900;align-items:center;justify-content:center;padding:16px;">
+  <div style="background:#fff;border-radius:14px;width:100%;max-width:980px;height:90vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.35);">
+    <div style="padding:12px 18px;background:#0f172a;color:#fff;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+      <div>
+        <b style="font-size:14.5px;">📄 Proposal Quick View</b>
+        <span id="mktQuickPdfRef" style="margin-left:8px;font-size:12px;background:rgba(56,189,248,.2);color:#7dd3fc;padding:2px 8px;border-radius:999px;font-weight:700;"></span>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <button type="button" id="mktQuickPdfEditBtn" style="display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:7px;border:0;background:#f59e0b;color:#0f172a;font-size:12px;font-weight:800;cursor:pointer;">✏️ Edit Proposal</button>
+        <a id="mktQuickPdfFullLink" href="#" target="_blank" style="padding:6px 12px;border-radius:7px;background:#0284c7;color:#fff;font-size:12px;font-weight:700;text-decoration:none;">↗ Open Full Tab / Print</a>
+        <button type="button" onclick="document.getElementById('mktQuickPdfModal').style.display='none'" style="padding:6px 12px;border-radius:7px;border:0;background:#334155;color:#fff;font-size:12px;font-weight:700;cursor:pointer;">✕ Close</button>
+      </div>
+    </div>
+    <iframe id="mktQuickPdfFrame" src="about:blank" style="flex:1;width:100%;border:0;background:#f1f5f9;"></iframe>
+  </div>
+</div>
+
 </body>
 </html>

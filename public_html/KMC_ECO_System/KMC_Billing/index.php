@@ -69,7 +69,8 @@ $byMonthBilled  = [];
 
 foreach ($billings as $b) {
     $adj = (float)($b['adjustment_amount'] ?? 0);
-    $net = max(0, (float)$b['total_fee'] + $adj);
+    $adv = (float)($b['advances_amount'] ?? 0);
+    $net = max(0, (float)$b['total_fee'] + $adj + $adv);
     $st  = (string)$b['payment_status'];
     $isUnbilled = in_array($st, ['Unbilled', 'Queued for Billing', ''], true);
 
@@ -411,7 +412,7 @@ try {
                   ?>
                     <tr><td colspan="5" style="text-align:center;color:var(--muted);padding:20px;">All queued engagements have been billed.</td></tr>
                   <?php else: foreach ($unbilledSlice as $u):
-                    $net = max(0, (float)$u['total_fee'] + (float)($u['adjustment_amount'] ?? 0));
+                    $net = max(0, (float)$u['total_fee'] + (float)($u['adjustment_amount'] ?? 0) + (float)($u['advances_amount'] ?? 0));
                   ?>
                     <tr>
                       <td><b><?= ops_e($u['soa_no']) ?></b><div style="font-size:11px;color:var(--muted);"><?= ops_e($u['ref_no']) ?></div></td>
@@ -548,12 +549,10 @@ try {
                       <div style="display:flex;gap:5px;flex-wrap:wrap;">
                         <?php if ($isUnb): ?>
                           <button type="button" class="btn btn-primary btn-sm" onclick='openIssueSoaModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>🧾 Issue SOA</button>
-                          <button type="button" class="btn btn-ghost btn-sm" onclick='openAdvanceModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>+ Advances</button>
                         <?php else: ?>
                           <?php if ((float)$b['amount_paid'] <= 0): ?>
                             <button type="button" class="btn btn-ghost btn-sm" onclick='openIssueSoaModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>Edit SOA</button>
                           <?php endif; ?>
-                          <button type="button" class="btn btn-ghost btn-sm" onclick='openAdvanceModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>+ Advances</button>
                           <button type="button" class="btn btn-sky btn-sm" onclick='openEmailSoaModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'><?= !empty($b['soa_sent_at']) ? '✉ Resend' : '✉ Email' ?></button>
                           <a class="btn btn-ghost btn-sm" target="_blank" href="../KMC_Operations/soa_print.php?id=<?= (int)$b['id'] ?>">🖨 Print</a>
                           <button type="button" class="btn btn-ghost btn-sm" onclick='openAdjustModal(<?= json_encode($b, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>⚖ Adjust</button>
@@ -782,6 +781,7 @@ try {
       <div class="modal-bd">
         <input type="hidden" name="billing_id" id="issBillId">
         <input type="hidden" id="issLabel">
+        <input type="hidden" name="advances_json" id="issAdvancesJson" value="[]">
 
         <!-- Live SOA Summary Strip -->
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:14px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;">
@@ -814,43 +814,30 @@ try {
           <input type="text" id="issTermsCustom" placeholder="Enter custom payment terms..." oninput="document.getElementById('issTerms').value=this.value" style="display:none;margin-top:6px;">
           <input type="hidden" name="payment_terms" id="issTerms" value="50% DP / 50% Upon Delivery">
         </div>
+        <!-- Multiple Client Advances Block (100% Full Payment) -->
         <div style="background:#f0fdfa;border:1px solid #99f6e4;border-radius:10px;padding:10px 12px;margin-top:10px;">
-          <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:800;color:#0f766e;cursor:pointer;margin:0;">
-            <input type="checkbox" id="issToggleAdv" onchange="document.getElementById('issAdvFields').style.display=this.checked?'block':'none';if(!this.checked){document.getElementById('issAdvAmt').value='';updateIssLiveSummary();}" style="width:auto;">
-            <span>💳 Add Client Advances / Out-of-Pocket Reimbursements (100% Full Payment)</span>
-          </label>
-          <div id="issAdvFields" style="display:none;margin-top:10px;padding-top:10px;border-top:1px dashed #5eead4;">
-          <div class="fg-row">
-            <div class="fg" style="margin-bottom:8px;">
-              <label>Advances Amount (PHP)</label>
-              <input type="number" step="0.01" min="0" name="advances_amount" id="issAdvAmt" placeholder="0.00" oninput="updateIssLiveSummary()">
-            </div>
-            <div class="fg" style="margin-bottom:8px;">
-              <label>Advance Category</label>
-              <select name="advances_category" id="issAdvCat">
-                <option value="Government / BIR / SEC Fee">Government / BIR / SEC Fee</option>
-                <option value="LGU / Mayor's Permit Fee">LGU / Mayor's Permit Fee</option>
-                <option value="Notarial / Legal Fee">Notarial / Legal Fee</option>
-                <option value="Courier / Printing / Supplies">Courier / Printing / Supplies</option>
-                <option value="Other Reimbursable Advance">Other Reimbursable Advance</option>
-              </select>
-            </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span style="font-size:12.5px;font-weight:800;color:#0f766e;">💳 Client Advances / Reimbursements (Optional — Multiple, 100% Full Payment)</span>
+            <button type="button" class="btn btn-sm" style="background:#0d9488;color:#fff;" onclick="addIssAdvanceRow()">+ Add Advance</button>
           </div>
-          <div class="fg-row">
-            <div class="fg" style="margin-bottom:0;"><label>Particulars / Breakdown</label><input type="text" name="advances_note" id="issAdvNote" placeholder="e.g. SEC filing fee + notarization"></div>
-            <div class="fg" style="margin-bottom:0;"><label>Receipt / Voucher Ref (Optional)</label><input type="text" name="advances_receipt_ref" id="issAdvRef" placeholder="e.g. OR-12345"></div>
-          </div>
-          </div>
+          <div id="issAdvList" style="display:flex;flex-direction:column;gap:7px;margin-top:8px;"></div>
         </div>
+
         <div style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;padding:10px 12px;margin-top:10px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
             <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;color:#0369a1;cursor:pointer;margin:0;">
-              <input type="checkbox" name="also_email" id="issAlsoEmail" value="1" onchange="toggleIssEmailFields()" style="width:auto;">
-              <span>✉️ Also email SOA to client immediately upon issuing</span>
+              <input type="checkbox" name="also_email" id="issAlsoEmail" value="1" checked onchange="toggleIssEmailFields()" style="width:auto;">
+              <span>✉️ Email SOA to client immediately upon issuing (Default Enabled)</span>
             </label>
             <button type="button" onclick="closeModal('issueSoaModal');openModal('billEmailSettingsModal');" style="background:none;border:none;color:#1d4ed8;font-size:11px;font-weight:700;cursor:pointer;padding:0;">⚙ Edit Defaults</button>
           </div>
-          <div id="issEmailFields" style="display:none;margin-top:10px;">
+          <div id="issEmailFields" style="display:block;margin-top:10px;">
+            <div style="margin-bottom:8px;">
+              <label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;color:#1e3a8a;cursor:pointer;margin:0;">
+                <input type="checkbox" name="attach_proposal" id="issAttachProposal" value="1" checked style="width:auto;">
+                <span>📎 Include Official Proposal &amp; Advances Breakdown in Email (Default)</span>
+              </label>
+            </div>
             <div class="fg" style="margin-bottom:8px;"><label>Client Email (To) *</label><input type="email" name="to_email" id="issToEmail" placeholder="client@company.com"></div>
             <div class="fg" style="margin-bottom:8px;"><label>CC Email(s) <span style="font-weight:500;color:#64748b;">(optional, comma-separated)</span></label><input type="text" name="cc_emails" id="issCcEmails" placeholder="e.g. billing@company.com"></div>
             <div class="fg" style="margin-bottom:8px;"><label>Email Subject</label><input type="text" name="email_subject" id="issEmailSubj"></div>
@@ -1200,10 +1187,48 @@ function toggleIssEmailFields() {
   if (on) refreshIssGeneratedEmail();
 }
 
+function addIssAdvanceRow() {
+  const list = document.getElementById('issAdvList');
+  if (!list) return;
+  const div = document.createElement('div');
+  div.className = 'iss-adv-row';
+  div.style.cssText = 'display:grid;grid-template-columns:1.1fr 1.3fr 0.8fr 0.75fr auto;gap:6px;align-items:center;background:#fff;border:1px solid #99f6e4;border-radius:7px;padding:6px 8px;';
+  div.innerHTML = `
+    <select class="ia-cat" onchange="updateIssLiveSummary()" style="padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;">
+      <option value="Government / BIR / SEC Fee">Gov / BIR / SEC</option>
+      <option value="LGU / Mayor's Permit Fee">LGU / Permit</option>
+      <option value="Notarial / Legal Fee">Notarial / Legal</option>
+      <option value="Transportation / Messenger">Transportation</option>
+      <option value="Courier / Printing / Supplies">Courier / Print</option>
+      <option value="Other Reimbursable Advance">Other Advance</option>
+    </select>
+    <input type="text" class="ia-desc" placeholder="Particulars..." oninput="updateIssLiveSummary()" style="padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;">
+    <input type="text" class="ia-ref" placeholder="Ref / OR" oninput="updateIssLiveSummary()" style="padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;">
+    <input type="number" step="0.01" min="0" class="ia-amt" placeholder="0.00" oninput="updateIssLiveSummary()" style="padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;font-weight:700;text-align:right;">
+    <button type="button" onclick="this.closest('.iss-adv-row').remove();updateIssLiveSummary();" style="border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;border-radius:6px;padding:5px 8px;font-weight:800;cursor:pointer;">✕</button>
+  `;
+  list.appendChild(div);
+  updateIssLiveSummary();
+}
 function updateIssLiveSummary() {
   const fee = parseFloat(document.getElementById('issFee')?.value || '0') || 0;
   const existingAdv = Number(activeIssRow?.advances_amount || 0);
-  const newAdv = parseFloat(document.getElementById('issAdvAmt')?.value || '0') || 0;
+  const arr = [];
+  let newAdv = 0;
+  document.querySelectorAll('#issAdvList .iss-adv-row').forEach(r => {
+    const a = parseFloat(r.querySelector('.ia-amt')?.value || '0') || 0;
+    if (a > 0) {
+      arr.push({
+        category: r.querySelector('.ia-cat')?.value || 'Client Advance',
+        description: (r.querySelector('.ia-desc')?.value || '').trim() || (r.querySelector('.ia-cat')?.value || 'Client Advance'),
+        receipt_ref: (r.querySelector('.ia-ref')?.value || '').trim(),
+        amount: a
+      });
+      newAdv += a;
+    }
+  });
+  const hid = document.getElementById('issAdvancesJson');
+  if (hid) hid.value = JSON.stringify(arr);
   const totAdv = existingAdv + newAdv;
   const fmt = v => '₱' + Number(v || 0).toLocaleString('en-PH', {minimumFractionDigits:2, maximumFractionDigits:2});
   const elF = document.getElementById('issSumFee');
@@ -1220,17 +1245,17 @@ function openIssueSoaModal(b) {
   const subEl = document.getElementById('issSubClient');
   if (subEl) subEl.textContent = b.client_name + ' · ' + b.soa_no + ' (' + (b.service_line || '') + ')';
   document.getElementById('issFee').value = Number(b.total_fee || 0) > 0 ? Number(b.total_fee).toFixed(2) : '';
-  const advChk = document.getElementById('issToggleAdv');
-  if (advChk) advChk.checked = false;
-  const advBox = document.getElementById('issAdvFields');
-  if (advBox) advBox.style.display = 'none';
-  const advAmt = document.getElementById('issAdvAmt');
-  if (advAmt) advAmt.value = '';
+  const advList = document.getElementById('issAdvList');
+  if (advList) advList.innerHTML = '';
+  const hidAdv = document.getElementById('issAdvancesJson');
+  if (hidAdv) hidAdv.value = '[]';
   updateIssLiveSummary();
   document.getElementById('issDue').value = b.due_date || new Date(Date.now() + 7*86400000).toISOString().slice(0,10);
   setTermsValue('issTermsSel', 'issTerms', 'issTermsCustom', b.payment_terms || defaultTermsForFreq(b.eng_freq));
   const chk = document.getElementById('issAlsoEmail');
-  if (chk) chk.checked = false;
+  if (chk) chk.checked = true;
+  const attChk = document.getElementById('issAttachProposal');
+  if (attChk) attChk.checked = true;
   document.getElementById('issToEmail').value = b.soa_sent_to || b.contact_email || '';
   document.getElementById('issCcEmails').value = BILL_EMAIL_DEFAULTS.default_cc || '';
   refreshIssGeneratedEmail();
@@ -1244,7 +1269,7 @@ function openEmailSoaModal(b) {
   document.getElementById('emCc').value = BILL_EMAIL_DEFAULTS.default_cc || '';
   const dueVal = b.due_date || new Date(Date.now() + 7*86400000).toISOString().slice(0,10);
   const termsVal = b.payment_terms || defaultTermsForFreq(b.eng_freq);
-  const netAmt = Math.max(0, Number(b.total_fee || 0) + Number(b.adjustment_amount || 0));
+  const netAmt = Math.max(0, Number(b.total_fee || 0) + Number(b.adjustment_amount || 0) + Number(b.advances_amount || 0));
   const vars = {
     soa_no: b.soa_no || '',
     client_name: b.client_name || '',

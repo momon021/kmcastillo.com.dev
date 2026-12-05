@@ -179,6 +179,8 @@ try {
             . '<div style="padding:20px 24px;color:#0f172a;font-size:13.5px;line-height:1.55;">'
             . '<p>Dear <b>' . ops_e($b['client_name']) . '</b>,</p>'
             . ($note !== '' ? '<p style="background:#eff6ff;border-left:3px solid #1d4ed8;padding:10px 12px;border-radius:8px;color:#1e3a8a;">' . nl2br(ops_e($note)) . '</p>' : '<p>Please find below your Statement of Account for your engaged service (<b>' . ops_e($b['service_line']) . '</b> — Ref: ' . ops_e($b['ref_no']) . '):</p>')
+            . ($adv > 0.005 ? '<div style="background:#f0fdfa;border:1px solid #99f6e4;border-radius:8px;padding:10px 12px;margin:10px 0;font-size:12.5px;color:#0f766e;"><b>Client Advances (100% Full Payment):</b> PHP ' . number_format($adv, 2) . (!empty($b['advances_note']) ? '<br><span style="color:#334155;">' . ops_e((string)$b['advances_note']) . '</span>' : '') . '</div>' : '')
+            . (!empty($_POST['attach_proposal']) && !empty($b['ref_no']) ? '<p style="font-size:12px;color:#1d4ed8;"><b>Attached / Linked Proposal Reference:</b> ' . ops_e((string)$b['ref_no']) . ' — ' . ops_e((string)$b['description']) . '</p>' : '')
             . '<table style="width:100%;border-collapse:collapse;margin:14px 0;font-size:13px;">'
             . '<tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;"><b>Description</b></td><td style="padding:8px;border:1px solid #e2e8f0;">' . ops_e($b['description']) . '</td></tr>'
             . '<tr><td style="padding:8px;border:1px solid #e2e8f0;background:#f8fafc;"><b>Total Professional Fee</b></td><td style="padding:8px;border:1px solid #e2e8f0;"><b>₱' . number_format($total, 2) . '</b></td></tr>'
@@ -259,25 +261,47 @@ try {
         $pdo->prepare('UPDATE ops_engagements SET contract_fee=?, billing_status=? WHERE id=?')
             ->execute([$newFee, $newStatus, (int)$b['engagement_id']]);
 
-        // Optional Client Advances / Reimbursements added on top of Service Fee during SOA issuance
-        $advAmt = max(0, round((float)($_POST['advances_amount'] ?? 0), 2));
-        if ($advAmt > 0) {
-            $advCat  = trim((string)($_POST['advances_category'] ?? 'Government / BIR / SEC Fee')) ?: 'Government / BIR / SEC Fee';
-            $advDesc = trim((string)($_POST['advances_note'] ?? '')) ?: 'Client Out-of-Pocket Advances / Reimbursements';
-            $advRef  = trim((string)($_POST['advances_receipt_ref'] ?? ''));
-            $pdo->prepare("
+        // Optional Multiple Client Advances / Reimbursements added on top of Service Fee during SOA issuance
+        $advListIn = [];
+        $rawAdvJson = trim((string)($_POST['advances_json'] ?? ''));
+        if ($rawAdvJson !== '') {
+            $decAdv = json_decode($rawAdvJson, true);
+            if (is_array($decAdv)) $advListIn = $decAdv;
+        }
+        $singleAdvAmt = max(0, round((float)($_POST['advances_amount'] ?? 0), 2));
+        if (empty($advListIn) && $singleAdvAmt > 0) {
+            $advListIn[] = [
+                'category'    => trim((string)($_POST['advances_category'] ?? 'Government / BIR / SEC Fee')) ?: 'Government / BIR / SEC Fee',
+                'description' => trim((string)($_POST['advances_note'] ?? '')) ?: 'Client Out-of-Pocket Advances / Reimbursements',
+                'amount'      => $singleAdvAmt,
+                'receipt_ref' => trim((string)($_POST['advances_receipt_ref'] ?? '')),
+            ];
+        }
+        $addedAdvSum = 0.0;
+        if (!empty($advListIn)) {
+            $insAdv = $pdo->prepare("
                 INSERT INTO billing_advances (billing_id, engagement_id, client_id, category, description, amount, receipt_ref, status, added_by, added_by_name)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'Pending Validation', ?, ?)
-            ")->execute([$billId, (int)$b['engagement_id'], (int)$b['client_id'], $advCat, $advDesc, $advAmt, $advRef, (int)$me['id'], (string)$me['full_name']]);
-
-            $sumAdv = (float)$pdo->query("SELECT COALESCE(SUM(amount), 0) FROM billing_advances WHERE billing_id = {$billId} AND status <> 'Disputed'")->fetchColumn();
-            $advRows = $pdo->query("SELECT category, description, amount FROM billing_advances WHERE billing_id = {$billId} AND status <> 'Disputed' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
-            $advNoteStr = implode(' | ', array_map(fn($x) => $x['description'] . ' (₱' . number_format((float)$x['amount'], 2) . ')', $advRows));
-            $pdo->prepare('UPDATE ops_billing_ledger SET advances_amount=?, advances_note=? WHERE id=?')
-                ->execute([$sumAdv, $advNoteStr, $billId]);
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'Validated', ?, ?)
+            ");
+            foreach ($advListIn as $av) {
+                $aAmt = max(0, round((float)($av['amount'] ?? 0), 2));
+                if ($aAmt <= 0) continue;
+                $aCat  = trim((string)($av['category'] ?? 'Government / BIR / SEC Fee')) ?: 'Government / BIR / SEC Fee';
+                $aDesc = trim((string)($av['description'] ?? '')) ?: $aCat;
+                $aRef  = trim((string)($av['receipt_ref'] ?? ''));
+                $insAdv->execute([$billId, (int)$b['engagement_id'], (int)$b['client_id'], $aCat, $aDesc, $aAmt, $aRef, (int)$me['id'], (string)$me['full_name']]);
+                $addedAdvSum += $aAmt;
+            }
+            if ($addedAdvSum > 0) {
+                $sumAdv = (float)$pdo->query("SELECT COALESCE(SUM(amount), 0) FROM billing_advances WHERE billing_id = {$billId} AND status <> 'Disputed'")->fetchColumn();
+                $advRows = $pdo->query("SELECT category, description, amount FROM billing_advances WHERE billing_id = {$billId} AND status <> 'Disputed' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+                $advNoteStr = implode(' | ', array_map(fn($x) => $x['description'] . ' (₱' . number_format((float)$x['amount'], 2) . ')', $advRows));
+                $pdo->prepare('UPDATE ops_billing_ledger SET advances_amount=?, advances_note=? WHERE id=?')
+                    ->execute([$sumAdv, $advNoteStr, $billId]);
+            }
         }
 
-        ops_log($pdo, $me, 'SOA Issued', "Issued/Updated {$b['soa_no']} (Fee: PHP " . number_format($newFee, 2) . ($advAmt > 0 ? ", Advances: PHP " . number_format($advAmt, 2) : '') . ", Terms: {$terms}, Due: {$due}).", (int)$b['client_id'], (int)$b['engagement_id']);
+        ops_log($pdo, $me, 'SOA Issued', "Issued/Updated {$b['soa_no']} (Fee: PHP " . number_format($newFee, 2) . ($addedAdvSum > 0 ? ", Advances: PHP " . number_format($addedAdvSum, 2) : '') . ", Terms: {$terms}, Due: {$due}).", (int)$b['client_id'], (int)$b['engagement_id']);
 
         if ($alsoEmail) {
             $emailMsg = $dispatchSoaEmail($billId, $toEmail, $ccEmails, $emailSubj, $terms, $due, $emailNote);

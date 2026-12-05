@@ -230,6 +230,23 @@ try {
             }
         }
 
+        // KEY CONTROL: Service Delivery Stage Transitions require BOTH Assigned Specialist AND QA Reviewer / Team Leader
+        // and require handing off / assigning to another person before moving to the next Service Delivery step.
+        $oldStageNo = (int)$eng['stage_no'];
+        if ($finalStage >= 8 && $finalStage !== $oldStageNo) {
+            if (empty($newAssignee) || empty($newQa)) {
+                ops_json_err('Assignment Required: Before moving to the next Service Delivery step (Onboarding / Execution / QA / Delivery), BOTH an Assigned Specialist and a QA Reviewer / Team Leader must be assigned.', 422);
+            }
+            if ($oldStageNo >= 8 && $finalStage > $oldStageNo && $finalStage <= 11) {
+                $oldAssignee = (int)($eng['assigned_user_id'] ?? 0);
+                if ($finalStage === 10 && (int)$newQa === (int)$newAssignee) {
+                    ops_json_err('Quality Review Handoff Required: Please assign a different QA Reviewer / Team Leader (not the same person as the Specialist) before moving to Quality Review.', 422);
+                } elseif ($finalStage !== 10 && $oldAssignee > 0 && (int)$newAssignee === $oldAssignee) {
+                    ops_json_err('Step Handoff Required: Please assign this ticket to the next responsible person before moving it to the next Service Delivery step.', 422);
+                }
+            }
+        }
+
         $pdo->prepare("
             UPDATE ops_engagements
             SET service_line = ?, assigned_user_id = ?, qa_reviewer_user_id = ?, stage_no = ?, priority_tag = ?
@@ -1356,8 +1373,17 @@ try {
                 ops_notify($pdo, [$nextAssignedId], "👤 Assigned for Next Step: {$eng['ref_no']}", "{$me['full_name']} assigned '{$eng['title']}' ({$eng['service_line']}) to you for Stage {$targetStage}.", 'view-dept-' . strtolower(explode(' ', (string)$eng['service_line'])[0]));
             }
         }
-        if ($targetStage >= 8 && $targetStage <= 11 && empty($eng['assigned_user_id'])) {
-            ops_json_err('Assignment Required: Please assign this ticket to a team member first before moving to the next Service Delivery step.', 422);
+        if ($targetStage >= 8 && $targetStage <= 11) {
+            if (empty($eng['assigned_user_id']) || empty($eng['qa_reviewer_user_id'])) {
+                ops_json_err('Assignment Required: Please assign BOTH an Assigned Specialist and a QA Reviewer / Team Leader first before moving to the next Service Delivery step.', 422);
+            }
+            if ((int)$eng['stage_no'] >= 8 && $targetStage > (int)$eng['stage_no']) {
+                if ($targetStage === 10 && (int)$eng['qa_reviewer_user_id'] === (int)$eng['assigned_user_id']) {
+                    ops_json_err('Quality Review Handoff Required: QA Reviewer / Team Leader must be a different person from the Assigned Specialist.', 422);
+                } elseif ($targetStage !== 10 && $nextAssignedId <= 0) {
+                    ops_json_err('Step Handoff Required: Open Ticket 360° and assign this ticket to the next responsible person before moving to the next step.', 422);
+                }
+            }
         }
 
         $pdo->prepare('UPDATE ops_engagements SET stage_no = ? WHERE id = ?')->execute([$targetStage, $id]);

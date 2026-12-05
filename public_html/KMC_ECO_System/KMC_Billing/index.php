@@ -1172,16 +1172,41 @@ function applyBillEmailTpl(tpl, vars) {
 
 function refreshIssGeneratedEmail() {
   if (!activeIssRow) return;
-  const amtNum = Number(document.getElementById('issFee').value || activeIssRow.total_fee || 0);
+  const feeNum = Number(document.getElementById('issFee').value || activeIssRow.total_fee || 0);
+  const exItems = BILL_ADVANCES_MAP[String(activeIssRow.id)] || [];
+  let newAdvs = [];
+  try { newAdvs = JSON.parse(document.getElementById('issAdvancesJson')?.value || '[]') || []; } catch (e) {}
+  const allAdvs = [...exItems, ...newAdvs];
+  let advTot = allAdvs.reduce((s, a) => s + (Number(a.amount || 0)), 0);
+  if (advTot <= 0 && Number(activeIssRow.advances_amount || 0) > 0) advTot = Number(activeIssRow.advances_amount || 0);
+  const adjNum = Number(activeIssRow.adjustment_amount || 0);
+  const grandTot = Math.max(0, feeNum + adjNum + advTot);
+  const fmtPhp = v => 'PHP ' + Number(v || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
   const vars = {
     soa_no: activeIssRow.soa_no || '',
     client_name: activeIssRow.client_name || '',
-    amount: amtNum.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    amount: grandTot.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
     due_date: document.getElementById('issDue').value || activeIssRow.due_date || '',
     terms: document.getElementById('issTerms').value || activeIssRow.payment_terms || '50% DP / 50% Upon Delivery',
   };
+  let bodyTxt = applyBillEmailTpl(BILL_EMAIL_DEFAULTS.default_message, vars);
+  let breakdown = `\n\nBILLING BREAKDOWN (${vars.soa_no}):\n- Professional / Service Fee: ${fmtPhp(feeNum)}`;
+  if (advTot > 0.005) {
+    breakdown += `\n- Client Advances / Reimbursements (100% Full Payment): ${fmtPhp(advTot)}`;
+    allAdvs.forEach(a => {
+      if (Number(a.amount || 0) > 0) {
+        breakdown += `\n   • ${a.category || 'Advance'} — ${a.description || a.category || 'Reimbursable'}: ${fmtPhp(a.amount)}`;
+      }
+    });
+  }
+  if (Math.abs(adjNum) > 0.005) {
+    breakdown += `\n- Approved Adjustment: ${adjNum < 0 ? '-' : '+'}${fmtPhp(Math.abs(adjNum))}`;
+  }
+  breakdown += `\nTOTAL AMOUNT DUE: ${fmtPhp(grandTot)}`;
+
   document.getElementById('issEmailSubj').value = applyBillEmailTpl(BILL_EMAIL_DEFAULTS.default_subject, vars);
-  document.getElementById('issEmailBody').value = applyBillEmailTpl(BILL_EMAIL_DEFAULTS.default_message, vars);
+  document.getElementById('issEmailBody').value = bodyTxt + breakdown;
 }
 
 function toggleIssEmailFields() {
@@ -1246,6 +1271,9 @@ function updateIssLiveSummary() {
   if (elF) elF.textContent = fmt(fee);
   if (elA) elA.textContent = fmt(totAdv);
   if (elT) elT.textContent = fmt(fee + totAdv);
+  if (activeIssRow && document.getElementById('issAlsoEmail')?.checked) {
+    refreshIssGeneratedEmail();
+  }
 }
 const BILL_ADVANCES_MAP = <?= json_encode($billAdvancesMap, JSON_UNESCAPED_UNICODE) ?>;
 function openIssueSoaModal(b) {
@@ -1294,7 +1322,11 @@ function openEmailSoaModal(b) {
   document.getElementById('emCc').value = BILL_EMAIL_DEFAULTS.default_cc || '';
   const dueVal = b.due_date || new Date(Date.now() + 7*86400000).toISOString().slice(0,10);
   const termsVal = b.payment_terms || defaultTermsForFreq(b.eng_freq);
-  const netAmt = Math.max(0, Number(b.total_fee || 0) + Number(b.adjustment_amount || 0) + Number(b.advances_amount || 0));
+  const feeVal = Number(b.total_fee || 0);
+  const adjVal = Number(b.adjustment_amount || 0);
+  const advVal = Number(b.advances_amount || 0);
+  const netAmt = Math.max(0, feeVal + adjVal + advVal);
+  const fmtPhp = v => 'PHP ' + Number(v || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const vars = {
     soa_no: b.soa_no || '',
     client_name: b.client_name || '',
@@ -1302,10 +1334,20 @@ function openEmailSoaModal(b) {
     due_date: dueVal,
     terms: termsVal,
   };
+  let emBd = applyBillEmailTpl(BILL_EMAIL_DEFAULTS.default_message, vars);
+  emBd += `\n\nBILLING BREAKDOWN (${vars.soa_no}):\n- Professional / Service Fee: ${fmtPhp(feeVal)}`;
+  if (advVal > 0.005) {
+    emBd += `\n- Client Advances / Reimbursements (100% Full Payment): ${fmtPhp(advVal)}`;
+    (BILL_ADVANCES_MAP[String(b.id)] || []).forEach(a => {
+      if (Number(a.amount || 0) > 0) emBd += `\n   • ${a.category || 'Advance'} — ${a.description || a.category || 'Reimbursable'}: ${fmtPhp(a.amount)}`;
+    });
+  }
+  if (Math.abs(adjVal) > 0.005) emBd += `\n- Approved Adjustment: ${adjVal < 0 ? '-' : '+'}${fmtPhp(Math.abs(adjVal))}`;
+  emBd += `\nTOTAL AMOUNT DUE: ${fmtPhp(netAmt)}`;
   document.getElementById('emSubj').value = applyBillEmailTpl(BILL_EMAIL_DEFAULTS.default_subject, vars);
   setTermsValue('emTermsSel', 'emTerms', 'emTermsCustom', termsVal);
   document.getElementById('emDue').value = dueVal;
-  document.getElementById('emNote').value = applyBillEmailTpl(BILL_EMAIL_DEFAULTS.default_message, vars);
+  document.getElementById('emNote').value = emBd;
   openModal('emailSoaModal');
 }
 

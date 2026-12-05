@@ -1649,6 +1649,59 @@ function render_dept_workspace(string $deptName, string $viewId, string $subtitl
         <div class="ops-field"><label>Status</label><select name="status"><option>Active</option><option>Onboarding</option><option>Needs Review</option><option>Inactive</option></select></div>
         <div class="ops-field"><label>Registered Address</label><input type="text" name="address"></div>
         <div class="ops-field full"><label>Notes / Special Instructions</label><textarea name="notes" rows="2"></textarea></div>
+
+        <!-- Cross-App Auto-Link Section (Shown on Add New Client) -->
+        <div class="ops-field full" id="clientInitServiceWrap" style="margin-top:6px;padding:12px 14px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:0;color:#0369a1;font-weight:800;font-size:12.5px;">
+            <input type="checkbox" id="chkCreateInitEng" name="create_initial_engagement" value="1" checked onchange="toggleClientInitServiceFields()" style="width:auto;margin:0;">
+            <span>🔗 Also Create Initial Service &amp; Route to Billing / Collection / Operations (Auto-syncs to Marketing too)</span>
+          </label>
+          <div style="font-size:11px;color:#475569;margin-top:4px;">Uncheck if you only want to save the client profile (client will still auto-sync to Marketing's Client Database &amp; Proposal Picker).</div>
+          <div id="clientInitServiceFields" class="ops-form-grid" style="margin-top:10px;padding-top:10px;border-top:1px dashed #7dd3fc;">
+            <div class="ops-field">
+              <label>Service Line *</label>
+              <select name="init_service_line">
+                <option value="Monthly">Monthly (Bookkeeping &amp; Tax)</option>
+                <option value="Audit">Audit</option>
+                <option value="Tax Department">Tax Department</option>
+                <option value="SEC">SEC</option>
+                <option value="BIR LOA">BIR LOA</option>
+              </select>
+            </div>
+            <div class="ops-field">
+              <label>Engagement / Service Title</label>
+              <input type="text" name="init_service_title" placeholder="Auto-filled from Service Line if blank">
+            </div>
+            <div class="ops-field">
+              <label>Engagement Type</label>
+              <select name="init_engagement_type">
+                <option value="Monthly Retainer">Monthly Retainer</option>
+                <option value="Special Project">Special Project</option>
+              </select>
+            </div>
+            <div class="ops-field">
+              <label>Billing Schedule Frequency</label>
+              <select name="init_billing_frequency">
+                <option value="Monthly">Monthly (Recurring)</option>
+                <option value="Quarterly">Quarterly (Recurring)</option>
+                <option value="Semi-Annual">Semi-Annual (Recurring)</option>
+                <option value="Annual">Annual (Recurring)</option>
+                <option value="One-Time">One-Time</option>
+              </select>
+            </div>
+            <div class="ops-field">
+              <label>Initial Contract / Service Fee (₱)</label>
+              <input type="number" step="0.01" min="0" name="init_contract_fee" placeholder="Uses Standard Retainer if 0/blank">
+            </div>
+            <div class="ops-field">
+              <label>Route Starting Stage</label>
+              <select name="init_stage_no">
+                <option value="6">Stage 6 — Billing &amp; SOA Queue (Standard)</option>
+                <option value="8">Stage 8 — Direct to Operations Onboarding (Existing Active)</option>
+              </select>
+            </div>
+          </div>
+        </div>
       </div>
       <div class="ops-modal-foot"><button type="button" class="ops-btn ops-btn-sec" onclick="closeOpsModal('clientModal')">Cancel</button><button type="submit" class="ops-btn ops-btn-primary">Save Client</button></div>
     </form>

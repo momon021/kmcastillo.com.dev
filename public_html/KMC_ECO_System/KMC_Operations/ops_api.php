@@ -513,45 +513,121 @@ try {
             ");
             $upd->execute([$code, $name, $tradeName, $tin, $rdo, $bType, $vatStatus, $secNo, $cPerson, $cEmail, $cPhone, $addr, $drive, $gc, $terms, $retainer, $tlId, $status, $dateAcq, $notes, $id]);
 
-            // Bidirectional One Client Database sync back to Marketing store if client exists there
-            try {
-                $mktFile = dirname(__DIR__) . '/shared/marketing_module_store.json';
-                if (is_file($mktFile) && is_writable($mktFile)) {
-                    $mktStore = json_decode((string)file_get_contents($mktFile), true);
-                    if (is_array($mktStore) && !empty($mktStore['clients']) && is_array($mktStore['clients'])) {
-                        $oldN = strtolower(trim((string)($oldRow['name'] ?? '')));
-                        $oldC = strtolower(trim((string)($oldRow['client_code'] ?? '')));
-                        $newN = strtolower(trim($name));
-                        $newC = strtolower(trim($code));
-                        $mktChanged = false;
+            // Bidirectional One Client Database sync helper -> Marketing (MySQL kmc_state_store + JSON) & HRIS
+            $syncClientEverywhere = function (array $cli, string $oldN = '', string $oldC = '') use ($pdo, $me): void {
+                // 1. Sync to Marketing (kmc_state_store['marketing_module_v2'] + shared/marketing_module_store.json)
+                try {
+                    $mktFile = dirname(__DIR__) . '/shared/marketing_module_store.json';
+                    $mktStore = null;
+                    try {
+                        $stM = $pdo->prepare("SELECT payload FROM kmc_state_store WHERE store_key = 'marketing_module_v2' LIMIT 1");
+                        $stM->execute();
+                        $rawDb = $stM->fetchColumn();
+                        if (is_string($rawDb) && $rawDb !== '') {
+                            $dec = json_decode($rawDb, true);
+                            if (is_array($dec) && isset($dec['clients']) && is_array($dec['clients'])) {
+                                $mktStore = $dec;
+                            }
+                        }
+                    } catch (Throwable $e) {}
+                    if (!$mktStore && is_file($mktFile)) {
+                        $dec = json_decode((string)@file_get_contents($mktFile), true);
+                        if (is_array($dec) && isset($dec['clients']) && is_array($dec['clients'])) {
+                            $mktStore = $dec;
+                        }
+                    }
+                    if (is_array($mktStore)) {
+                        $newN = strtolower(trim((string)$cli['name']));
+                        $newC = strtolower(trim((string)$cli['client_code']));
+                        $oldNLow = strtolower(trim($oldN));
+                        $oldCLow = strtolower(trim($oldC));
+                        $matched = false;
                         foreach ($mktStore['clients'] as &$mc) {
                             $mcId = strtolower(trim((string)($mc['id'] ?? '')));
                             $mcNm = strtolower(trim((string)($mc['company_name'] ?? '')));
-                            if (($mcId !== '' && ($mcId === $oldC || $mcId === $newC)) || ($mcNm !== '' && ($mcNm === $oldN || $mcNm === $newN))) {
-                                $mc['company_name']   = $name;
-                                $mc['trade_name']     = $tradeName;
-                                $mc['tin']            = $tin;
-                                $mc['rdo']            = $rdo;
-                                $mc['business_type']  = $bType;
-                                $mc['vat_status']     = $vatStatus;
-                                $mc['contact_person'] = $cPerson;
-                                $mc['email']          = $cEmail;
-                                $mc['phone']          = $cPhone;
-                                $mc['address']        = $addr;
-                                $mktChanged = true;
+                            if (($mcId !== '' && ($mcId === $oldCLow || $mcId === $newC)) || ($mcNm !== '' && ($mcNm === $oldNLow || $mcNm === $newN))) {
+                                $mc['company_name']   = $cli['name'];
+                                $mc['trade_name']     = $cli['trade_name'];
+                                $mc['tin']            = $cli['tin'] ?: '000-000-000-000';
+                                $mc['rdo']            = $cli['rdo_code'];
+                                $mc['business_type']  = $cli['business_type'];
+                                $mc['vat_status']     = $cli['vat_status'];
+                                $mc['contact_person'] = $cli['contact_person'] ?: $cli['name'];
+                                $mc['email']          = $cli['contact_email'];
+                                $mc['phone']          = $cli['contact_phone'];
+                                $mc['address']        = $cli['address'];
+                                $matched = true;
                                 break;
                             }
                         }
                         unset($mc);
-                        if ($mktChanged) {
-                            @file_put_contents($mktFile, json_encode($mktStore, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), LOCK_EX);
+                        if (!$matched) {
+                            $cTypeMap = [
+                                'Audit'          => 'Audit Contract',
+                                'Tax Department' => 'Tax Department Proposal',
+                                'SEC'            => 'SEC Proposal',
+                                'BIR LOA'        => 'Tax Department Proposal',
+                                'Monthly'        => 'Monthly Retainers Contract',
+                            ];
+                            $svcLineKey = (string)($cli['init_service_line'] ?? 'Monthly');
+                            array_unshift($mktStore['clients'], [
+                                'id'                  => (string)$cli['client_code'],
+                                'company_name'        => (string)$cli['name'],
+                                'trade_name'          => (string)$cli['trade_name'],
+                                'tin'                 => (string)($cli['tin'] ?: '000-000-000-000'),
+                                'rdo'                 => (string)$cli['rdo_code'],
+                                'business_type'       => (string)$cli['business_type'],
+                                'vat_status'          => (string)$cli['vat_status'],
+                                'source'              => 'Client Portfolio (Direct)',
+                                'contract_type'       => $cTypeMap[$svcLineKey] ?? 'Monthly Retainers Contract',
+                                'assigned_specialist' => (string)($me['full_name'] ?? 'Operations'),
+                                'contact_person'      => (string)($cli['contact_person'] ?: $cli['name']),
+                                'email'               => (string)$cli['contact_email'],
+                                'phone'               => (string)$cli['contact_phone'],
+                                'address'             => (string)$cli['address'],
+                                'cor_file'            => '',
+                                'other_docs'          => '',
+                                'inquiry_status'      => 'Qualified',
+                                'encoded_by'          => (string)($me['full_name'] ?? 'Operations'),
+                                'created_at'          => date('Y-m-d'),
+                            ]);
+                        }
+                        $jsonOut = json_encode($mktStore, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                        if (is_string($jsonOut)) {
+                            @file_put_contents($mktFile, $jsonOut, LOCK_EX);
+                            try {
+                                $stUp = $pdo->prepare("INSERT INTO kmc_state_store (store_key, payload) VALUES ('marketing_module_v2', ?) ON DUPLICATE KEY UPDATE payload = VALUES(payload)");
+                                $stUp->execute([$jsonOut]);
+                            } catch (Throwable $e) {}
                         }
                     }
-                }
-            } catch (Throwable $e) {}
+                } catch (Throwable $e) {}
 
-            ops_log($pdo, $me, 'Update Client', "Updated client portfolio profile for {$name} ({$code}).", $id);
-            ops_json_ok(['id' => $id, 'message' => "Client '{$name}' updated and synced across KMC Operations & Marketing."]);
+                // 2. Sync to HRIS enterprise_clients if table exists
+                try {
+                    $stEc = $pdo->prepare('SELECT id FROM enterprise_clients WHERE client_code = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1');
+                    $stEc->execute([$cli['client_code'], $cli['name']]);
+                    $ecId = $stEc->fetchColumn();
+                    $ecStatus = ($cli['status'] === 'Active') ? 'Healthy' : 'Review';
+                    if ($ecId) {
+                        $pdo->prepare('UPDATE enterprise_clients SET client_code=?, name=?, status=?, notes=? WHERE id=?')
+                            ->execute([$cli['client_code'], $cli['name'], $ecStatus, $cli['notes'], (int)$ecId]);
+                    } else {
+                        $pdo->prepare('INSERT INTO enterprise_clients (client_code, name, module, tier, status, notes) VALUES (?, ?, ?, ?, ?, ?)')
+                            ->execute([$cli['client_code'], $cli['name'], (string)($cli['init_service_line'] ?? 'Full Accounting'), 'Enterprise', $ecStatus, $cli['notes']]);
+                    }
+                } catch (Throwable $e) {}
+            };
+
+            $syncClientEverywhere([
+                'client_code' => $code, 'name' => $name, 'trade_name' => $tradeName, 'tin' => $tin,
+                'rdo_code' => $rdo, 'business_type' => $bType, 'vat_status' => $vatStatus,
+                'contact_person' => $cPerson, 'contact_email' => $cEmail, 'contact_phone' => $cPhone,
+                'address' => $addr, 'status' => $status, 'notes' => $notes,
+            ], (string)($oldRow['name'] ?? ''), (string)($oldRow['client_code'] ?? ''));
+
+            ops_log($pdo, $me, 'Update Client', "Updated client portfolio profile for {$name} ({$code}) and synced across Marketing & HRIS.", $id);
+            ops_json_ok(['id' => $id, 'message' => "Client '{$name}' updated and synced across Operations, Marketing & HRIS."]);
         } else {
             $dupChk = $pdo->prepare('SELECT id, name FROM ops_clients WHERE client_code = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1');
             $dupChk->execute([$code, $name]);
@@ -565,8 +641,140 @@ try {
             ");
             $ins->execute([$code, $name, $tradeName, $tin, $rdo, $bType, $vatStatus, $secNo, $cPerson, $cEmail, $cPhone, $addr, $drive, $gc, $terms, $retainer, $tlId, $status, $dateAcq, $notes, (int)$me['id']]);
             $newId = (int)$pdo->lastInsertId();
-            ops_log($pdo, $me, 'Create Client', "Added new client '{$name}' ({$code}) to Client Portfolio.", $newId);
-            ops_json_ok(['id' => $newId, 'message' => "Client '{$name}' created successfully."]);
+
+            $initSvcLine = in_array($_POST['init_service_line'] ?? '', OPS_SERVICE_LINES, true) ? (string)$_POST['init_service_line'] : 'Monthly';
+
+            // 1. Always sync new client to Marketing (kmc_state_store + JSON) & HRIS enterprise_clients
+            try {
+                $mktFile = dirname(__DIR__) . '/shared/marketing_module_store.json';
+                $mktStore = null;
+                try {
+                    $stM = $pdo->prepare("SELECT payload FROM kmc_state_store WHERE store_key = 'marketing_module_v2' LIMIT 1");
+                    $stM->execute();
+                    $rawDb = $stM->fetchColumn();
+                    if (is_string($rawDb) && $rawDb !== '') {
+                        $dec = json_decode($rawDb, true);
+                        if (is_array($dec) && isset($dec['clients']) && is_array($dec['clients'])) $mktStore = $dec;
+                    }
+                } catch (Throwable $e) {}
+                if (!$mktStore && is_file($mktFile)) {
+                    $dec = json_decode((string)@file_get_contents($mktFile), true);
+                    if (is_array($dec) && isset($dec['clients']) && is_array($dec['clients'])) $mktStore = $dec;
+                }
+                if (is_array($mktStore)) {
+                    $existsInMkt = false;
+                    foreach ($mktStore['clients'] as $mc) {
+                        if (strcasecmp(trim((string)($mc['company_name'] ?? '')), $name) === 0 || strcasecmp(trim((string)($mc['id'] ?? '')), $code) === 0) {
+                            $existsInMkt = true;
+                            break;
+                        }
+                    }
+                    if (!$existsInMkt) {
+                        $cTypeMap = [
+                            'Audit' => 'Audit Contract',
+                            'Tax Department' => 'Tax Department Proposal',
+                            'SEC' => 'SEC Proposal',
+                            'BIR LOA' => 'Tax Department Proposal',
+                            'Monthly' => 'Monthly Retainers Contract',
+                        ];
+                        array_unshift($mktStore['clients'], [
+                            'id'                  => $code,
+                            'company_name'        => $name,
+                            'trade_name'          => $tradeName,
+                            'tin'                 => $tin ?: '000-000-000-000',
+                            'rdo'                 => $rdo,
+                            'business_type'       => $bType,
+                            'vat_status'          => $vatStatus,
+                            'source'              => 'Client Portfolio (Direct)',
+                            'contract_type'       => $cTypeMap[$initSvcLine] ?? 'Monthly Retainers Contract',
+                            'assigned_specialist' => (string)($me['full_name'] ?? 'Operations'),
+                            'contact_person'      => $cPerson ?: $name,
+                            'email'               => $cEmail,
+                            'phone'               => $cPhone,
+                            'address'             => $addr,
+                            'cor_file'            => '',
+                            'other_docs'          => '',
+                            'inquiry_status'      => 'Qualified',
+                            'encoded_by'          => (string)($me['full_name'] ?? 'Operations'),
+                            'created_at'          => date('Y-m-d'),
+                        ]);
+                        $jsonOut = json_encode($mktStore, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                        if (is_string($jsonOut)) {
+                            @file_put_contents($mktFile, $jsonOut, LOCK_EX);
+                            try {
+                                $pdo->prepare("INSERT INTO kmc_state_store (store_key, payload) VALUES ('marketing_module_v2', ?) ON DUPLICATE KEY UPDATE payload = VALUES(payload)")
+                                    ->execute([$jsonOut]);
+                            } catch (Throwable $e) {}
+                        }
+                    }
+                }
+            } catch (Throwable $e) {}
+
+            try {
+                $stEc = $pdo->prepare('SELECT id FROM enterprise_clients WHERE client_code = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1');
+                $stEc->execute([$code, $name]);
+                if (!$stEc->fetchColumn()) {
+                    $pdo->prepare('INSERT INTO enterprise_clients (client_code, name, module, tier, status, notes) VALUES (?, ?, ?, ?, ?, ?)')
+                        ->execute([$code, $name, $initSvcLine, 'Enterprise', $status === 'Active' ? 'Healthy' : 'Review', $notes]);
+                }
+            } catch (Throwable $e) {}
+
+            // 2. If requested, create Initial Service Engagement & route to Billing -> Collection -> Operations
+            $linkedSummary = ['Client Portfolio', 'Marketing', 'HRIS'];
+            $createdRef = '';
+            if (!empty($_POST['create_initial_engagement'])) {
+                $initEngType = trim((string)($_POST['init_engagement_type'] ?? 'Monthly Retainer'));
+                $initFreq = in_array($_POST['init_billing_frequency'] ?? '', OPS_BILLING_FREQUENCIES, true) ? (string)$_POST['init_billing_frequency'] : 'Monthly';
+                $isRec = ($initFreq !== 'One-Time') ? 1 : 0;
+                $initFeeInput = round((float)($_POST['init_contract_fee'] ?? 0), 2);
+                $initFee = $initFeeInput > 0 ? $initFeeInput : $retainer;
+                $initStage = ((int)($_POST['init_stage_no'] ?? 6) === 8) ? 8 : 6;
+                $initTitle = trim((string)($_POST['init_service_title'] ?? ''));
+                if ($initTitle === '') {
+                    $defaultTitles = [
+                        'Monthly'        => 'Monthly Bookkeeping & Tax Compliance Retainer',
+                        'Audit'          => 'Annual Financial Statement (AFS) Audit',
+                        'Tax Department' => 'Tax Compliance & Advisory Engagement',
+                        'SEC'            => 'SEC Corporate Registration / Compliance Filing',
+                        'BIR LOA'        => 'BIR LOA Handling & Tax Defense Engagement',
+                    ];
+                    $initTitle = $defaultTitles[$initSvcLine] ?? ($initSvcLine . ' Service Engagement');
+                }
+                $dpPct = $initEngType === 'Special Project' ? 50.00 : 0.00;
+                $refNo = 'KMC-OPS-' . date('Y') . '-' . str_pad((string)random_int(100, 9999), 4, '0', STR_PAD_LEFT);
+                $nextBillDate = null;
+                if ($isRec) {
+                    $cand = date('Y-m') . '-20';
+                    $nextBillDate = (strtotime($cand) < strtotime(date('Y-m-d'))) ? date('Y-m', strtotime('+1 month')) . '-20' : $cand;
+                }
+
+                $insEng = $pdo->prepare("
+                    INSERT INTO ops_engagements
+                    (ref_no, client_id, title, service_line, engagement_type, is_recurring, billing_frequency, billing_day_of_month, due_day_of_month, next_billing_date, recurring_status, stage_no, priority_tag, contract_fee, dp_required_pct, assigned_user_id, period_label, scope_notes, created_by)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 20, 5, ?, 'Active', ?, 'NORMAL', ?, ?, ?, ?, ?, ?)
+                ");
+                $insEng->execute([$refNo, $newId, $initTitle, $initSvcLine, $initEngType, $isRec, $initFreq, $nextBillDate, $initStage, $initFee, $dpPct, $tlId, date('F Y'), $notes, (int)$me['id']]);
+                $newEngId = (int)$pdo->lastInsertId();
+                $createdRef = $refNo;
+
+                $stNewE = $pdo->prepare('SELECT * FROM ops_engagements WHERE id = ? LIMIT 1');
+                $stNewE->execute([$newEngId]);
+                $newEngRow = $stNewE->fetch(PDO::FETCH_ASSOC);
+                if ($newEngRow) {
+                    ops_ensure_billing_record($pdo, $newEngRow, (int)$me['id']);
+                    $linkedSummary[] = 'KMC Billing Queue';
+                }
+                if ($initStage >= 8) {
+                    ops_assign_ticket_no($pdo, $newEngId, $initSvcLine);
+                    ops_create_service_tasks($pdo, $newEngId, $newId, $initSvcLine, $tlId, null, null, (int)$me['id']);
+                    $linkedSummary[] = 'Operations Service Delivery';
+                }
+                ops_log($pdo, $me, 'Create Engagement', "Auto-created initial engagement {$refNo}: '{$initTitle}' ({$initSvcLine}, {$initFreq}, PHP " . number_format($initFee, 2) . ") from Client Portfolio.", $newId, $newEngId);
+            }
+
+            ops_log($pdo, $me, 'Create Client', "Added new client '{$name}' ({$code}) and synced across: " . implode(', ', $linkedSummary) . '.', $newId);
+            $msg = "Client '{$name}' created & synced to " . implode(', ', $linkedSummary) . ($createdRef !== '' ? " (Ref: {$createdRef})." : '.');
+            ops_json_ok(['id' => $newId, 'ref_no' => $createdRef, 'message' => $msg]);
         }
     }
 

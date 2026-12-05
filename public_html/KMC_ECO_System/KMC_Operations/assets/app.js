@@ -402,12 +402,25 @@
   };
 
   // Client Modal (Add / Edit)
+  window.toggleClientInitServiceFields = () => {
+    const chk = document.getElementById('chkCreateInitEng');
+    const box = document.getElementById('clientInitServiceFields');
+    if (box) box.style.display = (chk && chk.checked) ? 'grid' : 'none';
+  };
+
   window.openClientModal = (clientObj = null) => {
     const f = document.getElementById('clientForm');
     if (!f) return;
     f.reset();
     f.querySelector('[name="id"]').value = clientObj ? clientObj.id : '';
     document.getElementById('clientModalTitle').textContent = clientObj ? 'Edit Client Portfolio Profile' : 'Add New Client to Portfolio';
+    const initWrap = document.getElementById('clientInitServiceWrap');
+    if (initWrap) {
+      initWrap.style.display = clientObj ? 'none' : 'block';
+      const chk = document.getElementById('chkCreateInitEng');
+      if (chk) chk.checked = !clientObj;
+      window.toggleClientInitServiceFields();
+    }
     if (clientObj) {
       ['client_code','name','trade_name','tin','rdo_code','business_type','vat_status','sec_dti_no','contact_person','contact_email','contact_phone','address','google_drive_url','client_gc_link','billing_terms','retainer_amount','assigned_tl_user_id','status','date_acquired','notes'].forEach(k => {
         const el = f.querySelector(`[name="${k}"]`);

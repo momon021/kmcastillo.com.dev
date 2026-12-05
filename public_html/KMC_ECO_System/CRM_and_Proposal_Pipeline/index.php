@@ -2066,10 +2066,35 @@ function kmc_mkt_status_badge(string $status): string {
     .btn-outline { background: #fff; color: #1e293b; border: 1px solid #cbd5e1; }
     .btn-sm { padding: 5px 10px; font-size: 11.5px; border-radius: 6px; }
     .flash-banner {
-      padding: 13px 18px; border-radius: 10px; font-size: 13px; font-weight: 700; margin-bottom: 16px;
+      padding: 10px 14px; border-radius: 9px; font-size: 12.5px; font-weight: 600; margin-bottom: 12px;
       background: #dcfce7; color: #14532d; border: 1px solid #86efac;
     }
     .flash-banner.err { background: #fee2e2; color: #7f1d1d; border-color: #fca5a5; }
+    .mkt-toast-stack {
+      position: fixed; bottom: 22px; right: 22px; z-index: 99999;
+      display: flex; flex-direction: column; gap: 10px; max-width: 440px; pointer-events: none;
+    }
+    .mkt-toast {
+      pointer-events: auto; display: flex; align-items: flex-start; gap: 10px;
+      padding: 13px 16px; border-radius: 12px; font-size: 13px; font-weight: 700; line-height: 1.4;
+      background: #0f172a; color: #f8fafc; border-left: 4px solid #22c55e;
+      box-shadow: 0 14px 36px rgba(15, 23, 42, 0.28);
+      animation: mktToastIn 0.24s cubic-bezier(.16,1,.3,1);
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+    .mkt-toast.err { background: #7f1d1d; color: #fef2f2; border-left-color: #f87171; }
+    .mkt-toast-icon { font-size: 15px; line-height: 1.2; flex-shrink: 0; color: #4ade80; }
+    .mkt-toast.err .mkt-toast-icon { color: #fca5a5; }
+    .mkt-toast-msg { flex: 1; word-break: break-word; }
+    .mkt-toast-close {
+      background: transparent; border: none; color: rgba(255,255,255,0.65);
+      font-size: 16px; line-height: 1; cursor: pointer; padding: 0 2px; flex-shrink: 0;
+    }
+    .mkt-toast-close:hover { color: #ffffff; }
+    @keyframes mktToastIn {
+      from { opacity: 0; transform: translateY(14px) scale(0.97); }
+      to   { opacity: 1; transform: translateY(0) scale(1); }
+    }
     .service-chk-card {
       border: 1.5px solid #cbd5e1; border-radius: 10px; padding: 11px 14px; background: #f8fafc;
       display: flex; align-items: flex-start; gap: 10px; cursor: pointer; margin-bottom: 8px; transition: all 0.15s;
@@ -2751,11 +2776,7 @@ function kmc_mkt_status_badge(string $status): string {
       </div>
     </header>
 
-    <?php if ($flash !== ''): ?>
-      <div class="flash-banner <?= $flashType === 'err' ? 'err' : '' ?>">
-        <?= $flashType === 'err' ? '&#9888; ' : '&#10004; ' ?><?= htmlspecialchars($flash) ?>
-      </div>
-    <?php endif; ?>
+    <div id="mktToastStack" class="mkt-toast-stack" aria-live="polite"></div>
 
     <?php
       if ($isAdmin && is_file(__DIR__ . '/../shared/pending_client_approvals_banner.php')) {
@@ -4368,7 +4389,42 @@ function kmc_mkt_status_badge(string $status): string {
         }
         modal.style.display = 'flex';
       };
+      window.mktToast = function(msg, isErr, durationMs) {
+        if (!msg) return;
+        const stack = document.getElementById('mktToastStack');
+        if (!stack) return;
+        const el = document.createElement('div');
+        el.className = 'mkt-toast' + (isErr ? ' err' : '');
+        const icon = document.createElement('span');
+        icon.className = 'mkt-toast-icon';
+        icon.textContent = isErr ? '⚠' : '✓';
+        const body = document.createElement('span');
+        body.className = 'mkt-toast-msg';
+        body.textContent = msg;
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'mkt-toast-close';
+        closeBtn.setAttribute('aria-label', 'Dismiss notification');
+        closeBtn.textContent = '×';
+        const dismiss = () => {
+          el.style.opacity = '0';
+          el.style.transform = 'translateY(8px)';
+          setTimeout(() => el.remove(), 260);
+        };
+        closeBtn.addEventListener('click', dismiss);
+        el.appendChild(icon);
+        el.appendChild(body);
+        el.appendChild(closeBtn);
+        stack.appendChild(el);
+        const ms = durationMs || (isErr ? 9000 : 5500);
+        let timer = setTimeout(dismiss, ms);
+        el.addEventListener('mouseenter', () => clearTimeout(timer));
+        el.addEventListener('mouseleave', () => { timer = setTimeout(dismiss, 2500); });
+      };
       window.addEventListener('DOMContentLoaded', function(){
+        const initFlash = <?= json_encode($flash) ?>;
+        const initFlashErr = <?= json_encode($flashType === 'err') ?>;
+        if (initFlash) window.mktToast(initFlash, initFlashErr);
         const qs = new URLSearchParams(window.location.search);
         const newCid = qs.get('new_client_id');
         if (newCid) {

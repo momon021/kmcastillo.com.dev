@@ -1294,6 +1294,42 @@ function ops_sync_external_portals(PDO $pdo, array $actor): array {
         $title = trim((string)($pr['scope_summary'] ?? '')) ?: ($serviceLine . ' Engagement — ' . $cName);
         if (strlen($title) > 200) $title = substr($title, 0, 197) . '...';
 
+        // Idempotent helper: sync Proposal Client Advances (100% Full Payment) into billing_advances & ops_billing_ledger
+        $syncPropAdvs = static function (int $eid, int $cid, string $refNo, array $pr) use ($pdo, $actor): void {
+            $propAdvs = is_array($pr['advances'] ?? null) ? $pr['advances'] : [];
+            if (empty($propAdvs) || $eid <= 0) return;
+            try {
+                $stB = $pdo->prepare('SELECT id FROM ops_billing_ledger WHERE engagement_id = ? ORDER BY id ASC LIMIT 1');
+                $stB->execute([$eid]);
+                $bid = (int)($stB->fetchColumn() ?: 0);
+                if ($bid <= 0) return;
+
+                $stChk = $pdo->prepare('SELECT COUNT(*) FROM billing_advances WHERE billing_id = ? AND receipt_ref = ?');
+                $stChk->execute([$bid, $refNo]);
+                if ((int)$stChk->fetchColumn() > 0) return;
+
+                $insAdv = $pdo->prepare("
+                    INSERT INTO billing_advances (billing_id, engagement_id, client_id, category, description, amount, receipt_ref, status, added_by, added_by_name)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'Validated', ?, ?)
+                ");
+                $addedAny = false;
+                foreach ($propAdvs as $pa) {
+                    $paAmt = max(0, round((float)($pa['amount'] ?? 0), 2));
+                    if ($paAmt <= 0) continue;
+                    $paCat  = trim((string)($pa['category'] ?? 'Client Advance')) ?: 'Client Advance';
+                    $paDesc = trim((string)($pa['description'] ?? $paCat)) ?: $paCat;
+                    $insAdv->execute([$bid, $eid, $cid, $paCat, $paDesc, $paAmt, $refNo, (int)($actor['id'] ?? 0), (string)($actor['name'] ?? 'Marketing Proposal')]);
+                    $addedAny = true;
+                }
+                if ($addedAny) {
+                    $sumAdv = (float)$pdo->query("SELECT COALESCE(SUM(amount), 0) FROM billing_advances WHERE billing_id = {$bid} AND status <> 'Disputed'")->fetchColumn();
+                    $advRows = $pdo->query("SELECT description, amount FROM billing_advances WHERE billing_id = {$bid} AND status <> 'Disputed' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+                    $advNoteStr = implode(' | ', array_map(fn($x) => $x['description'] . ' (₱' . number_format((float)$x['amount'], 2) . ')', $advRows));
+                    $pdo->prepare('UPDATE ops_billing_ledger SET advances_amount=?, advances_note=? WHERE id=?')->execute([$sumAdv, $advNoteStr, $bid]);
+                }
+            } catch (Throwable $e) {}
+        };
+
         // If already in ops_engagements, check if Marketing newly marked it Engaged -> auto-advance to Billing & SOA!
         if (isset($existingRefs[$refNo])) {
             $ex = $existingRefs[$refNo];
@@ -1305,6 +1341,9 @@ function ops_sync_external_portals(PDO $pdo, array $actor): array {
                 if ($fullEng && ops_ensure_billing_record($pdo, $fullEng, (int)$actor['id'])) {
                     $stats['billing_created']++;
                 }
+            }
+            if ($pStatus === 'engaged') {
+                $syncPropAdvs((int)$ex['id'], (int)$cid, (string)$refNo, $pr);
             }
             continue;
         }
@@ -1360,6 +1399,9 @@ function ops_sync_external_portals(PDO $pdo, array $actor): array {
                 if ($fullEng) {
                     ops_ensure_billing_record($pdo, $fullEng, (int)$actor['id']);
                     $stats['billing_created']++;
+                    if (isset($syncPropAdvs)) {
+                        $syncPropAdvs($newEid, (int)$cid, (string)$refNo, $pr);
+                    }
                 }
             }
         }

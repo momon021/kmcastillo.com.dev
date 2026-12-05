@@ -57,6 +57,14 @@ $adjustments = $pdo->query("
 // Future Scheduled Billings Projection (next 6 months)
 $futureProj = ops_project_future_billings($pdo, 6);
 
+// Load itemized Client Advances grouped by billing_id so Issue SOA displays proposal/existing advances cleanly
+$billAdvancesMap = [];
+try {
+    foreach ($pdo->query("SELECT billing_id, category, description, amount, receipt_ref, status FROM billing_advances WHERE status <> 'Disputed' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC) as $avR) {
+        $billAdvancesMap[(int)$avR['billing_id']][] = $avR;
+    }
+} catch (Throwable $e) {}
+
 // Compute Billing-Only KPIs (Expected, Generated, Unbilled, Completion %)
 $expectedTotal  = 0.0;
 $generatedTotal = 0.0;
@@ -820,6 +828,7 @@ try {
             <span style="font-size:12.5px;font-weight:800;color:#0f766e;">💳 Client Advances / Reimbursements (Optional — Multiple, 100% Full Payment)</span>
             <button type="button" class="btn btn-sm" style="background:#0d9488;color:#fff;" onclick="addIssAdvanceRow()">+ Add Advance</button>
           </div>
+          <div id="issExistingAdvBox" style="display:none;margin-top:8px;padding:8px 10px;background:#fff;border:1px solid #5eead4;border-radius:8px;font-size:11.5px;color:#0f172a;"></div>
           <div id="issAdvList" style="display:flex;flex-direction:column;gap:7px;margin-top:8px;"></div>
         </div>
 
@@ -1238,6 +1247,7 @@ function updateIssLiveSummary() {
   if (elA) elA.textContent = fmt(totAdv);
   if (elT) elT.textContent = fmt(fee + totAdv);
 }
+const BILL_ADVANCES_MAP = <?= json_encode($billAdvancesMap, JSON_UNESCAPED_UNICODE) ?>;
 function openIssueSoaModal(b) {
   activeIssRow = b;
   document.getElementById('issBillId').value = b.id;
@@ -1249,6 +1259,21 @@ function openIssueSoaModal(b) {
   if (advList) advList.innerHTML = '';
   const hidAdv = document.getElementById('issAdvancesJson');
   if (hidAdv) hidAdv.value = '[]';
+  const exBox = document.getElementById('issExistingAdvBox');
+  const exItems = BILL_ADVANCES_MAP[String(b.id)] || [];
+  if (exBox) {
+    if (exItems.length > 0) {
+      exBox.style.display = 'block';
+      exBox.innerHTML = '<div style="font-weight:800;color:#0f766e;margin-bottom:4px;">Already Attached Advances (From Proposal / Billing):</div>' +
+        exItems.map(it => `<div style="display:flex;justify-content:space-between;gap:8px;padding:2px 0;border-bottom:1px dashed #e2e8f0;"><span><b>${it.category}</b> — ${it.description}</span><b style="color:#0f766e;">₱${Number(it.amount||0).toLocaleString('en-PH',{minimumFractionDigits:2})}</b></div>`).join('');
+    } else if (Number(b.advances_amount || 0) > 0) {
+      exBox.style.display = 'block';
+      exBox.innerHTML = `<div style="font-weight:800;color:#0f766e;">Attached Advances: ₱${Number(b.advances_amount).toLocaleString('en-PH',{minimumFractionDigits:2})}</div><div style="color:#475569;">${b.advances_note || ''}</div>`;
+    } else {
+      exBox.style.display = 'none';
+      exBox.innerHTML = '';
+    }
+  }
   updateIssLiveSummary();
   document.getElementById('issDue').value = b.due_date || new Date(Date.now() + 7*86400000).toISOString().slice(0,10);
   setTermsValue('issTermsSel', 'issTerms', 'issTermsCustom', b.payment_terms || defaultTermsForFreq(b.eng_freq));

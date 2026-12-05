@@ -1838,14 +1838,62 @@
     if (fBtn) { fBtn.className = mode === 'flat' ? 'ops-btn ops-btn-primary ops-btn-sm' : 'ops-btn ops-btn-sec ops-btn-sm'; fBtn.style.background = mode === 'flat' ? '' : 'transparent'; }
   };
 
+  window.toggleClientDocDrawer = function (cid, btnEl) {
+    const body = document.getElementById('clDocsBody_' + cid);
+    if (!body) return;
+    const isOpen = body.style.display !== 'none';
+    body.style.display = isOpen ? 'none' : 'block';
+    if (btnEl) {
+      btnEl.textContent = btnEl.textContent.replace(/[▾▴]/, isOpen ? '▾' : '▴');
+    }
+  };
+
+  let _docAllExpanded = false;
+  window.toggleAllDocDrawers = function () {
+    _docAllExpanded = !_docAllExpanded;
+    document.querySelectorAll('.doc-client-card').forEach((card) => {
+      if (card.style.display === 'none') return;
+      const body = card.querySelector('.doc-drawer-body');
+      const btn = card.querySelector('.doc-drawer-btn');
+      if (body) body.style.display = _docAllExpanded ? 'block' : 'none';
+      if (btn) btn.textContent = btn.textContent.replace(/[▾▴]/, _docAllExpanded ? '▴' : '▾');
+    });
+    const tBtn = document.getElementById('docToggleAllBtn');
+    if (tBtn) tBtn.textContent = _docAllExpanded ? 'Collapse All ▴' : 'Expand All ▾';
+  };
+
   window.filterClientArchiveCards = function () {
     const q = (document.getElementById('docClientSearch')?.value || '').trim().toLowerCase();
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
     const st = (document.getElementById('docClientStatusFilter')?.value || '').trim();
-    document.querySelectorAll('.doc-client-card').forEach((card) => {
-      const mQ = !q || (card.getAttribute('data-search') || '').includes(q);
+    const ff = (document.getElementById('docClientFilesFilter')?.value || 'all').trim();
+    const cards = Array.from(document.querySelectorAll('.doc-client-card'));
+    let shown = 0;
+    const matchedWithFiles = [];
+    cards.forEach((card) => {
+      const hay = card.getAttribute('data-search') || '';
+      const hasFiles = card.getAttribute('data-has-files') === '1';
+      const mQ = tokens.length === 0 || tokens.every(tok => hay.includes(tok));
       const mS = !st || (card.getAttribute('data-acct') || '') === st;
-      card.style.display = (mQ && mS) ? 'block' : 'none';
+      const mF = ff === 'all' || (ff === 'with_files' ? hasFiles : !hasFiles);
+      const ok = mQ && mS && mF;
+      card.style.display = ok ? 'block' : 'none';
+      if (ok) {
+        shown++;
+        if (hasFiles) matchedWithFiles.push(card);
+      }
     });
+    const badge = document.getElementById('docVaultCountBadge');
+    if (badge) badge.textContent = `Showing ${shown} of ${cards.length}`;
+    // Auto-expand when searching narrows to 1-3 clients with files
+    if (tokens.length > 0 && matchedWithFiles.length > 0 && matchedWithFiles.length <= 3) {
+      matchedWithFiles.forEach((card) => {
+        const body = card.querySelector('.doc-drawer-body');
+        const btn = card.querySelector('.doc-drawer-btn');
+        if (body) body.style.display = 'block';
+        if (btn) btn.textContent = btn.textContent.replace(/[▾▴]/, '▴');
+      });
+    }
   };
 
   window.openDocModalForClient = function (clientId) {

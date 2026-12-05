@@ -1138,6 +1138,11 @@ function ops_dispatch_to_service_delivery(PDO $pdo, int $engId, string $serviceL
         ->execute([$serviceLine, $engId]);
     $pdo->prepare('UPDATE ops_engagements SET service_line = ?, stage_no = GREATEST(stage_no, 8), assigned_user_id = COALESCE(?, assigned_user_id), qa_reviewer_user_id = COALESCE(?, qa_reviewer_user_id) WHERE id = ?')
         ->execute([$serviceLine, $finalAssignee, $finalQa, $engId]);
+    $syncTl = $finalQa ?: ($finalAssignee ?: ((int)($actor['id'] ?? 0) ?: null));
+    if ($syncTl) {
+        $pdo->prepare('UPDATE ops_clients SET assigned_tl_user_id = ? WHERE id = ?')
+            ->execute([$syncTl, (int)$eng['client_id']]);
+    }
     $ticketNo = ops_assign_ticket_no($pdo, $engId, $serviceLine);
 
     $createdTasks = ops_create_service_tasks(
@@ -1406,6 +1411,68 @@ function ops_sync_external_portals(PDO $pdo, array $actor): array {
             }
         }
     }
+
+    // Ensure EVERY client has an Account Manager / Assigned Team filled up based on KMC process:
+    // 1) Active engagement QA Reviewer / Team Leader or Specialist
+    // 2) Client creator (Marketing / Admin who added the client)
+    // 3) Marketing specialist / encoded_by matched to HRIS staff
+    // 4) Fallback to active actor / primary Admin so no client stays Unassigned
+    try {
+        $pdo->exec("
+            UPDATE ops_clients c
+            JOIN (
+                SELECT client_id, COALESCE(MAX(qa_reviewer_user_id), MAX(assigned_user_id)) AS tl_uid
+                FROM ops_engagements
+                WHERE qa_reviewer_user_id IS NOT NULL OR assigned_user_id IS NOT NULL
+                GROUP BY client_id
+            ) e ON e.client_id = c.id
+            SET c.assigned_tl_user_id = e.tl_uid
+            WHERE (c.assigned_tl_user_id IS NULL OR c.assigned_tl_user_id = 0)
+              AND e.tl_uid IS NOT NULL AND e.tl_uid > 0
+        ");
+        $pdo->exec("
+            UPDATE ops_clients c
+            JOIN users u ON u.id = c.created_by
+            SET c.assigned_tl_user_id = u.id
+            WHERE c.assigned_tl_user_id IS NULL OR c.assigned_tl_user_id = 0
+        ");
+        $fallbackUid = (int)($actor['id'] ?? 0);
+        if ($fallbackUid <= 0) {
+            $fallbackUid = (int)$pdo->query("SELECT id FROM users ORDER BY id ASC LIMIT 1")->fetchColumn();
+        }
+        if ($fallbackUid > 0) {
+            // Try matching Marketing specialist / encoded_by name to HRIS staff first
+            $staffByName = [];
+            foreach (ops_get_hris_staff($pdo) as $sf) {
+                $nm = strtolower(trim((string)($sf['full_name'] ?? '')));
+                if ($nm !== '') $staffByName[$nm] = (int)$sf['id'];
+            }
+            $mktOwnerByClient = [];
+            foreach (($mkt['proposals'] ?? []) as $mp) {
+                $cn = strtolower(trim((string)($mp['client_name'] ?? '')));
+                $sp = strtolower(trim((string)($mp['specialist'] ?? $mp['prepared_by'] ?? '')));
+                if ($cn !== '' && $sp !== '' && isset($staffByName[$sp])) {
+                    $mktOwnerByClient[$cn] = $staffByName[$sp];
+                }
+            }
+            foreach (($mkt['clients'] ?? []) as $mc) {
+                $cn = strtolower(trim((string)($mc['company_name'] ?? '')));
+                $sp = strtolower(trim((string)($mc['encoded_by'] ?? '')));
+                if ($cn !== '' && !isset($mktOwnerByClient[$cn]) && $sp !== '' && isset($staffByName[$sp])) {
+                    $mktOwnerByClient[$cn] = $staffByName[$sp];
+                }
+            }
+            $unassignedRows = $pdo->query("SELECT id, name FROM ops_clients WHERE assigned_tl_user_id IS NULL OR assigned_tl_user_id = 0")->fetchAll(PDO::FETCH_ASSOC);
+            if (!empty($unassignedRows)) {
+                $updTl = $pdo->prepare('UPDATE ops_clients SET assigned_tl_user_id = ? WHERE id = ?');
+                foreach ($unassignedRows as $ur) {
+                    $k = strtolower(trim((string)$ur['name']));
+                    $uid = $mktOwnerByClient[$k] ?? $fallbackUid;
+                    $updTl->execute([$uid, (int)$ur['id']]);
+                }
+            }
+        }
+    } catch (Throwable $e) {}
 
     return $stats;
 }

@@ -182,14 +182,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $stChkC = $opsPdoC->prepare('SELECT id FROM ops_clients WHERE client_code = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1');
                             $stChkC->execute([$newClient['id'], $company]);
                             if (!$stChkC->fetchColumn()) {
+                                $creatorUid = (int)($me['id'] ?? 0) ?: null;
                                 $opsPdoC->prepare("
-                                    INSERT INTO ops_clients (client_code, name, tin, rdo_code, business_type, vat_status, contact_person, contact_email, contact_phone, address, billing_terms, status, date_acquired, notes, created_by)
-                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'New Inquiry', ?, ?, ?)
+                                    INSERT INTO ops_clients (client_code, name, tin, rdo_code, business_type, vat_status, contact_person, contact_email, contact_phone, address, billing_terms, assigned_tl_user_id, status, date_acquired, notes, created_by)
+                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'New Inquiry', ?, ?, ?)
                                 ")->execute([
                                     $newClient['id'], $company, $newClient['tin'], $newClient['rdo'],
                                     $newClient['business_type'], $newClient['vat_status'], $newClient['contact_person'],
                                     $newClient['email'], $newClient['phone'], $newClient['address'],
-                                    $contractType, date('Y-m-d'), 'Added via Marketing Create Proposal', (int)($me['id'] ?? 0)
+                                    $contractType, $creatorUid, date('Y-m-d'), 'Added via Marketing Create Proposal', $creatorUid
                                 ]);
                             }
                         }

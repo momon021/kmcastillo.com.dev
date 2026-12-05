@@ -254,6 +254,13 @@ try {
             WHERE id = ?
         ")->execute([$finalQueue, $newAssignee, $newQa, $finalStage, $finalPriority, $eid]);
 
+        // Keep Client Profile Account Manager / Assigned Team synced with active QA/TL or Specialist
+        $clientTlSync = $newQa ?: $newAssignee;
+        if ($clientTlSync) {
+            $pdo->prepare('UPDATE ops_clients SET assigned_tl_user_id = ? WHERE id = ?')
+                ->execute([$clientTlSync, (int)$eng['client_id']]);
+        }
+
         $ticketNo = (string)($eng['ops_ticket_no'] ?? '');
         if ($ticketNo === '' && ($finalStage >= 8 || !empty($eng['dp_waived']))) {
             $ticketNo = ops_assign_ticket_no($pdo, $eid, $finalQueue);
@@ -533,7 +540,7 @@ try {
         $gc = trim((string)($_POST['client_gc_link'] ?? ''));
         $terms = trim((string)($_POST['billing_terms'] ?? 'Monthly Retainer'));
         $retainer = max(0, round((float)($_POST['retainer_amount'] ?? 0), 2));
-        $tlId = (int)($_POST['assigned_tl_user_id'] ?? 0) ?: null;
+        $tlId = (int)($_POST['assigned_tl_user_id'] ?? 0) ?: ((int)($me['id'] ?? 0) ?: null);
         $status = trim((string)($_POST['status'] ?? 'Active'));
         $dateAcq = trim((string)($_POST['date_acquired'] ?? '')) ?: null;
         $notes = trim((string)($_POST['notes'] ?? ''));

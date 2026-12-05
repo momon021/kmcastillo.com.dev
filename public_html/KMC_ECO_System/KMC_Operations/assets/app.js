@@ -1378,7 +1378,7 @@
 
   window.toggleTicketTask = async function (taskId, engId) {
     try {
-      const r = await apiPost('toggle_task', { id: taskId });
+      const r = await apiPost('toggle_task', { task_id: taskId });
       toast(r.message || 'Task updated!');
       window.openTicket360(engId);
     } catch (err) { toast(err.message, true); }
@@ -1606,14 +1606,14 @@
             <div style="font-weight:800;color:#1D4ED8;font-size:13.5px;margin-top:2px;">${esc(t.ops_ticket_no || 'Pre-Ops')}</div>
             <div style="font-size:11px;color:#475569;font-weight:700;">${esc(t.service_line)} · ${esc(t.priority_tag || 'NORMAL')}</div>
           </div>
-          <div style="background:${t.assigned_user_id ? '#F0FDF4' : '#FEF2F2'};border:1px solid ${t.assigned_user_id ? '#BBF7D0' : '#FCA5A5'};border-radius:10px;padding:9px 12px;">
+          <div style="background:${t.assigned_user_id ? '#F0FDF4' : '#FEF2F2'};border:1px solid ${t.assigned_user_id ? '#BBF7D0' : '#FCA5A5'};border-radius:10px;padding:9px 12px;min-width:0;">
             <small style="color:${t.assigned_user_id ? '#166534' : '#991B1B'};font-weight:800;text-transform:uppercase;font-size:10px;">👤 Assigned Specialist</small>
-            <div style="font-weight:800;color:${t.assigned_user_id ? '#0F172A' : '#B91C1C'};font-size:13px;margin-top:2px;">${t.assigned_user_id ? esc(t.assignee_name) : '⚠ Unassigned'}</div>
+            <div title="${t.assigned_user_id ? esc(t.assignee_name) : 'Unassigned'}" style="font-weight:800;color:${t.assigned_user_id ? '#0F172A' : '#B91C1C'};font-size:13px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${t.assigned_user_id ? esc(t.assignee_name) : '⚠ Unassigned'}</div>
             <div style="font-size:10.5px;color:#64748B;">${t.assigned_user_id ? 'Active Step Owner' : 'Click Assign to Me or Reassign'}</div>
           </div>
-          <div style="background:${t.qa_reviewer_user_id ? '#EFF6FF' : '#FFFBEB'};border:1px solid ${t.qa_reviewer_user_id ? '#BFDBFE' : '#FDE68A'};border-radius:10px;padding:9px 12px;">
+          <div style="background:${t.qa_reviewer_user_id ? '#EFF6FF' : '#FFFBEB'};border:1px solid ${t.qa_reviewer_user_id ? '#BFDBFE' : '#FDE68A'};border-radius:10px;padding:9px 12px;min-width:0;">
             <small style="color:${t.qa_reviewer_user_id ? '#1E40AF' : '#92400E'};font-weight:800;text-transform:uppercase;font-size:10px;">🛡️ QA Reviewer / TL</small>
-            <div style="font-weight:800;color:${t.qa_reviewer_user_id ? '#0F172A' : '#B45309'};font-size:13px;margin-top:2px;">${t.qa_reviewer_user_id ? esc(t.qa_name) : '⚠ Not Set'}</div>
+            <div title="${t.qa_reviewer_user_id ? esc(t.qa_name) : 'Not Set'}" style="font-weight:800;color:${t.qa_reviewer_user_id ? '#0F172A' : '#B45309'};font-size:13px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${t.qa_reviewer_user_id ? esc(t.qa_name) : '⚠ Not Set'}</div>
             <div style="font-size:10.5px;color:#64748B;">Quality Sign-Off Reviewer</div>
           </div>
           <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:9px 12px;">

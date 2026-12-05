@@ -1593,7 +1593,7 @@ try {
     }
 
     if ($action === 'toggle_task') {
-        $tid = (int)($_POST['task_id'] ?? 0);
+        $tid = (int)($_POST['task_id'] ?? $_POST['id'] ?? 0);
         if ($tid <= 0) ops_json_err('Invalid task ID.');
         $st = $pdo->prepare('SELECT * FROM ops_tasks WHERE id = ?');
         $st->execute([$tid]);

@@ -4499,7 +4499,13 @@ function kmc_mkt_status_badge(string $status): string {
                 </td>
                 <td style="white-space:nowrap;">
                   <div style="display:flex;flex-direction:column;gap:5px;align-items:stretch;">
-                    <a href="proposal_pdf.php?ref=<?= urlencode($p['ref_no']) ?>" target="_blank" class="btn btn-outline btn-sm" style="text-align:center;padding:5px 9px;font-size:11px;">📄 View PDF</a>
+                    <?php
+                      $isApprEditable = in_array((string)$p['status'], ['For Approval', 'For Revision', 'Revision Requested', 'Rejected', 'Declined'], true);
+                    ?>
+                    <button type="button" onclick="openQuickPdfModal('<?= htmlspecialchars($p['ref_no'], ENT_QUOTES) ?>','<?= htmlspecialchars((string)$p['status'], ENT_QUOTES) ?>')" class="btn btn-outline btn-sm" style="text-align:center;padding:5px 9px;font-size:11px;">📄 Quick View PDF</button>
+                    <?php if ($isApprEditable): ?>
+                      <button type="button" onclick="switchMktTab('view-create-proposal');const s=document.getElementById('genEditRefNo');if(s)s.value='<?= htmlspecialchars($p['ref_no'], ENT_QUOTES) ?>';if(typeof prefillProposalForEdit==='function')prefillProposalForEdit('<?= htmlspecialchars($p['ref_no'], ENT_QUOTES) ?>');" class="btn btn-sm" style="background:#f59e0b;color:#0f172a;text-align:center;padding:5px 9px;font-size:11px;font-weight:800;">✏️ Edit Proposal</button>
+                    <?php endif; ?>
                     <?php if ($canEmail): ?>
                       <form method="post" style="margin:0;">
                         <input type="hidden" name="mkt_action" value="send_proposal_email">
@@ -4722,7 +4728,13 @@ function kmc_mkt_status_badge(string $status): string {
                       <?php if (!$isEngagedDone): ?>
                         <button type="button" class="btn btn-sm" style="background:#0284c7;padding:5px 10px;font-size:11px;" onclick="openProposalStatus360('<?= htmlspecialchars($p['ref_no'], ENT_QUOTES) ?>')">🔄 Update Status</button>
                       <?php endif; ?>
-                      <a href="proposal_pdf.php?ref=<?= urlencode($p['ref_no']) ?>" target="_blank" class="btn btn-outline btn-sm" style="padding:5px 8px;font-size:11px;" title="View / Print Proposal PDF">📄 PDF</a>
+                      <?php
+                        $isPmEditable = in_array((string)$p['status'], ['For Approval', 'For Revision', 'Revision Requested', 'Rejected', 'Declined'], true);
+                      ?>
+                      <?php if ($isPmEditable): ?>
+                        <button type="button" class="btn btn-sm" style="background:#f59e0b;color:#0f172a;padding:5px 9px;font-size:11px;font-weight:800;" onclick="switchMktTab('view-create-proposal');const s=document.getElementById('genEditRefNo');if(s)s.value='<?= htmlspecialchars($p['ref_no'], ENT_QUOTES) ?>';if(typeof prefillProposalForEdit==='function')prefillProposalForEdit('<?= htmlspecialchars($p['ref_no'], ENT_QUOTES) ?>');" title="Edit & Resubmit Proposal">✏️ Edit</button>
+                      <?php endif; ?>
+                      <button type="button" onclick="openQuickPdfModal('<?= htmlspecialchars($p['ref_no'], ENT_QUOTES) ?>','<?= htmlspecialchars((string)$p['status'], ENT_QUOTES) ?>')" class="btn btn-outline btn-sm" style="padding:5px 8px;font-size:11px;" title="Quick View / Print / Edit Proposal PDF">📄 PDF</button>
                       <form method="post" style="display:inline;margin:0;" onsubmit="return confirm('Permanently delete proposal <?= htmlspecialchars(addslashes($p['ref_no']), ENT_QUOTES) ?> (<?= htmlspecialchars(addslashes($p['client_name']), ENT_QUOTES) ?>)?');">
                         <input type="hidden" name="mkt_action" value="delete_proposal">
                         <input type="hidden" name="return_tab" value="view-proposal-monitoring">
